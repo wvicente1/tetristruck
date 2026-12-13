@@ -1,0 +1,13 @@
+{
+  "name": "TetrisTruck",
+  "short_name": "TetrisTruck",
+  "description": "Planificación y operación por evento para food trucks",
+  "lang": "es-CL",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f4f1",
+  "theme_color": "#cc4a0a",
+  "icons": []
+}

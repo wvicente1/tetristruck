@@ -49,7 +49,8 @@ Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/dato
 
 ### Comandos
 
-Comandos (servidor local, despliegue, pruebas): **por definir**. Cuando existan, anotarlos aquí.
+- **Servidor local** (desde la carpeta del proyecto): `python3 -m http.server 8000` y abrir `http://localhost:8000`. También sirve la extensión *Live Server* de VS Code. No abrir `index.html` con doble clic: los módulos JS (`import`/`export`) no cargan desde `file://`.
+- Despliegue y pruebas: **por definir**. Cuando existan, anotarlos aquí.
 
 ## 3. Prioridades del prototipo
 
