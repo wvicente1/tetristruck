@@ -1,0 +1,193 @@
+/* Estilos comunes de TetrisTruck.
+   Pensado primero para celular; en pantallas grandes la app queda centrada. */
+
+/* ---------- Colores y medidas (cambiar aquí cambia toda la app) ---------- */
+:root {
+  --color-principal: #c2410c;        /* naranjo food truck */
+  --color-principal-suave: #ffedd5;
+  --color-texto: #1f2328;
+  --color-texto-suave: #5b6169;
+  --color-fondo: #f6f4f1;
+  --color-tarjeta: #ffffff;
+  --color-borde: #e3ded8;
+
+  --alto-barra-superior: 56px;
+  --alto-barra-pestanas: 64px;
+  --ancho-maximo: 600px;             /* ancho de "celular" en el computador */
+  --radio: 12px;
+  --espacio: 16px;
+
+  /* Zonas que tapa el notch o la barra de gestos del celular */
+  --margen-seguro-arriba: env(safe-area-inset-top, 0px);
+  --margen-seguro-abajo: env(safe-area-inset-bottom, 0px);
+}
+
+/* ---------- Base ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--color-texto);
+  background: var(--color-fondo);
+}
+
+h1, h2, h3 {
+  line-height: 1.25;
+}
+
+a {
+  color: var(--color-principal);
+}
+
+/* ---------- Barra superior ---------- */
+.barra-superior {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: calc(var(--alto-barra-superior) + var(--margen-seguro-arriba));
+  padding: calc(14px + var(--margen-seguro-arriba)) var(--espacio) 14px;
+  background: var(--color-principal);
+  color: #fff;
+}
+
+.barra-superior .marca {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.barra-superior h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+/* ---------- Contenido de cada pestaña ---------- */
+#contenido {
+  max-width: var(--ancho-maximo);
+  margin: 0 auto;
+  padding: var(--espacio);
+  /* deja espacio para que la barra de abajo no tape el contenido */
+  padding-bottom: calc(var(--alto-barra-pestanas) + var(--margen-seguro-abajo) + var(--espacio));
+  outline: none;
+}
+
+.tarjeta {
+  margin-bottom: var(--espacio);
+  padding: var(--espacio);
+  background: var(--color-tarjeta);
+  border: 1px solid var(--color-borde);
+  border-radius: var(--radio);
+}
+
+.tarjeta h2 {
+  margin: 0 0 8px;
+  font-size: 1.125rem;
+}
+
+.tarjeta p {
+  margin: 0 0 8px;
+}
+
+.tarjeta ul,
+.tarjeta ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.texto-suave {
+  color: var(--color-texto-suave);
+}
+
+/* Etiqueta para marcar pantallas que aún no están hechas */
+.en-construccion {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--color-principal-suave);
+  color: var(--color-principal);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/* Mensaje cuando una pestaña falla, para que el resto siga funcionando */
+.error-pantalla {
+  border-color: #f1aeb5;
+  background: #fff5f5;
+}
+
+/* ---------- Barra de pestañas (abajo) ---------- */
+.barra-pestanas {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: safe center;      /* centrada si cabe; si no, se desliza */
+  overflow-x: auto;                  /* 8 pestañas no caben en un celular: se desliza de lado */
+  scrollbar-width: none;
+  padding-bottom: var(--margen-seguro-abajo);
+  background: var(--color-tarjeta);
+  border-top: 1px solid var(--color-borde);
+}
+
+.barra-pestanas::-webkit-scrollbar {
+  display: none;
+}
+
+.barra-pestanas a {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 72px;                   /* área cómoda para el dedo */
+  min-height: var(--alto-barra-pestanas);
+  padding: 6px 8px;
+  border-top: 3px solid transparent;
+  color: var(--color-texto-suave);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.barra-pestanas .icono {
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+/* Pestaña en la que está el usuario */
+.barra-pestanas a[aria-current="page"] {
+  border-top-color: var(--color-principal);
+  color: var(--color-principal);
+  font-weight: 700;
+}
+
+.barra-pestanas a:focus-visible {
+  outline: 3px solid var(--color-principal);
+  outline-offset: -3px;
+}
+
+.aviso-sin-js {
+  padding: var(--espacio);
+  text-align: center;
+}
