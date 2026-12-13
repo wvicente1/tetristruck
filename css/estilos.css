@@ -1,25 +1,29 @@
 /* Estilos comunes de TetrisTruck.
-   Pensado primero para celular; en pantallas grandes la app queda centrada. */
+   Pensado primero para celular.
+   Distribución: encabezado arriba, barra de pestañas a la izquierda, contenido a la derecha. */
 
 /* ---------- Colores y medidas (cambiar aquí cambia toda la app) ---------- */
 :root {
-  --color-principal: #c2410c;        /* naranjo food truck */
-  --color-principal-suave: #ffedd5;
+  /* Naranjo: color principal para botones, pestaña activa y destacados */
+  --color-principal: #cc4a0a;        /* contraste suficiente con texto blanco (4,6:1) */
+  --color-principal-oscuro: #a8380a;  /* para texto naranjo sobre blanco y botón apretado */
+  --color-principal-suave: #ffedd5;   /* fondos suaves */
   --color-texto: #1f2328;
   --color-texto-suave: #5b6169;
   --color-fondo: #f6f4f1;
   --color-tarjeta: #ffffff;
   --color-borde: #e3ded8;
 
-  --alto-barra-superior: 56px;
-  --alto-barra-pestanas: 64px;
-  --ancho-maximo: 600px;             /* ancho de "celular" en el computador */
+  --ancho-barra-lateral: 84px;
+  --tamano-icono: 30px;
+  --ancho-maximo: 640px;              /* ancho máximo del contenido en pantallas grandes */
   --radio: 12px;
   --espacio: 16px;
 
   /* Zonas que tapa el notch o la barra de gestos del celular */
   --margen-seguro-arriba: env(safe-area-inset-top, 0px);
   --margen-seguro-abajo: env(safe-area-inset-bottom, 0px);
+  --margen-seguro-izquierda: env(safe-area-inset-left, 0px);
 }
 
 /* ---------- Base ---------- */
@@ -40,6 +44,14 @@ body {
   line-height: 1.5;
   color: var(--color-texto);
   background: var(--color-fondo);
+
+  /* Grilla de la página: 2 columnas (barra | contenido) y 2 filas (encabezado | resto) */
+  display: grid;
+  grid-template-columns: calc(var(--ancho-barra-lateral) + var(--margen-seguro-izquierda)) 1fr;
+  grid-template-rows: auto 1fr;
+  height: 100vh;
+  height: 100dvh;                     /* alto real visible en celulares */
+  overflow: hidden;
 }
 
 h1, h2, h3 {
@@ -47,29 +59,27 @@ h1, h2, h3 {
 }
 
 a {
-  color: var(--color-principal);
+  color: var(--color-principal-oscuro);
 }
 
-/* ---------- Barra superior ---------- */
+/* ---------- Encabezado (arriba, a todo el ancho) ---------- */
 .barra-superior {
-  position: sticky;
-  top: 0;
-  z-index: 10;
+  grid-column: 1 / -1;
   display: flex;
   align-items: baseline;
   gap: 12px;
-  min-height: calc(var(--alto-barra-superior) + var(--margen-seguro-arriba));
-  padding: calc(14px + var(--margen-seguro-arriba)) var(--espacio) 14px;
+  padding: calc(14px + var(--margen-seguro-arriba)) var(--espacio) 14px
+           calc(var(--espacio) + var(--margen-seguro-izquierda));
   background: var(--color-principal);
   color: #fff;
 }
 
 .barra-superior .marca {
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .barra-superior h1 {
@@ -77,13 +87,73 @@ a {
   font-size: 1.25rem;
 }
 
+/* ---------- Barra de pestañas (a la izquierda) ---------- */
+.barra-pestanas {
+  grid-column: 1;                     /* columna izquierda */
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;                   /* si el celular es muy bajo, la barra se desliza */
+  scrollbar-width: none;
+  padding: 8px 6px calc(8px + var(--margen-seguro-abajo)) calc(6px + var(--margen-seguro-izquierda));
+  background: var(--color-tarjeta);
+  border-right: 1px solid var(--color-borde);
+}
+
+.barra-pestanas::-webkit-scrollbar {
+  display: none;
+}
+
+.barra-pestanas a {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 68px;                   /* área cómoda para el dedo */
+  padding: 8px 2px;
+  border-radius: var(--radio);
+  color: var(--color-texto-suave);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.barra-pestanas .icono {
+  width: var(--tamano-icono);
+  height: var(--tamano-icono);
+}
+
+/* Pestaña en la que está el usuario: fondo naranjo, ícono y texto blancos */
+.barra-pestanas a[aria-current="page"] {
+  background: var(--color-principal);
+  color: #fff;
+}
+
+.barra-pestanas a:active {
+  background: var(--color-principal-suave);
+}
+
+.barra-pestanas a[aria-current="page"]:active {
+  background: var(--color-principal-oscuro);
+}
+
+.barra-pestanas a:focus-visible {
+  outline: 3px solid var(--color-principal-oscuro);
+  outline-offset: 2px;
+}
+
 /* ---------- Contenido de cada pestaña ---------- */
 #contenido {
-  max-width: var(--ancho-maximo);
-  margin: 0 auto;
-  padding: var(--espacio);
-  /* deja espacio para que la barra de abajo no tape el contenido */
-  padding-bottom: calc(var(--alto-barra-pestanas) + var(--margen-seguro-abajo) + var(--espacio));
+  grid-column: 2;                     /* columna derecha */
+  grid-row: 2;
+  overflow-y: auto;                   /* solo el contenido se desliza; encabezado y barra quedan fijos */
+  /* en pantallas grandes el contenido queda centrado con un ancho máximo */
+  padding: var(--espacio) max(var(--espacio), (100% - var(--ancho-maximo)) / 2)
+           calc(var(--espacio) + var(--margen-seguro-abajo));
   outline: none;
 }
 
@@ -114,6 +184,32 @@ a {
   color: var(--color-texto-suave);
 }
 
+/* ---------- Botones (naranjo como color principal) ---------- */
+.boton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 20px;
+  border: none;
+  border-radius: var(--radio);
+  background: var(--color-principal);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.boton:active {
+  background: var(--color-principal-oscuro);
+}
+
+.boton-secundario {
+  background: var(--color-principal-suave);
+  color: var(--color-principal-oscuro);
+}
+
 /* Etiqueta para marcar pantallas que aún no están hechas */
 .en-construccion {
   display: inline-block;
@@ -121,7 +217,7 @@ a {
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--color-principal-suave);
-  color: var(--color-principal);
+  color: var(--color-principal-oscuro);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -130,61 +226,6 @@ a {
 .error-pantalla {
   border-color: #f1aeb5;
   background: #fff5f5;
-}
-
-/* ---------- Barra de pestañas (abajo) ---------- */
-.barra-pestanas {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 10;
-  display: flex;
-  justify-content: safe center;      /* centrada si cabe; si no, se desliza */
-  overflow-x: auto;                  /* 8 pestañas no caben en un celular: se desliza de lado */
-  scrollbar-width: none;
-  padding-bottom: var(--margen-seguro-abajo);
-  background: var(--color-tarjeta);
-  border-top: 1px solid var(--color-borde);
-}
-
-.barra-pestanas::-webkit-scrollbar {
-  display: none;
-}
-
-.barra-pestanas a {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 72px;                   /* área cómoda para el dedo */
-  min-height: var(--alto-barra-pestanas);
-  padding: 6px 8px;
-  border-top: 3px solid transparent;
-  color: var(--color-texto-suave);
-  font-size: 0.75rem;
-  font-weight: 500;
-  text-decoration: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.barra-pestanas .icono {
-  font-size: 1.4rem;
-  line-height: 1;
-}
-
-/* Pestaña en la que está el usuario */
-.barra-pestanas a[aria-current="page"] {
-  border-top-color: var(--color-principal);
-  color: var(--color-principal);
-  font-weight: 700;
-}
-
-.barra-pestanas a:focus-visible {
-  outline: 3px solid var(--color-principal);
-  outline-offset: -3px;
 }
 
 .aviso-sin-js {

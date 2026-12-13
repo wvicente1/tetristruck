@@ -17,17 +17,34 @@ import * as reportes from './pestanas/reportes.js';
 import * as ajustes from './pestanas/ajustes.js';
 import * as cierre from './pestanas/cierre.js';
 
-// Las 8 pestañas de la barra de abajo, en orden.
-// Para agregar una pestaña: crear su archivo en js/pestanas/ y sumarla aquí.
+// Íconos de la barra: dibujos planos de un solo color (SVG de 24 × 24).
+// Toman el color del texto (currentColor), así la pestaña activa queda naranja o blanca.
+const ICONOS = {
+  inicio: '<path d="M12 3 2 11.5 3.3 13 5 11.6V21h5v-6h4v6h5v-9.4l1.7 1.4 1.3-1.5-4-3.4V4h-3v1.6z"/>',
+  calendario: '<path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zM5 9v11h14V9zm2 2h4v4H7z"/>',
+  caja: '<path d="M2 6h20v12H2zm10 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 8v2h2V8zm14 6v2h2v-2z"/>',
+  cocina: '<circle cx="7" cy="10" r="4"/><circle cx="12" cy="7.5" r="4.5"/><circle cx="17" cy="10" r="4"/>'
+    + '<rect x="6" y="10" width="12" height="7"/><rect x="6" y="18.5" width="12" height="2.5" rx=".5"/>',
+  inventario: '<path d="M3 4h18v4H3zm1 5h16v11H4zm5 2v2h6v-2z"/>',
+  menu: '<path d="M4 2h1.5v6h1.25V2h1.5v6H9.5V2H11v7a3 3 0 0 1-2.25 2.9V22h-2.5V11.9A3 3 0 0 1 4 9zm11 0c3 1 5 4 5 9h-2.5v11H15z"/>',
+  reportes: '<path d="M3 20h18v2H3zm2-9h3v8H5zm5.5-5h3v13h-3zm5.5 7h3v6h-3z"/>',
+  ajustes: '<path d="M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/>'
+    + [0, 45, 90, 135, 180, 225, 270, 315]
+      .map((grados) => `<rect x="10.5" y="1.5" width="3" height="5" rx=".5" transform="rotate(${grados} 12 12)"/>`)
+      .join(''),
+};
+
+// Las 8 pestañas de la barra lateral, en orden.
+// Para agregar una pestaña: crear su archivo en js/pestanas/, sumarla aquí y dibujar su ícono arriba.
 const PESTANAS = [
-  { id: 'inicio', nombre: 'Inicio', icono: '🏠', modulo: inicio },
-  { id: 'calendario', nombre: 'Calendario', icono: '📅', modulo: calendario },
-  { id: 'caja', nombre: 'Caja', icono: '💵', modulo: caja },
-  { id: 'cocina', nombre: 'Cocina', icono: '🍳', modulo: cocina },
-  { id: 'inventario', nombre: 'Inventario', icono: '📦', modulo: inventario },
-  { id: 'menu', nombre: 'Menú', icono: '🌭', modulo: menu },
-  { id: 'reportes', nombre: 'Reportes', icono: '📊', modulo: reportes },
-  { id: 'ajustes', nombre: 'Ajustes', icono: '⚙️', modulo: ajustes },
+  { id: 'inicio', nombre: 'Inicio', modulo: inicio },
+  { id: 'calendario', nombre: 'Calendario', modulo: calendario },
+  { id: 'caja', nombre: 'Caja', modulo: caja },
+  { id: 'cocina', nombre: 'Cocina', modulo: cocina },
+  { id: 'inventario', nombre: 'Inventario', modulo: inventario },
+  { id: 'menu', nombre: 'Menú', modulo: menu },
+  { id: 'reportes', nombre: 'Reportes', modulo: reportes },
+  { id: 'ajustes', nombre: 'Ajustes', modulo: ajustes },
 ];
 
 // Pantallas sin botón en la barra: se llega a ellas desde otra pestaña (ej: href="#cierre").
@@ -41,14 +58,16 @@ const titulo = document.getElementById('titulo-pantalla');
 const contenido = document.getElementById('contenido');
 const barra = document.getElementById('barra-pestanas');
 
-// Crea un botón (enlace) por cada pestaña en la barra de abajo.
+// Crea un botón (enlace) por cada pestaña en la barra lateral.
 function crearBarraPestanas() {
   for (const pestana of PESTANAS) {
     const enlace = document.createElement('a');
     enlace.href = `#${pestana.id}`;
     enlace.dataset.pestana = pestana.id;
     enlace.innerHTML = `
-      <span class="icono" aria-hidden="true">${pestana.icono}</span>
+      <svg class="icono" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
+        ${ICONOS[pestana.id]}
+      </svg>
       <span>${pestana.nombre}</span>`;
     barra.appendChild(enlace);
   }
@@ -94,7 +113,7 @@ function mostrarPantallaActual() {
   }
 
   marcarPestanaActiva(pantalla.id);
-  window.scrollTo(0, 0);
+  contenido.scrollTop = 0; // vuelve arriba al cambiar de pestaña
 }
 
 crearBarraPestanas();
