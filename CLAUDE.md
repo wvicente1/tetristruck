@@ -1,0 +1,136 @@
+# CLAUDE.md — Prototipo TetrisTruck
+
+Este archivo le da contexto a Claude Code para trabajar en este repositorio. Léelo completo antes de proponer cambios.
+
+## 1. Qué es TetrisTruck
+
+TetrisTruck es una **PWA de planificación y operación por evento para food trucks** de la Región Metropolitana. **No es un POS genérico** (ya existen Loyverse y Fudo): lo que la diferencia es el **planificador de carga por evento basado en el modelo newsvendor** y el **modo sin conexión**.
+
+Es el prototipo (TRL 3–4) de un proyecto del ramo Taller de Diseño e Ingeniería (Ing. Civil Industrial). Se mostrará en una feria universitaria **con datos simulados**.
+
+Ciclo por evento: **Planificar → Comprar → Cargar → Operar → Cerrar → Aprender**.
+
+## 2. Stack
+
+- HTML, CSS y JavaScript (sin frameworks salvo que el equipo lo decida).
+- PWA: instalable desde el navegador, pensada primero para celular (manifest + service worker).
+- **Firebase Cloud Firestore** con persistencia sin conexión. **No usar** Supabase ni Firebase Realtime Database (decisión tomada).
+- Inicio de sesión del dueño con correo o Google (Firebase Authentication).
+- Montos en **pesos chilenos (CLP)**, sin decimales, formato `$9.990`.
+
+### Estructura de carpetas (acordada el 13-12-2026)
+
+Un archivo por pestaña, para que las 3 personas que programan trabajen en archivos distintos y no choquen en Git. La lógica de cálculo va separada de la interfaz (funciones puras en `js/logica/`).
+
+```
+index.html              página única de la app
+manifest.json, sw.js    instalación como PWA y modo sin internet
+css/estilos.css         estilos comunes
+js/app.js               arranque y navegación entre pestañas
+js/firebase.js          conexión a Firestore (persistencia sin conexión) y Authentication
+js/datos.js             funciones para leer y guardar cada colección de Firestore
+js/pestanas/            un archivo por pestaña: inicio.js, calendario.js, caja.js, cocina.js,
+                        cierre.js, inventario.js, menu.js, reportes.js, ajustes.js
+js/logica/              cálculos sin pantalla: newsvendor.js, mermas.js, stock.js
+datos-simulados/        eventos y ventas de ejemplo para pruebas y la feria
+```
+
+Colecciones de Firestore previstas: negocio, productos y recetas, insumos, eventos, pedidos y ventas, compras, cierres. Cambiar nombres de colecciones o campos solo con acuerdo de los tres.
+
+### Quién es dueño de cada parte
+
+| Persona | Archivos |
+| --- | --- |
+| Persona 1 (Vicente) | `index.html`, `manifest.json`, `sw.js`, `css/estilos.css`, `js/app.js`, `js/firebase.js`, `js/datos.js`, `js/logica/stock.js`, pestañas `menu.js`, `inventario.js`, `ajustes.js` |
+| Persona 2 | pestañas `inicio.js`, `calendario.js`, `reportes.js`, `js/logica/newsvendor.js`, `datos-simulados/` |
+| Persona 3 | pestañas `caja.js`, `cocina.js`, `cierre.js`, `js/logica/mermas.js` |
+
+Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/datos.js`) los cambia Persona 1. **Si una tarea necesita tocar un archivo de otra persona o uno compartido, avisarle al usuario antes** para que lo coordine con el equipo, y hacerlo en un Pull Request chico y aparte.
+
+### Comandos
+
+Comandos (servidor local, despliegue, pruebas): **por definir**. Cuando existan, anotarlos aquí.
+
+## 3. Prioridades del prototipo
+
+1. **Imprescindible:** recetas/insumos, calendario de eventos, venta rápida con descuento de stock por receta, cierre de evento, sugerencia newsvendor.
+2. **Segunda prioridad:** compras, alerta de agotamiento, pantalla de cocina, modo sin internet.
+3. **Si alcanza:** pantalla para el cliente, menú QR, aviso por WhatsApp.
+
+No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el equipo lo pida.
+
+## 4. Reglas de dominio
+
+**Cuentas y roles**
+- Una cuenta = un food truck.
+- Dos modos: **dueño** (planificar, comprar, analizar) y **operación** (caja y cocina).
+- Dueño: entra con correo y contraseña o con Google, acceso total. **Para pasar a modo dueño se pide la contraseña del dueño.**
+- Trabajadores: **sin PIN ni inicio de sesión propio**, para no retrasar la atención. El modo operación (Caja y Cocina) queda abierto en el dispositivo una vez que el dueño inició sesión.
+  - *Decisión del 10-12-2026:* **se quitó el PIN de 4 dígitos** para trabajadores que estaba en la versión anterior, para evitar retrasos en cocina. No volver a agregarlo sin consultar al equipo.
+- Todo debe funcionar desde **un solo celular**. Un segundo dispositivo con navegador puede ser pantalla de cocina (fija en modo cocina, sin PIN). Si no es táctil o no hay internet, los pedidos se marcan listos desde la caja.
+
+**Pestañas:** Inicio · Calendario · Caja · Cocina · Inventario · Menú · Reportes · Ajustes.
+
+**Configuración inicial (~10–15 min):** negocio (nombre, comuna, tipos de evento, horario), menú con **recetas precargadas chilenas** editables (completo italiano, dinámico, churrasco, papas fritas, empanadas, sopaipillas, hamburguesa, bebidas) y precio base, insumos generados desde las recetas (unidad de compra y equivalencia, costo, qué pasa si sobra: se bota / sirve para el próximo evento / dura X días), stock en bodega (opcional), ventas mín. y máx. por tipo de evento, equipo (opcional).
+
+**Ciclo del evento**
+- A. Crear evento: tipo, fecha/horario, lugar, asistencia esperada (baja/media/alta), productos. Los **precios del evento** parten del precio base; cambiarlos afecta solo ese evento, con opción "guardar como nuevo precio base".
+- B. Sugerencia de carga (necesitas / tienes / comprar). Guardar **lo sugerido y lo elegido** por el dueño.
+- C. Compras: marcar comprado + precio (alimenta bodega y costos).
+- D. Confirmar carga: checklist de lo que sube al camión = **stock inicial**.
+- E. Iniciar evento con monto inicial de caja (sencillo).
+- F. Cierre: conteo de sobrante y su destino, cuadratura de caja, resumen (ventas, merma, ganancia).
+- G. El evento entra al historial de su tipo.
+
+**Pedidos**
+- **Una sola cola de cocina FIFO**, sin importar el canal (ventanilla o WhatsApp).
+- WhatsApp **se ingresa a mano** en Caja: canal, nombre/teléfono, hora de retiro ("lo antes posible" o una hora). **Sin API de WhatsApp.** Los pedidos con hora entran a la cola unos minutos antes según el tiempo de preparación.
+- Botones "Confirmar por WhatsApp" y "Avisar listo" abren el chat (`wa.me`) con el mensaje ya escrito.
+- Espera estimada = pedidos en cola × tiempo promedio de preparación.
+- Cocina muestra canal, nombre, hora de retiro y estado de pago.
+
+**Pagos y cuadratura**
+- Medios: efectivo, tarjeta (terminal externo) y transferencia. Un toque al enviar el pedido; el medio más usado queda por defecto.
+- Pedidos de WhatsApp pueden quedar "por pagar"; las transferencias se marcan como verificadas.
+- Efectivo esperado = sencillo inicial + ventas en efectivo, comparado con lo contado. Totales de tarjeta y transferencia aparte.
+
+**Mermas y demanda**
+- No se exige registrar mermas durante la atención (solo un botón opcional para incidentes grandes).
+- Merma por sobrante = lo que sobra y se bota (conteo de cierre).
+- **Merma operacional = stock inicial − (ventas × receta) − sobrante contado.**
+- El conteo de cierre es solo de **insumos clave** (perecibles o caros), en las unidades del dueño; la app propone la cantidad teórica.
+- Si la merma operacional de un insumo se repite, sugerir un **factor de rendimiento** (p. ej. palta +10 %).
+- **Demanda no atendida:** si en caja se toca un producto agotado, se registra como pedido no atendido.
+
+## 5. Sugerencia de carga (newsvendor)
+
+Por cada producto del evento:
+
+1. **Eventos similares:** mismo tipo + día/horario + asistencia esperada. Normalizar por duración (**ventas por hora**).
+2. **Demanda real (corrige censura):** vendido + pedidos no atendidos + estimación por ritmo desde la hora de agotamiento.
+3. **Costos:** `Cu = precio del evento − costo de insumos` (quedarse corto); `Co = costo de los insumos que se pierden si sobra` (considerar el destino del sobrante de cada insumo).
+4. **Fracción crítica** `Cu / (Cu + Co)`: elegir la cantidad que cubre esa fracción de los escenarios (cuantil empírico).
+5. **Con menos de 3 eventos similares:** usar el rango mínimo–máximo que dio el dueño.
+6. Convertir a insumos con la receta (× factor de rendimiento), sumar insumos compartidos, **redondear hacia arriba a la unidad de compra** y **restar lo que hay en bodega**.
+
+Mantener este cálculo en funciones puras y separadas de la interfaz, para poder probarlas y explicarlas en la feria.
+
+## 6. Cómo trabajar con nosotros
+
+- El grupo son 6 estudiantes de Ing. Civil Industrial, pero **programan 3**; algunos saben HTML/CSS/JS. Claude **apoya, no reemplaza**: explica qué cambió y por qué, en palabras simples.
+- Código **simple y legible**, funciones cortas, nombres claros. **Comentarios y textos de la interfaz en español (Chile).**
+- Respetar las decisiones de este archivo. **Si una propuesta cambia algo ya decidido, avisarlo explícitamente** antes de hacerlo.
+- No agregar librerías ni servicios pagados sin preguntar.
+- No subir claves ni archivos de configuración privados; usar datos simulados para pruebas y la feria.
+
+## 7. Git y GitHub
+
+Vicente es nuevo en GitHub y **3 personas programan en paralelo**, cada una en su propia funcionalidad. Claude debe:
+
+- **Explicar cada paso de git** (qué hace el comando y por qué) antes de ejecutarlo.
+- Trabajar en **una rama por funcionalidad** (p. ej. `caja-venta-rapida`, `cierre-evento`), nunca directo en `main`.
+- Antes de empezar: `git pull` en `main` y crear la rama desde ahí.
+- Commits pequeños con mensajes en español que digan qué se hizo.
+- Terminar con un **Pull Request** hacia `main` para que uno de los otros dos programadores lo revise; no hacer merge sin revisión.
+- Si hay conflictos, explicarlos y resolverlos junto al usuario, sin borrar trabajo de otros.
+- Avisar si un cambio toca archivos que probablemente esté editando otra rama.
