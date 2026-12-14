@@ -47,13 +47,20 @@ function sandwich(capas, { sesamo = false } = {}) {
   return svg(dibujo);
 }
 
+// Completo italiano: pan de hot dog abierto, vienesa que asoma por los lados,
+// tomate picado, palta y mayonesa encima.
 function completo() {
+  const tomate = [9, 16, 23, 30, 37, 44, 51]
+    .map((x) => `<rect x="${x}" y="27" width="5.5" height="5" rx="1.2" fill="#e53935"/>`).join('');
+  const palta = [10, 16, 22, 28, 34, 40, 46, 52]
+    .map((x) => `<circle cx="${x + 1}" cy="25" r="4" fill="#7cb342"/>`).join('');
   return svg(`
-    <rect x="4" y="32" width="56" height="16" rx="8" fill="${PAN_SOMBRA}"/>
-    <rect x="2" y="28" width="60" height="8" rx="4" fill="#c0573a"/>
-    <rect x="7" y="23" width="50" height="6" rx="3" fill="#e53935"/>
-    <rect x="7" y="17" width="50" height="7" rx="3.5" fill="#7cb342"/>
-    <polyline points="9,19 15,15 21,19 27,15 33,19 39,15 45,19 51,15 55,18" fill="none" stroke="#fbf4dc" stroke-width="2.5" stroke-linejoin="round"/>`);
+    <rect x="6" y="22" width="52" height="22" rx="11" fill="${PAN}"/>
+    <rect x="1" y="31" width="62" height="9" rx="4.5" fill="#c0573a"/>
+    ${tomate}
+    ${palta}
+    <polyline points="9,23 14,19 19,23 24,19 29,23 34,19 39,23 44,19 49,23 54,19" fill="none" stroke="#fbf4dc" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M5 37 h54 v3 a10 10 0 0 1 -10 10 h-34 a10 10 0 0 1 -10 -10 Z" fill="${PAN_SOMBRA}"/>`);
 }
 
 // Papas en su cono: más grande y con más papas según el tamaño.
