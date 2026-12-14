@@ -273,6 +273,10 @@ function alHacerClic(clic) {
   if (!boton) return;
 
   const { accion, id } = boton.dataset;
+  if (accion === 'ver-pedido') {
+    document.getElementById('caja-pedido').scrollIntoView({ behavior: 'smooth' });
+    return;
+  }
   mensaje = '';
   if (accion === 'agregar') agregar(id);
   if (accion === 'quitar') quitar(id);
@@ -283,28 +287,64 @@ function alHacerClic(clic) {
 
 // ---------- Pantalla ----------
 
+// Una sección por categoría, en este orden, con su emoji. Los colores están en ESTILOS.
+const CATEGORIAS = [
+  { nombre: 'Comida', emoji: '🍽️' },
+  { nombre: 'Papas', emoji: '🍟' },
+  { nombre: 'Bebidas', emoji: '🥤' },
+  { nombre: 'Jugos naturales', emoji: '🧃' },
+];
+
+// Emoji de cada producto. Si un producto no está aquí, usa el de su categoría.
+const EMOJI_PRODUCTO = {
+  'completo-italiano': '🌭', 'churrasco-italiano': '🥩', hamburguesa: '🍔',
+  'barros-jarpa': '🥪', 'barros-luco': '🧀', chacarero: '🌶️',
+  'bebida-agua-sin-gas': '💧', 'bebida-agua-con-gas': '🫧',
+  'bebida-red-bull': '⚡', 'bebida-monster': '⚡', te: '🍵', cafe: '☕',
+  'jugo-frambuesa': '🍒', 'jugo-frutilla': '🍓', 'jugo-naranja': '🍊', 'jugo-mango': '🥭', 'jugo-pina': '🍍',
+};
+
+function emojiDe(producto) {
+  const categoria = CATEGORIAS.find((c) => c.nombre === producto.categoria);
+  return EMOJI_PRODUCTO[producto.id] ?? categoria?.emoji ?? '🍽️';
+}
+
 function dibujarBotonProducto({ productoId, precio }) {
   const producto = buscarProducto(productoId);
   const hay = alcanzaParaUnaMas(producto);
   const enPedido = pedido[productoId] ?? 0;
   return `
     <button class="caja-producto" data-accion="agregar" data-id="${productoId}" ${hay ? '' : 'disabled'}>
-      <span>${producto.nombre}</span>
-      <strong>${formatoPesos(precio)}</strong>
-      ${hay ? '' : '<span class="caja-agotado">Agotado</span>'}
+      <span class="caja-emoji" aria-hidden="true">${emojiDe(producto)}</span>
+      <span class="caja-nombre">${producto.nombre}</span>
+      <strong class="caja-precio">${hay ? formatoPesos(precio) : 'Agotado'}</strong>
       ${enPedido ? `<span class="caja-contador">${enPedido}</span>` : ''}
     </button>`;
 }
 
-// Una sección por categoría, en este orden. Las que no tienen productos en el evento no se muestran.
-const CATEGORIAS = ['Comida', 'Papas', 'Bebidas', 'Jugos naturales'];
-
+// Las categorías sin productos en el evento no se muestran.
 function dibujarCategoria(categoria) {
-  const delEvento = evento.productos.filter((p) => buscarProducto(p.productoId).categoria === categoria);
+  const delEvento = evento.productos.filter((p) => buscarProducto(p.productoId).categoria === categoria.nombre);
   if (delEvento.length === 0) return '';
   return `
-    <h3 class="caja-categoria">${categoria}</h3>
-    <div class="caja-productos">${delEvento.map(dibujarBotonProducto).join('')}</div>`;
+    <section class="tarjeta caja-seccion" data-categoria="${categoria.nombre}">
+      <h2 class="caja-categoria"><span aria-hidden="true">${categoria.emoji}</span> ${categoria.nombre}</h2>
+      <div class="caja-productos">${delEvento.map(dibujarBotonProducto).join('')}</div>
+    </section>`;
+}
+
+// Barra fija abajo con el total, para no tener que bajar hasta el pedido.
+function dibujarBarraTotal() {
+  const unidades = Object.values(pedido).reduce((suma, cantidad) => suma + cantidad, 0);
+  if (unidades === 0) return '';
+  return `
+    <div class="caja-barra">
+      <span class="caja-barra-texto">
+        <small>${unidades} ${unidades === 1 ? 'producto' : 'productos'}</small>
+        <strong>${formatoPesos(totalPedido())}</strong>
+      </span>
+      <button class="boton" data-accion="ver-pedido">Cobrar</button>
+    </div>`;
 }
 
 function dibujarLineaPedido([productoId, cantidad]) {
@@ -343,12 +383,10 @@ function dibujar() {
 
   raiz.innerHTML = `
     ${mensaje ? `<p class="caja-mensaje" role="status">${mensaje}</p>` : ''}
-    <section class="tarjeta">
-      <h2>Productos</h2>
-      ${CATEGORIAS.map(dibujarCategoria).join('')}
-    </section>
-    <section class="tarjeta">
-      <h2>Pedido actual</h2>
+    ${CATEGORIAS.map(dibujarCategoria).join('')}
+    ${dibujarBarraTotal()}
+    <section class="tarjeta caja-pedido" id="caja-pedido">
+      <h2>🧾 Pedido actual</h2>
       ${hayPedido
         ? `<ul class="caja-lista">${lineas.map(dibujarLineaPedido).join('')}</ul>`
         : '<p class="texto-suave">Toca un producto para agregarlo.</p>'}
@@ -373,25 +411,47 @@ export function mostrar(contenedor) {
 
 // Estilos solo de Caja (para no tocar css/estilos.css, que es compartido).
 const ESTILOS = `
-  .caja-categoria {
-    margin: 16px 0 8px; font-size: 0.85rem; letter-spacing: 0.04em; text-transform: uppercase;
-    color: var(--color-texto-suave);
-  }
-  .caja-categoria:first-of-type { margin-top: 0; }
-  .caja-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+  /* Colores de cada categoría: fondo suave, borde y texto del título */
+  .caja-seccion[data-categoria="Comida"] { --cat-fondo: #fff1e6; --cat-borde: #f6c39b; --cat-texto: #9a3f0b; }
+  .caja-seccion[data-categoria="Papas"] { --cat-fondo: #fff8d6; --cat-borde: #ecd06a; --cat-texto: #7a5a00; }
+  .caja-seccion[data-categoria="Bebidas"] { --cat-fondo: #e7f2ff; --cat-borde: #a9cbf2; --cat-texto: #1d4f8a; }
+  .caja-seccion[data-categoria="Jugos naturales"] { --cat-fondo: #ffecf1; --cat-borde: #f2b0c2; --cat-texto: #9b2348; }
+
+  .caja-seccion { border-top: 4px solid var(--cat-borde); }
+  .tarjeta .caja-categoria { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--cat-texto); }
+  .caja-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
   .caja-producto {
-    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-    min-height: 88px; padding: 12px; border: 2px solid var(--color-borde); border-radius: var(--radio);
-    background: var(--color-tarjeta); color: var(--color-texto); font: inherit; text-align: left; cursor: pointer;
+    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    min-height: 108px; padding: 8px 10px; border: 1px solid var(--cat-borde); border-radius: var(--radio);
+    background: var(--cat-fondo); color: var(--color-texto); font: inherit; text-align: left; cursor: pointer;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); transition: transform 0.08s;
   }
-  .caja-producto:active { border-color: var(--color-principal); background: var(--color-principal-suave); }
-  .caja-producto:disabled, .caja-pagos .boton:disabled, .caja-mini:disabled { opacity: 0.5; cursor: not-allowed; }
-  .caja-agotado { font-size: 0.8rem; font-weight: 700; color: var(--color-principal-oscuro); }
+  .caja-producto:active { transform: scale(0.96); border-color: var(--color-principal); }
+  .caja-nombre, .caja-precio { font-size: 0.9rem; }
+  .caja-emoji { font-size: 1.75rem; line-height: 1.1; margin-bottom: 2px; }
+  .caja-nombre { font-weight: 600; line-height: 1.25; }
+  .caja-precio { margin-top: auto; color: var(--color-principal-oscuro); }
+  .caja-producto:disabled { filter: grayscale(1); opacity: 0.55; cursor: not-allowed; }
+  .caja-producto:disabled .caja-precio { color: var(--color-texto-suave); }
+  .caja-pagos .boton:disabled, .caja-mini:disabled { opacity: 0.5; cursor: not-allowed; }
   .caja-contador {
     position: absolute; top: 8px; right: 8px; min-width: 28px; height: 28px; padding: 0 6px;
     display: grid; place-items: center; border-radius: 999px;
-    background: var(--color-principal); color: #fff; font-weight: 700;
+    background: var(--color-principal); color: #fff; font-weight: 700; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
   }
+
+  /* Barra fija abajo con el total */
+  .caja-barra {
+    position: sticky; bottom: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-bottom: var(--espacio); padding: 10px 10px 10px var(--espacio); border-radius: var(--radio);
+    background: var(--color-texto); color: #fff; box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+  }
+  .caja-barra-texto { display: grid; line-height: 1.2; }
+  .caja-barra-texto small { opacity: 0.8; }
+  .caja-barra strong { font-size: 1.2rem; }
+
+  .caja-pedido { border-top: 4px solid var(--color-principal); }
   .tarjeta .caja-lista { list-style: none; padding: 0; }
   .caja-linea {
     display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
@@ -400,7 +460,10 @@ const ESTILOS = `
   .caja-linea span:first-child { flex: 1 1 100%; font-weight: 600; } /* nombre arriba, botones abajo */
   .caja-mini { min-width: 44px; min-height: 44px; padding: 0; }
   .caja-subtotal { margin-left: auto; }
-  .caja-total { margin: 12px 0; font-size: 1.25rem; }
+  .caja-total {
+    display: flex; justify-content: space-between; margin: 12px 0; padding: 10px 12px;
+    border-radius: var(--radio); background: var(--color-principal-suave); font-size: 1.25rem;
+  }
   .caja-pagos { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
   .caja-pagos .boton { padding: 0 8px; }
   .caja-vaciar {
