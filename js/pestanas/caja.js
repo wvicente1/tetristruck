@@ -10,7 +10,7 @@
 import { dibujoProducto } from './caja-dibujos.js';
 import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
-  noAtendidos, agotamientos,
+  noAtendidos, agotamientos, escaparHtml,
   empezarNuevoEvento,
 } from './evento-en-curso.js';
 
@@ -21,6 +21,8 @@ const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
 let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
+let canal = 'ventanilla';          // "ventanilla" o "whatsapp" (los de WhatsApp se ingresan a mano)
+let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo antes posible
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
 // ---------- Cálculos ----------
@@ -115,31 +117,91 @@ function quitar(productoId) {
   if (pedido[productoId] <= 0) delete pedido[productoId];
 }
 
-function cobrar(medioPago) {
+// medio = "efectivo", "tarjeta", "transferencia" o "por-pagar" (solo WhatsApp).
+function cobrar(medio) {
   const items = Object.entries(pedido).map(([productoId, cantidad]) => (
     { productoId, cantidad, precio: precioEvento(productoId) }
   ));
   if (items.length === 0) return;
+
+  const esWhatsApp = canal === 'whatsapp';
+  if (esWhatsApp && (!cliente.nombre.trim() || !cliente.telefono.trim())) {
+    avisoFlotante = '💬 Para un pedido de WhatsApp falta el nombre y el teléfono';
+    return;
+  }
 
   for (const item of items) {
     descontarPorReceta(buscarProducto(item.productoId), item.cantidad);
   }
   registrarAgotamientos();
 
+  const porPagar = medio === 'por-pagar';
+  cajaEvento.ultimoNumero += 1;
   const venta = {
     eventoId: evento.id,
     hora: new Date().toISOString(),
+    numero: cajaEvento.ultimoNumero,
+    canal,
+    nombre: cliente.nombre.trim(),
+    telefono: esWhatsApp ? cliente.telefono.trim() : null,
+    retiro: esWhatsApp ? (cliente.retiro || null) : null,  // null = lo antes posible
     items,
     total: totalPedido(),
-    medioPago,
-    verificada: medioPago !== 'transferencia',  // las transferencias se verifican después
+    medioPago: porPagar ? null : medio,
+    pagado: !porPagar,
+    verificada: medio !== 'transferencia',  // las transferencias se verifican después
   };
   ventas.push(venta);
-  usosMedioPago[medioPago] += 1;
+  if (!porPagar) usosMedioPago[medio] += 1;
+
+  const quien = venta.nombre ? ` · ${escaparHtml(venta.nombre)}` : '';
+  const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
+  mensaje = `✅ Pedido #${venta.numero}${quien} · ${formatoPesos(venta.total)} ${como}.`;
+  if (esWhatsApp) {
+    mensaje += `<br><a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">💬 Confirmar por WhatsApp</a>`;
+  }
+
+  // El próximo pedido parte limpio: ventanilla, sin cliente y con el medio más usado.
   pedido = {};
-  medioElegido = null;  // el próximo pedido parte con el medio más usado
-  mensaje = `✅ Venta registrada: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medioPago].toLowerCase()}.`;
+  medioElegido = null;
+  canal = 'ventanilla';
+  cliente = { nombre: '', telefono: '', retiro: '' };
   console.log('Venta guardada (en memoria):', venta);
+}
+
+// ---------- WhatsApp (sin API: solo abre el chat con el mensaje escrito) ----------
+
+// "9 1234 5678" → "56912345678" (formato que pide wa.me).
+function telefonoParaWhatsApp(telefono) {
+  const digitos = telefono.replace(/\D/g, '');
+  if (digitos.length === 9 && digitos.startsWith('9')) return `56${digitos}`;
+  if (digitos.length === 8) return `569${digitos}`;
+  return digitos;
+}
+
+function linkWhatsApp(venta) {
+  const productosTexto = venta.items
+    .map((item) => `- ${item.cantidad} ${buscarProducto(item.productoId).nombre}`)
+    .join('\n');
+  const texto = [
+    `¡Hola ${venta.nombre}! Recibimos tu pedido #${venta.numero}:`,
+    productosTexto,
+    `Total: ${formatoPesos(venta.total)} (${venta.pagado ? 'pagado' : 'por pagar'})`,
+    `Retiro: ${venta.retiro ? `a las ${venta.retiro}` : 'lo antes posible'}.`,
+    '¡Gracias!',
+  ].join('\n');
+  return `https://wa.me/${telefonoParaWhatsApp(venta.telefono)}?text=${encodeURIComponent(texto)}`;
+}
+
+// Un pedido "por pagar" se paga después: queda con su medio y cuenta en la caja.
+function pagarPedido(indice, medio) {
+  const venta = ventas[indice];
+  venta.medioPago = medio;
+  venta.pagado = true;
+  venta.verificada = medio !== 'transferencia';
+  venta.horaPago = new Date().toISOString();
+  usosMedioPago[medio] += 1;
+  mensaje = `✅ Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
 }
 
 // El sencillo se escribe en pesos; si queda vacío se parte con $0.
@@ -154,10 +216,11 @@ function verificarTransferencia(indice) {
   ventas[indice].verificada = true;
 }
 
-// La transferencia no llegó: se anula la venta y los insumos vuelven al camión.
-function anularTransferencia(indice) {
+// Se anula la venta (la transferencia no llegó o el cliente de WhatsApp no vino)
+// y los insumos vuelven al camión.
+function anularVenta(indice, motivo) {
   const venta = ventas[indice];
-  if (!confirm(`¿Anular la venta de ${formatoPesos(venta.total)}? La transferencia no llegó.`)) return;
+  if (!confirm(`¿Anular el pedido #${venta.numero ?? ''} de ${formatoPesos(venta.total)}? ${motivo}`)) return;
   venta.anulada = true;
   for (const item of venta.items) {
     devolverPorReceta(buscarProducto(item.productoId), item.cantidad);
@@ -206,7 +269,16 @@ function alHacerClic(clic) {
   if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
   if (accion === 'verificar') verificarTransferencia(Number(id));
-  if (accion === 'anular') anularTransferencia(Number(id));
+  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.');
+  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.');
+  if (accion === 'pagar') {
+    const [indice, medio] = id.split(':');
+    pagarPedido(Number(indice), medio);
+  }
+  if (accion === 'canal') {
+    canal = id;
+    if (canal === 'ventanilla' && medioElegido === 'por-pagar') medioElegido = null;
+  }
   if (accion === 'nuevo-evento') {
     empezarNuevoEvento();
     pedido = {};
@@ -312,15 +384,73 @@ function dibujarLineaPedido([productoId, cantidad]) {
 // Elegir el medio de pago no cobra: solo lo marca. El elegido queda en naranjo.
 function dibujarBotonPago(medio) {
   const elegido = medio === medioActual();
+  const nombre = medio === 'por-pagar' ? '⏳ Por pagar' : MEDIOS_PAGO[medio];
   return `<button class="boton ${elegido ? '' : 'boton-secundario'}" data-accion="elegir-medio" data-id="${medio}"
-    aria-pressed="${elegido}">${elegido ? '✓ ' : ''}${MEDIOS_PAGO[medio]}</button>`;
+    aria-pressed="${elegido}">${elegido ? '✓ ' : ''}${nombre}</button>`;
+}
+
+// Los medios que se muestran: "Por pagar" solo existe para pedidos de WhatsApp.
+function mediosDisponibles() {
+  const medios = Object.keys(MEDIOS_PAGO);
+  return canal === 'whatsapp' ? [...medios, 'por-pagar'] : medios;
 }
 
 // El botón que de verdad cobra: dice cuánto y con qué medio.
 function dibujarBotonCobrar(hayPedido) {
-  const medio = MEDIOS_PAGO[medioActual()].toLowerCase();
-  const texto = hayPedido ? `Cobrar ${formatoPesos(totalPedido())} en ${medio}` : 'Agrega productos para cobrar';
+  const medio = medioActual();
+  let texto = 'Agrega productos para cobrar';
+  if (hayPedido && medio === 'por-pagar') texto = `Enviar pedido de ${formatoPesos(totalPedido())} (por pagar)`;
+  else if (hayPedido) texto = `Cobrar ${formatoPesos(totalPedido())} en ${MEDIOS_PAGO[medio].toLowerCase()}`;
   return `<button class="boton caja-cobrar" data-accion="cobrar" ${hayPedido ? '' : 'disabled'}>${texto}</button>`;
+}
+
+// Ventanilla o WhatsApp. En WhatsApp se piden nombre, teléfono y hora de retiro.
+function dibujarCanal() {
+  const botonCanal = (valor, texto) => `
+    <button class="caja-canal-boton ${canal === valor ? 'caja-canal-activo' : ''}" data-accion="canal" data-id="${valor}"
+      aria-pressed="${canal === valor}">${texto}</button>`;
+  const datosWhatsApp = canal === 'whatsapp' ? `
+    <label>Teléfono <input data-cliente="telefono" type="tel" inputmode="tel" placeholder="9 1234 5678"
+      value="${escaparHtml(cliente.telefono)}"></label>
+    <label>Hora de retiro <input data-cliente="retiro" type="time" value="${escaparHtml(cliente.retiro)}">
+      <small class="texto-suave">Vacío = lo antes posible</small></label>` : '';
+  return `
+    <div class="caja-canal">
+      ${botonCanal('ventanilla', '🪟 Ventanilla')}
+      ${botonCanal('whatsapp', '💬 WhatsApp')}
+    </div>
+    <div class="caja-cliente">
+      <label>Nombre ${canal === 'whatsapp' ? '' : '<small class="texto-suave">(opcional)</small>'}
+        <input data-cliente="nombre" type="text" autocomplete="off" placeholder="Ej: Camila" value="${escaparHtml(cliente.nombre)}"></label>
+      ${datosWhatsApp}
+    </div>`;
+}
+
+// Pedidos de WhatsApp que se enviaron "por pagar": se cobran cuando el cliente llega.
+function dibujarPorPagar() {
+  const pendientes = ventas
+    .map((venta, indice) => ({ venta, indice }))
+    .filter(({ venta }) => venta.pagado === false && !venta.anulada);
+  if (pendientes.length === 0) return '';
+  const filas = pendientes.map(({ venta, indice }) => `
+    <li class="caja-por-pagar-fila">
+      <div>
+        <strong>#${venta.numero} · ${escaparHtml(venta.nombre)}</strong> · ${formatoPesos(venta.total)}
+        <small class="texto-suave">· retiro ${venta.retiro ? `a las ${venta.retiro}` : 'lo antes posible'}</small>
+      </div>
+      <div class="caja-por-pagar-botones">
+        ${Object.keys(MEDIOS_PAGO).map((medio) => `
+          <button class="boton boton-secundario" data-accion="pagar" data-id="${indice}:${medio}">${MEDIOS_PAGO[medio]}</button>`).join('')}
+        <a class="boton boton-secundario" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">💬</a>
+        <button class="boton caja-no-llego" data-accion="no-vino" data-id="${indice}">No vino ✕</button>
+      </div>
+    </li>`).join('');
+  return `
+    <section class="tarjeta caja-por-pagar">
+      <h2>⏳ Pedidos por pagar (${pendientes.length})</h2>
+      <p class="texto-suave">Cuando el cliente pague, toca cómo pagó.</p>
+      <ul class="caja-lista">${filas}</ul>
+    </section>`;
 }
 
 function dibujarStock() {
@@ -404,6 +534,7 @@ function dibujar() {
   // El aviso ("Venta registrada") va dentro del pedido, que es donde está mirando el cajero.
   raiz.innerHTML = `
     ${dibujarEncabezadoEvento()}
+    ${dibujarPorPagar()}
     ${dibujarTransferenciasPendientes()}
     ${dibujarAlertaStock()}
     ${CATEGORIAS.map(dibujarCategoria).join('')}
@@ -415,9 +546,11 @@ function dibujar() {
         ? `<ul class="caja-lista">${lineas.map(dibujarLineaPedido).join('')}</ul>`
         : '<p class="texto-suave">Toca un producto para agregarlo.</p>'}
       <p class="caja-total">Total: <strong>${formatoPesos(totalPedido())}</strong></p>
+      <p class="caja-subtitulo">¿Por dónde llegó?</p>
+      ${dibujarCanal()}
       <p class="caja-subtitulo">Medio de pago</p>
       <div class="caja-pagos">
-        ${Object.keys(MEDIOS_PAGO).map(dibujarBotonPago).join('')}
+        ${mediosDisponibles().map(dibujarBotonPago).join('')}
       </div>
       ${dibujarBotonCobrar(hayPedido)}
       ${hayPedido ? '<button class="caja-vaciar" data-accion="vaciar">Vaciar pedido</button>' : ''}
@@ -432,6 +565,11 @@ export function mostrar(contenedor) {
   mensaje = '';  // el aviso de la última venta no se repite al volver a la pestaña
   raiz = document.createElement('div');
   raiz.addEventListener('click', alHacerClic);
+  // Los datos del cliente se guardan al escribir, para no perderlos cuando se redibuja.
+  raiz.addEventListener('input', (evento) => {
+    const campo = evento.target.dataset.cliente;
+    if (campo) cliente[campo] = evento.target.value;
+  });
   contenedor.appendChild(raiz);
   dibujar();
 }
@@ -460,6 +598,21 @@ const ESTILOS = `
   .caja-emoji svg { display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.15)); }
   .caja-nombre { font-weight: 600; line-height: 1.25; }
   .caja-precio { margin-top: auto; color: var(--color-principal-oscuro); }
+  /* Canal del pedido y datos del cliente */
+  .caja-canal { display: flex; gap: 6px; margin-bottom: 8px; }
+  .caja-canal-boton {
+    flex: 1; padding: 10px; border: 2px solid var(--color-borde); border-radius: var(--radio);
+    background: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .caja-canal-activo { border-color: #25a244; background: #e8f7ec; color: #14692b; }
+  .caja-cliente { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .caja-cliente label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; font-weight: 600; }
+  .caja-cliente input { padding: 8px; border: 1px solid var(--color-borde); border-radius: 8px; font: inherit; }
+  .caja-wsp { display: inline-block; margin-top: 8px; background: #25a244; color: #fff; text-decoration: none; }
+  .caja-por-pagar { border-top: 4px solid #f2a600; background: #fffaf0; }
+  .caja-por-pagar-fila { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--color-borde); }
+  .caja-por-pagar-botones { display: flex; flex-wrap: wrap; gap: 6px; }
+  .caja-por-pagar-botones .boton { padding: 6px 10px; text-decoration: none; }
   /* Agotado: se ve gris pero se puede tocar (anota el pedido no atendido) */
   .caja-agotado { background: #f1f1f1; border-color: var(--color-borde); }
   .caja-agotado .caja-emoji, .caja-agotado .caja-nombre { filter: grayscale(1); opacity: 0.5; }

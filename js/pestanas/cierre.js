@@ -37,7 +37,12 @@ export function resumenPagos(listaVentas, sencilloInicial) {
     }
     validas.push(venta);
   }
+  let porPagar = 0;
   for (const venta of validas) {
+    if (venta.pagado === false) {  // pedido de WhatsApp que todavía no se paga
+      porPagar += venta.total;
+      continue;
+    }
     totales[venta.medioPago] += venta.total;
     cantidad[venta.medioPago] += 1;
     if (venta.medioPago === 'transferencia' && !venta.verificada) transferenciasPendientes += venta.total;
@@ -46,11 +51,12 @@ export function resumenPagos(listaVentas, sencilloInicial) {
     totales,
     cantidad,
     totalVendido: totales.efectivo + totales.tarjeta + totales.transferencia,
-    numeroVentas: validas.length,
+    numeroVentas: cantidad.efectivo + cantidad.tarjeta + cantidad.transferencia,
     anuladas,
     totalAnulado,
     efectivoEsperado: sencilloInicial + totales.efectivo,
     transferenciasPendientes,
+    porPagar,
   };
 }
 
@@ -132,6 +138,10 @@ function cerrarEvento() {
     return;
   }
   const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
+  if (resumen.porPagar > 0
+    && !confirm(`Hay ${formatoPesos(resumen.porPagar)} en pedidos de WhatsApp por pagar. No se contarán como venta. ¿Cerrar igual?`)) {
+    return;
+  }
   if (resumen.transferenciasPendientes > 0
     && !confirm(`Hay ${formatoPesos(resumen.transferenciasPendientes)} en transferencias sin verificar. ¿Cerrar igual?`)) {
     return;
@@ -240,6 +250,10 @@ function dibujarResumen(resumen) {
         <small class="texto-suave">en ${resumen.numeroVentas} ${resumen.numeroVentas === 1 ? 'venta' : 'ventas'}</small></p>
       ${barraPagos(resumen.totales, resumen.cantidad)}
       ${pendientes}
+      ${resumen.porPagar > 0
+        ? `<p class="cierre-nota cierre-nota-aviso">⏳ ${formatoPesos(resumen.porPagar)} en pedidos de WhatsApp por pagar ·
+            <a href="#caja">cobrar en Caja</a></p>`
+        : ''}
       ${anuladas}
       <p class="texto-suave">💳 Compara el total de tarjeta con el cierre de tu terminal (Redcompra, SumUp, etc.).</p>
     </section>`;

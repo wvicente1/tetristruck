@@ -263,13 +263,22 @@ export function agregarStock(insumoId, cantidad) {
 
 export const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 
-// Ventas registradas: { eventoId, hora, items, total, medioPago, verificada, anulada }
+// Ventas registradas (cada venta es también un pedido):
+// { eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada }
+// - canal: "ventanilla" o "whatsapp". telefono y retiro solo en WhatsApp (retiro null = lo antes posible).
+// - pagado: false si es un pedido de WhatsApp "por pagar" (medioPago queda null hasta que pague).
 // "verificada" solo importa en transferencias (true cuando el cajero ve que llegó el dinero).
 // "anulada" = true si la transferencia no llegó: la venta no cuenta en los totales.
 export const ventas = [];
 
 // Caja del evento: sencillo con que se partió y si el evento ya se cerró.
-export const cajaEvento = { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null };
+// "ultimoNumero" es el número del último pedido (cada evento parte de 1).
+export const cajaEvento = { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null, ultimoNumero: 0 };
+
+// Para mostrar texto escrito por el cajero (ej: nombre del cliente) sin romper la página.
+export function escaparHtml(texto) {
+  return String(texto).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 // Demanda que no se pudo atender (la usa Vicente para corregir la sugerencia de carga):
 // - noAtendidos: cada vez que se tocó un producto agotado: { eventoId, productoId, hora }
@@ -288,7 +297,7 @@ export function empezarNuevoEvento() {
   ventas.length = 0;
   noAtendidos.length = 0;
   for (const productoId of Object.keys(agotamientos)) delete agotamientos[productoId];
-  Object.assign(cajaEvento, { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null });
+  Object.assign(cajaEvento, { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null, ultimoNumero: 0 });
   for (const [insumoId, cantidad] of Object.entries(stockInicial)) {
     stock[insumoId].cantidad = cantidad;
   }
