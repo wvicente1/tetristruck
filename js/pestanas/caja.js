@@ -17,6 +17,7 @@ import {
 
 let pedido = {};                   // pedido actual: { productoId: cantidad }
 const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
+let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
@@ -67,6 +68,11 @@ function medioMasUsado() {
   return elegido;
 }
 
+// Medio con que se va a cobrar: el que eligió el cajero o, si no eligió, el más usado.
+function medioActual() {
+  return medioElegido ?? medioMasUsado();
+}
+
 // ---------- Acciones de los botones ----------
 
 function agregar(productoId) {
@@ -100,7 +106,8 @@ function cobrar(medioPago) {
   ventas.push(venta);
   usosMedioPago[medioPago] += 1;
   pedido = {};
-  mensaje = `Venta registrada: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medioPago].toLowerCase()}.`;
+  medioElegido = null;  // el próximo pedido parte con el medio más usado
+  mensaje = `✅ Venta registrada: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medioPago].toLowerCase()}.`;
   console.log('Venta guardada (en memoria):', venta);
 }
 
@@ -129,7 +136,8 @@ function alHacerClic(clic) {
   if (accion === 'agregar') agregar(id);
   if (accion === 'quitar') quitar(id);
   if (accion === 'vaciar') pedido = {};
-  if (accion === 'cobrar') cobrar(id);
+  if (accion === 'elegir-medio') medioElegido = id;
+  if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
   if (accion === 'verificar') verificarTransferencia(Number(id));
   if (accion === 'nuevo-evento') {
@@ -190,7 +198,7 @@ function dibujarBarraTotal() {
         <small>${unidades} ${unidades === 1 ? 'producto' : 'productos'}</small>
         <strong>${formatoPesos(totalPedido())}</strong>
       </span>
-      <button class="boton" data-accion="ver-pedido">Cobrar</button>
+      <button class="boton" data-accion="ver-pedido">Ver pedido ↓</button>
     </div>`;
 }
 
@@ -207,10 +215,18 @@ function dibujarLineaPedido([productoId, cantidad]) {
     </li>`;
 }
 
-function dibujarBotonPago(medio, hayPedido) {
-  const clase = medio === medioMasUsado() ? 'boton' : 'boton boton-secundario';
-  return `<button class="${clase}" data-accion="cobrar" data-id="${medio}" ${hayPedido ? '' : 'disabled'}>
-    ${MEDIOS_PAGO[medio]}</button>`;
+// Elegir el medio de pago no cobra: solo lo marca. El elegido queda en naranjo.
+function dibujarBotonPago(medio) {
+  const elegido = medio === medioActual();
+  return `<button class="boton ${elegido ? '' : 'boton-secundario'}" data-accion="elegir-medio" data-id="${medio}"
+    aria-pressed="${elegido}">${elegido ? '✓ ' : ''}${MEDIOS_PAGO[medio]}</button>`;
+}
+
+// El botón que de verdad cobra: dice cuánto y con qué medio.
+function dibujarBotonCobrar(hayPedido) {
+  const medio = MEDIOS_PAGO[medioActual()].toLowerCase();
+  const texto = hayPedido ? `Cobrar ${formatoPesos(totalPedido())} en ${medio}` : 'Agrega productos para cobrar';
+  return `<button class="boton caja-cobrar" data-accion="cobrar" ${hayPedido ? '' : 'disabled'}>${texto}</button>`;
 }
 
 function dibujarStock() {
@@ -290,21 +306,24 @@ function dibujar() {
   const lineas = Object.entries(pedido);
   const hayPedido = lineas.length > 0;
 
+  // El aviso ("Venta registrada") va dentro del pedido, que es donde está mirando el cajero.
   raiz.innerHTML = `
     ${dibujarEncabezadoEvento()}
-    ${avisoMensaje}
     ${dibujarTransferenciasPendientes()}
     ${CATEGORIAS.map(dibujarCategoria).join('')}
     ${dibujarBarraTotal()}
     <section class="tarjeta caja-pedido" id="caja-pedido">
       <h2>🧾 Pedido actual</h2>
+      ${avisoMensaje}
       ${hayPedido
         ? `<ul class="caja-lista">${lineas.map(dibujarLineaPedido).join('')}</ul>`
         : '<p class="texto-suave">Toca un producto para agregarlo.</p>'}
       <p class="caja-total">Total: <strong>${formatoPesos(totalPedido())}</strong></p>
+      <p class="caja-subtitulo">Medio de pago</p>
       <div class="caja-pagos">
-        ${Object.keys(MEDIOS_PAGO).map((medio) => dibujarBotonPago(medio, hayPedido)).join('')}
+        ${Object.keys(MEDIOS_PAGO).map(dibujarBotonPago).join('')}
       </div>
+      ${dibujarBotonCobrar(hayPedido)}
       ${hayPedido ? '<button class="caja-vaciar" data-accion="vaciar">Vaciar pedido</button>' : ''}
     </section>
     ${dibujarStock()}`;
@@ -398,6 +417,13 @@ const ESTILOS = `
   }
   .caja-pagos { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
   .caja-pagos .boton { padding: 0 8px; }
+  .caja-subtitulo { margin: 0 0 6px; font-weight: 600; color: var(--color-texto-suave); }
+  .caja-cobrar {
+    width: 100%; min-height: 56px; margin-top: 12px; font-size: 1.1rem;
+    background: #2e7d32; box-shadow: 0 2px 6px rgb(0 0 0 / 0.15);
+  }
+  .caja-cobrar:active { background: #1b5e20; }
+  .caja-cobrar:disabled { opacity: 0.5; cursor: not-allowed; }
   .caja-vaciar {
     margin-top: 10px; padding: 8px 0; border: none; background: none;
     color: var(--color-texto-suave); font: inherit; text-decoration: underline; cursor: pointer;
