@@ -49,7 +49,7 @@ export function calcularMermas(insumos, stockInicial, consumo, conteo) {
       destino,
       operacional,
       botado,
-      // Lo perdido en plata: la merma operacional (si es positiva) más lo que se bota.
+      // Lo perdido en dinero: la merma operacional (si es positiva) más lo que se bota.
       costoMerma: Math.round((Math.max(0, operacional) + botado) * insumo.costo),
     };
   });

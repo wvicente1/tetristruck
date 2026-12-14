@@ -4,7 +4,7 @@
 // Venta rápida: el cajero toca productos, ve el total y cobra con un solo toque
 // en el medio de pago. Al cobrar se descuentan los insumos según la receta.
 //
-// Antes de vender se inicia el evento con el sencillo (plata para dar vuelto).
+// Antes de vender se inicia el evento con el sencillo (dinero para dar vuelto).
 // Los datos del evento, el stock y las ventas están en evento-en-curso.js (los comparte con Cierre).
 
 import { dibujoProducto } from './caja-dibujos.js';
@@ -257,7 +257,7 @@ function dibujarInicio() {
   return `
     <section class="tarjeta caja-pedido">
       <h2>💵 Iniciar evento</h2>
-      <p class="texto-suave">${evento.tipo} · Anota cuánta plata hay en la caja para dar vuelto (sencillo).</p>
+      <p class="texto-suave">${evento.tipo} · Anota cuánto dinero hay en la caja para dar vuelto (sencillo).</p>
       <label class="caja-campo">Sencillo inicial
         <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
       </label>

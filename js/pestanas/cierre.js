@@ -54,7 +54,7 @@ export function resumenPagos(listaVentas, sencilloInicial) {
   };
 }
 
-// Diferencia entre lo contado y lo esperado: positiva = sobra plata, negativa = falta.
+// Diferencia entre lo contado y lo esperado: positiva = sobra dinero, negativa = falta.
 export function diferenciaCaja(efectivoContado, efectivoEsperado) {
   return efectivoContado - efectivoEsperado;
 }
@@ -283,7 +283,7 @@ function dibujarConteo() {
 function dibujarCuadratura(resumen) {
   return `
     <section class="tarjeta cierre-tarjeta">
-      ${tituloPaso(3, 'Cuenta la plata')}
+      ${tituloPaso(3, 'Cuenta el dinero')}
       ${ecuacionEfectivo(cajaEvento.sencilloInicial, resumen.totales.efectivo, resumen.efectivoEsperado)}
       <label class="cierre-campo">💵 Efectivo contado
         <input id="cierre-contado" type="number" inputmode="numeric" min="0" step="10" placeholder="Ej: ${resumen.efectivoEsperado}">
@@ -293,7 +293,7 @@ function dibujarCuadratura(resumen) {
     </section>`;
 }
 
-// Merma por insumo como barras: la más larga es la que más plata se perdió.
+// Merma por insumo como barras: la más larga es la que más dinero se perdió.
 function barrasMerma(mermas) {
   const conMerma = mermas.filter((m) => m.costoMerma > 0).sort((a, b) => b.costoMerma - a.costoMerma);
   if (conMerma.length === 0) return '<p class="cierre-nota cierre-nota-ok">🎉 Sin mermas en este evento.</p>';
@@ -343,7 +343,7 @@ function dibujarCierreHecho() {
       <p class="cierre-diferencia ${clase}">${texto}</p>
     </section>
     <section class="tarjeta cierre-tarjeta">
-      <h2>🗑️ ¿Dónde se perdió plata?</h2>
+      <h2>🗑️ ¿Dónde se perdió dinero?</h2>
       ${barrasMerma(c.mermas)}
     </section>
     <section class="tarjeta cierre-tarjeta">

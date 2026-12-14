@@ -264,7 +264,7 @@ export function agregarStock(insumoId, cantidad) {
 export const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 
 // Ventas registradas: { eventoId, hora, items, total, medioPago, verificada, anulada }
-// "verificada" solo importa en transferencias (true cuando el cajero ve que llegó la plata).
+// "verificada" solo importa en transferencias (true cuando el cajero ve que llegó el dinero).
 // "anulada" = true si la transferencia no llegó: la venta no cuenta en los totales.
 export const ventas = [];
 
