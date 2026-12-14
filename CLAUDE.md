@@ -53,6 +53,8 @@ Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/dato
 
 Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista del usuario, no se programa: se le pide a su dueño.
 
+**Quién está programando:** las tres personas usan Claude en este repositorio. Si al empezar no está claro quién es el usuario (Simon, Vicente o Matias), Claude lo pregunta antes de programar.
+
 - **Simon (Persona 1), configurar el negocio y el inventario:** íconos PNG y `manifest.json`; modo sin internet (`sw.js`); conexión a Firebase e inicio de sesión del dueño (`firebase.js`); Menú (recetas precargadas, editar recetas, precio base); Inventario (insumos con unidad de compra, costo y destino del sobrante, stock en bodega y **confirmar carga** = stock inicial); Ajustes (asistente de configuración inicial y contraseña para modo dueño); funciones de stock (`stock.js`).
 - **Vicente (Persona 2), planificar y aprender:** archivos compartidos; Calendario (crear evento, precios del evento, sugerencia de carga con lo sugerido y lo elegido, **lista de compras y marcar comprado**); cálculo newsvendor (`newsvendor.js`); Reportes (historial por tipo y factor de rendimiento); Inicio (resumen del próximo evento); datos simulados.
 - **Matias (Persona 3), operar y cerrar:** Caja (iniciar evento con sencillo, venta rápida, medios de pago, pedidos de WhatsApp a mano, pedidos no atendidos y **alerta de agotamiento**); Cocina (cola FIFO, marcar listo, botones de WhatsApp); Cierre (conteo de sobrante, cuadratura de caja, resumen); merma operacional (`mermas.js`).
@@ -65,6 +67,13 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 | Sumar insumos al comprar | Simon (`stock.js`) | Vicente (Calendario) | Igual, p. ej. `agregarStock(insumo, cantidad)` |
 | Recetas y productos | Simon | Todos | Campos de cada receta (nombre, precio base, insumos y cantidades) |
 | Ventas, no atendidos y hora de agotamiento | Matias los guarda | Vicente (sugerencia newsvendor) | Campos que se guardan de cada evento |
+| Evento: productos y precios del evento | Vicente (Calendario) | Matias (Caja) | Campos del evento. Caja cobra el **precio del evento**, no el precio base |
+| Lo elegido en la sugerencia de carga | Vicente (Calendario) | Simon (confirmar carga) | Lista de insumos y cantidades elegidas; el checklist de carga parte de ahí |
+| Stock inicial del evento (carga confirmada) | Simon (Inventario) | Matias (Cierre, `mermas.js`) | Dónde se guarda; la merma operacional parte de ese número |
+| Sobrante que vuelve a bodega | Matias (Cierre) | Simon (`stock.js`) | Usar la misma función `agregarStock(insumo, cantidad)` para lo que "sirve para el próximo evento" |
+| Merma por insumo y factor de rendimiento | Matias calcula la merma (`mermas.js`); Vicente sugiere el factor (Reportes) | Simon lo guarda en el insumo; Vicente lo usa en `newsvendor.js` | Nombre del campo en el insumo, p. ej. `factorRendimiento` (1,10 = +10 %) |
+| Tipos de evento y ventas mín./máx. por tipo | Simon (Ajustes) | Vicente (Calendario y `newsvendor.js`) | Campos del negocio; newsvendor usa el rango con menos de 3 eventos similares |
+| Modo dueño u operación | Simon (Ajustes) | Vicente (`app.js`) | Cómo se sabe el modo actual; en modo operación la barra muestra solo Caja y Cocina |
 | Leer y guardar en Firestore | Vicente (`datos.js`) | Todos | Nombres de colecciones y campos, solo con acuerdo de los tres |
 
 ### Comandos
