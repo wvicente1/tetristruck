@@ -76,6 +76,35 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 | Modo dueño u operación | Simon (Ajustes) | Vicente (`app.js`) | Cómo se guarda el modo actual. `app.js` ya muestra solo Caja y Cocina en modo operación y lo lee en `obtenerModo()`; **provisorio:** se prueba abriendo la app con `?modo=operacion` (ej. `http://localhost:8000/?modo=operacion#caja`) hasta que Simon lo defina |
 | Leer y guardar en Firestore | Vicente (`datos.js`) | Todos | Nombres de colecciones y campos, solo con acuerdo de los tres |
 
+#### Propuestas pendientes de acuerdo
+
+*Propuesta de Matias (13-12-2026), **pendiente de acuerdo**:* no es una decisión todavía. Simon y Vicente la revisan en el Pull Request; cuando los tres estén de acuerdo se quita "pendiente". Mientras tanto, Matias usa estos campos en sus datos de prueba dentro de sus propios archivos.
+
+1. **Descontar insumos al vender** (Simon escribe, Matias usa): `descontarPorReceta(producto, cantidad)`. Preguntas para Simon:
+   - ¿`producto` es el id del producto o el objeto completo con su receta?
+   - ¿La función cambia el stock guardado o devuelve un stock nuevo (función pura)?
+   - ¿Qué hace si no alcanza el stock de un insumo: descuenta igual (queda negativo) o avisa?
+2. **Recetas y productos** (Simon): `{ id, nombre, precioBase, insumos: [{ insumoId, cantidad }] }`.
+3. **Evento: productos y precios del evento** (Vicente): `{ id, tipo, fecha, horaInicio, horaFin, productos: [{ productoId, precio }] }`. Caja cobra `precio`, no `precioBase`.
+   - `fecha` = día del evento en formato `"2026-12-20"`; `horaInicio` y `horaFin` en formato `"12:00"`. *(Propuesto por Matias el 14-12-2026.)*
+   - Caja muestra la fecha y el horario al iniciar el evento y avisa si el evento es de otro día. Mientras el evento no tenga `fecha`, Caja muestra la fecha de hoy.
+4. **Ventas** (Matias guarda, Vicente usa): `{ eventoId, hora, numero, canal, nombre, telefono, retiro, items: [{ productoId, cantidad, precio }], total, medioPago, pagado, verificada, anulada }`. *(Campos agregados el 14-12-2026, Matias de acuerdo.)*
+   - `medioPago` = `"efectivo"`, `"tarjeta"` o `"transferencia"`; queda `null` mientras un pedido de WhatsApp está por pagar (`pagado: false`).
+   - `numero`: número del pedido dentro del evento (parte en 1). `nombre`: nombre del cliente, **obligatorio**.
+   - `canal` = `"ventanilla"` o `"whatsapp"`. `telefono` y `retiro` (hora `"13:30"`, o `null` = lo antes posible) solo en WhatsApp.
+   - `verificada`: la transferencia llegó. `anulada`: la transferencia no llegó o el cliente no vino; no se suma.
+5. **Demanda no atendida por evento** (Matias guarda, Vicente usa en `newsvendor.js`):
+   - `noAtendidos`: `[{ eventoId, productoId, hora }]`, uno por cada vez que en Caja se tocó un producto agotado.
+   - `agotamientos`: `{ productoId: hora }`, la hora en que se agotó cada producto.
+   - `incidentes`: `[{ eventoId, insumoId, cantidad, motivo, hora }]`, pérdidas grandes anotadas en Caja (botón opcional), con `motivo` = `"se-cayo"`, `"se-quemo"`, `"se-echo-a-perder"` u `"otro"`. Se descuentan del stock al anotarlas y ya quedan dentro de la merma operacional del cierre.
+6. **Productos e insumos** (Simon): producto con `categoria`; insumo con `costo` (por unidad), `clave` (se cuenta al cierre), `destino` (`"bota"` o `"proximo"`) y `duraDias` opcional. Función de prueba `devolverPorReceta(producto, cantidad)` para anular ventas.
+7. **Dibujos de los productos en Caja** (Matias; *informativo, se programa más adelante*). El dueño crea sus propios productos en Menú, así que Caja no puede depender de dibujos hechos a mano para cada uno. La idea es una **biblioteca de dibujos** en `js/pestanas/caja-dibujos.js` que elige sola el dibujo, en este orden:
+   1. El dibujo propio del producto, si tiene (los precargados: completo, Kem, etc.).
+   2. Un dibujo de la biblioteca según **palabras del nombre** (sin tildes ni mayúsculas): "Churros con manjar" → churros, "Helado de piña" → helado. Incluye dulces (churros, waffle, helado, crepe, torta, donut, alfajor, brownie, sopaipilla, berlín, galleta, mote con huesillo) y otras comidas (pizza, taco, anticucho, choripán).
+   3. Un dibujo **genérico de su categoría** (Dulces → cupcake, Comida → plato, Bebidas → vaso).
+   - Caja suma la categoría **"Dulces"** y una sección **"Otros"** para cualquier categoría que no conozca, para que ningún producto del evento desaparezca.
+   - **Pregunta para Simon:** ¿la categoría del producto la escribe el dueño libremente o la elige de una lista? Y propuesta opcional: un campo `icono` en el producto para que el dueño elija el dibujo en Menú; si existe, Caja usa ese antes que la elección automática.
+
 ### Comandos
 
 - **Servidor local** (desde la carpeta del proyecto): `python3 -m http.server 8000` y abrir `http://localhost:8000`. También sirve la extensión *Live Server* de VS Code. No abrir `index.html` con doble clic: los módulos JS (`import`/`export`) no cargan desde `file://`.
