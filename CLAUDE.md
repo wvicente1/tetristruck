@@ -94,6 +94,7 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 5. **Demanda no atendida por evento** (Matias guarda, Vicente usa en `newsvendor.js`):
    - `noAtendidos`: `[{ eventoId, productoId, hora }]`, uno por cada vez que en Caja se tocó un producto agotado.
    - `agotamientos`: `{ productoId: hora }`, la hora en que se agotó cada producto.
+   - `incidentes`: `[{ eventoId, insumoId, cantidad, motivo, hora }]`, pérdidas grandes anotadas en Caja (botón opcional), con `motivo` = `"se-cayo"`, `"se-quemo"`, `"se-echo-a-perder"` u `"otro"`. Se descuentan del stock al anotarlas y ya quedan dentro de la merma operacional del cierre.
 6. **Productos e insumos** (Simon): producto con `categoria`; insumo con `costo` (por unidad), `clave` (se cuenta al cierre), `destino` (`"bota"` o `"proximo"`) y `duraDias` opcional. Función de prueba `devolverPorReceta(producto, cantidad)` para anular ventas.
 
 ### Comandos
