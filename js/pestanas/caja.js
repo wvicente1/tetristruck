@@ -341,12 +341,22 @@ const CATEGORIAS = [
   { nombre: 'Papas', emoji: '🍟' },
   { nombre: 'Bebidas', emoji: '🥤' },
   { nombre: 'Jugos naturales', emoji: '🧃' },
+  { nombre: 'Dulces', emoji: '🍩' },
 ];
 
-// Imagen del producto: su dibujo (caja-dibujos.js) o, si no tiene, el emoji de su categoría.
+// Si el dueño inventa una categoría que Caja no conoce (ej: "Ensaladas"), sus productos
+// salen en esta sección, para que nunca desaparezca un producto del evento.
+const CATEGORIA_OTROS = { nombre: 'Otros', emoji: '✨' };
+
+function esCategoriaConocida(nombreCategoria) {
+  return CATEGORIAS.some((c) => c.nombre === nombreCategoria);
+}
+
+// Imagen del producto: la elige caja-dibujos.js (dibujo propio, biblioteca por nombre o
+// genérico de la categoría). Si nada calza, el emoji de la categoría.
 function imagenDe(producto) {
   const categoria = CATEGORIAS.find((c) => c.nombre === producto.categoria);
-  return dibujoProducto(producto.id) ?? categoria?.emoji ?? '🍽️';
+  return dibujoProducto(producto) ?? categoria?.emoji ?? CATEGORIA_OTROS.emoji;
 }
 
 // Un producto agotado se puede tocar igual: así se anota el pedido no atendido.
@@ -397,7 +407,11 @@ function dibujarAlertaStock() {
 
 // Las categorías sin productos en el evento no se muestran.
 function dibujarCategoria(categoria) {
-  const delEvento = evento.productos.filter((p) => buscarProducto(p.productoId).categoria === categoria.nombre);
+  const esOtros = categoria === CATEGORIA_OTROS;
+  const delEvento = evento.productos.filter((p) => {
+    const categoriaProducto = buscarProducto(p.productoId).categoria;
+    return esOtros ? !esCategoriaConocida(categoriaProducto) : categoriaProducto === categoria.nombre;
+  });
   if (delEvento.length === 0) return '';
   return `
     <section class="tarjeta caja-seccion" data-categoria="${categoria.nombre}">
@@ -770,7 +784,7 @@ function dibujar() {
     ${dibujarPorPagar()}
     ${dibujarTransferenciasPendientes()}
     ${dibujarAlertaStock()}
-    ${CATEGORIAS.map(dibujarCategoria).join('')}
+    ${[...CATEGORIAS, CATEGORIA_OTROS].map(dibujarCategoria).join('')}
     ${dibujarBarraTotal()}
     <section class="tarjeta caja-pedido" id="caja-pedido">
       <h2>🧾 Pedido actual</h2>
@@ -826,6 +840,8 @@ const ESTILOS = `
   .caja-seccion[data-categoria="Papas"] { --cat-fondo: #fff8d6; --cat-borde: #ecd06a; --cat-texto: #7a5a00; }
   .caja-seccion[data-categoria="Bebidas"] { --cat-fondo: #e7f2ff; --cat-borde: #a9cbf2; --cat-texto: #1d4f8a; }
   .caja-seccion[data-categoria="Jugos naturales"] { --cat-fondo: #ffecf1; --cat-borde: #f2b0c2; --cat-texto: #9b2348; }
+  .caja-seccion[data-categoria="Dulces"] { --cat-fondo: #f6ecff; --cat-borde: #d4b3f0; --cat-texto: #6a2c91; }
+  .caja-seccion[data-categoria="Otros"] { --cat-fondo: #eef6f4; --cat-borde: #a9d6cb; --cat-texto: #1f6b5a; }
 
   .caja-seccion { border-top: 4px solid var(--cat-borde); }
   .tarjeta .caja-categoria { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--cat-texto); }

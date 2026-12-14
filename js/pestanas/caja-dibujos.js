@@ -1,6 +1,15 @@
 // Dibujos (SVG) de los productos de Caja. Responsable: Persona 3 (Matias).
 // Son dibujos hechos en código: no pesan, funcionan sin internet y no tienen derechos de autor.
-// Más adelante el dueño podrá subir fotos propias de sus productos desde Menú.
+//
+// BIBLIOTECA DE DIBUJOS: ¿para qué sirve?
+// El dueño crea sus propios productos en Menú (por ejemplo "Churros con manjar"), y nadie va a
+// programar un dibujo nuevo cada vez. Por eso Caja elige el dibujo sola, en este orden:
+//   1. El dibujo propio del producto, si tiene uno (los productos precargados: completo, Kem, etc.).
+//   2. Un dibujo de la biblioteca según PALABRAS del nombre ("churro" → churros, "helado" → helado).
+//   3. Un dibujo genérico de su categoría (Dulces → cupcake, Comida → plato, Bebidas → vaso).
+// Así cualquier producto nuevo aparece con un dibujo, sin tocar el código.
+// Para agregar un dibujo a la biblioteca: crear la función y sumar sus palabras en PALABRAS_CLAVE.
+// Idea pendiente con Simon: que en Menú el dueño pueda elegir el dibujo (campo "icono" del producto).
 
 const PAN = '#e8ad62';
 const PAN_SOMBRA = '#d08f43';
@@ -176,7 +185,247 @@ const DIBUJOS = {
   'jugo-pina': () => jugo('#fdd835'),
 };
 
-// Devuelve el dibujo del producto, o null si no tiene (entonces Caja usa un emoji).
+// ---------- Biblioteca: dulces ----------
+
+function churros() {
+  const churro = (x, giro) => `
+    <g transform="rotate(${giro} ${x} 40)">
+      <rect x="${x - 4}" y="8" width="8" height="44" rx="4" fill="#d9903d"/>
+      ${[14, 22, 30, 38, 46].map((y) => `<line x1="${x - 3}" y1="${y}" x2="${x + 3}" y2="${y}" stroke="#a8641f" stroke-width="1.5"/>`).join('')}
+      <circle cx="${x - 1}" cy="12" r="1" fill="#fff"/><circle cx="${x + 1}" cy="20" r="1" fill="#fff"/>
+    </g>`;
+  return svg(`
+    ${churro(24, -12)}${churro(32, 0)}${churro(40, 12)}
+    <path d="M14 38 L50 38 L45 60 L19 60 Z" fill="#f8f1e4" stroke="#e0cfae" stroke-width="1.5"/>
+    <path d="M22 46 h20" stroke="#e8590c" stroke-width="3" stroke-linecap="round"/>`);
+}
+
+function waffle() {
+  const lineas = [18, 26, 34, 42].map((p) => `
+    <line x1="${p}" y1="12" x2="${p}" y2="52" stroke="#c98a3a" stroke-width="2"/>
+    <line x1="10" y1="${p - 2}" x2="54" y2="${p - 2}" stroke="#c98a3a" stroke-width="2"/>`).join('');
+  return svg(`
+    <rect x="10" y="12" width="44" height="40" rx="8" fill="#f2c06b"/>
+    ${lineas}
+    <path d="M18 14 q6 8 0 14 q8 6 14 0 q6 6 14 2" fill="none" stroke="#7b3f1d" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="44" cy="18" r="5" fill="#e53935"/><circle cx="46" cy="16" r="1" fill="#fff"/>`);
+}
+
+function helado() {
+  return svg(`
+    <circle cx="26" cy="20" r="11" fill="#f8bbd0"/>
+    <circle cx="38" cy="20" r="11" fill="#fff3e0"/>
+    <circle cx="32" cy="11" r="10" fill="#8d5a3b"/>
+    <path d="M18 26 L46 26 L32 60 Z" fill="#e8ad62"/>
+    <path d="M22 30 L38 52 M30 28 L41 42 M26 40 L36 30 M29 48 L41 32" stroke="#c98a3a" stroke-width="1.5"/>
+    <circle cx="35" cy="6" r="3" fill="#e53935"/>`);
+}
+
+function crepe() {
+  return svg(`
+    <path d="M8 48 L56 16 L56 48 Z" fill="#f3c27a"/>
+    <path d="M8 48 L56 16" stroke="#d08f43" stroke-width="2"/>
+    <path d="M16 46 q10 -6 18 -14 q8 -6 20 -12" stroke="#7b3f1d" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <circle cx="44" cy="36" r="4" fill="#e53935"/><circle cx="36" cy="42" r="3.5" fill="#fbc02d"/>
+    <ellipse cx="34" cy="52" rx="26" ry="3" fill="#000" opacity="0.08"/>`);
+}
+
+function torta() {
+  return svg(`
+    <path d="M8 30 L50 18 L56 26 L56 52 L8 52 Z" fill="#fbe9e7"/>
+    <path d="M8 30 L50 18 L56 26 L14 38 Z" fill="#f48fb1"/>
+    <rect x="8" y="38" width="48" height="4" fill="#8d5a3b"/>
+    <rect x="8" y="46" width="48" height="4" fill="#8d5a3b"/>
+    <path d="M14 38 L14 52" stroke="#e0c0b8" stroke-width="1.5"/>
+    <circle cx="36" cy="18" r="4.5" fill="#e53935"/><path d="M36 14 q2 -5 5 -6" stroke="#388e3c" stroke-width="1.5" fill="none"/>`);
+}
+
+function donut() {
+  const chispas = [[20, 22, '#4fc3f7'], [40, 20, '#fff176'], [46, 34, '#81c784'], [18, 38, '#fff'], [30, 46, '#4fc3f7'], [42, 44, '#e57373']]
+    .map(([x, y, c]) => `<rect x="${x}" y="${y}" width="5" height="2" rx="1" fill="${c}" transform="rotate(35 ${x} ${y})"/>`).join('');
+  return svg(`
+    <circle cx="32" cy="32" r="24" fill="#e0a95a"/>
+    <path d="M12 30 q4 -18 20 -18 q18 0 20 18 q-2 6 -6 4 q-4 10 -10 6 q-6 8 -12 2 q-6 4 -8 -4 q-4 2 -4 -8z" fill="#f06292"/>
+    <circle cx="32" cy="32" r="8" fill="#fff8f0"/>
+    ${chispas}`);
+}
+
+function alfajor() {
+  return svg(`
+    <ellipse cx="32" cy="44" rx="24" ry="8" fill="#5d4037"/>
+    <rect x="8" y="30" width="48" height="14" fill="#5d4037"/>
+    <rect x="9" y="34" width="46" height="5" fill="#f3e0c0"/>
+    <ellipse cx="32" cy="30" rx="24" ry="8" fill="#6d4c41"/>
+    <path d="M18 28 q14 -6 28 0" stroke="#8d6e63" stroke-width="2" fill="none"/>`);
+}
+
+function brownie() {
+  return svg(`
+    <path d="M10 28 L36 18 L56 26 L56 46 L30 56 L10 46 Z" fill="#4e342e"/>
+    <path d="M10 28 L36 18 L56 26 L30 36 Z" fill="#6d4c41"/>
+    <path d="M30 36 L30 56" stroke="#3e2723" stroke-width="1.5"/>
+    <circle cx="26" cy="27" r="2" fill="#d7ccc8"/><circle cx="38" cy="25" r="2.5" fill="#d7ccc8"/><circle cx="44" cy="30" r="1.8" fill="#d7ccc8"/>`);
+}
+
+function sopaipilla() {
+  return svg(`
+    <circle cx="32" cy="34" r="22" fill="#e8a33d"/>
+    <circle cx="32" cy="34" r="16" fill="#f2bb5c"/>
+    <circle cx="26" cy="28" r="2" fill="#c97f22"/><circle cx="38" cy="36" r="2" fill="#c97f22"/><circle cx="30" cy="42" r="1.6" fill="#c97f22"/>
+    <path d="M44 14 q6 2 6 8 q-4 4 -8 0 q-2 -4 2 -8z" fill="#e53935"/>`);
+}
+
+function berlin() {
+  return svg(`
+    <ellipse cx="32" cy="38" rx="24" ry="18" fill="#e0a95a"/>
+    <ellipse cx="32" cy="34" rx="20" ry="12" fill="#f2c06b"/>
+    ${[[20, 30], [28, 26], [40, 28], [44, 36], [24, 40], [34, 42]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.4" fill="#fff"/>`).join('')}
+    <path d="M50 38 q8 0 8 6 q-6 4 -10 -2z" fill="#f5d36a"/>`);
+}
+
+function moteConHuesillo() {
+  return svg(`
+    <path d="M14 14 L50 14 L45 58 L19 58 Z" fill="#fbe3c4" stroke="#d7b48a" stroke-width="1.5"/>
+    <path d="M15.5 24 L48.5 24 L45 56 L19 56 Z" fill="#d98b3a" opacity="0.85"/>
+    <circle cx="32" cy="30" r="8" fill="#f2a33a"/><circle cx="29" cy="28" r="2" fill="#ffd28a"/>
+    ${[[24, 46], [28, 50], [34, 48], [38, 52], [40, 44], [30, 44], [26, 52]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.2" fill="#fff4d6"/>`).join('')}
+    <line x1="42" y1="6" x2="38" y2="40" stroke="#90a4ae" stroke-width="2.5" stroke-linecap="round"/>`);
+}
+
+function galleta() {
+  return svg(`
+    <circle cx="32" cy="32" r="24" fill="#e0a95a"/>
+    <circle cx="32" cy="32" r="24" fill="none" stroke="#c98a3a" stroke-width="2"/>
+    ${[[22, 22], [38, 20], [44, 34], [28, 38], [20, 34], [36, 46], [32, 28]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="#4e342e"/>`).join('')}`);
+}
+
+// Genérico para cualquier dulce que no se reconozca por el nombre.
+function cupcake() {
+  return svg(`
+    <path d="M14 34 q-2 -14 10 -16 q2 -10 12 -8 q12 0 12 12 q6 2 4 12 Z" fill="#f8bbd0"/>
+    <path d="M14 34 L50 34 L45 58 L19 58 Z" fill="#4fc3f7"/>
+    ${[22, 28, 34, 40].map((x) => `<line x1="${x}" y1="36" x2="${x + 1}" y2="56" stroke="#0288d1" stroke-width="1.5"/>`).join('')}
+    <circle cx="34" cy="10" r="4" fill="#e53935"/>`);
+}
+
+// ---------- Biblioteca: otras comidas ----------
+
+function pizza() {
+  return svg(`
+    <path d="M8 14 Q32 4 56 14 L32 60 Z" fill="#ffca28"/>
+    <path d="M8 14 Q32 4 56 14 L54 18 Q32 9 10 18 Z" fill="#d08f43"/>
+    ${[[26, 22], [38, 24], [32, 36], [28, 46]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4" fill="#c62828"/>`).join('')}
+    <path d="M42 34 l3 3 M22 32 l3 -3" stroke="#388e3c" stroke-width="2" stroke-linecap="round"/>`);
+}
+
+function taco() {
+  return svg(`
+    <path d="M6 50 Q6 16 32 16 Q58 16 58 50 Z" fill="#f2c06b"/>
+    <path d="M12 46 Q14 24 32 22 Q50 24 52 46" fill="#7cb342"/>
+    <path d="M16 46 Q20 30 32 28 Q44 30 48 46" fill="#8d5a3b"/>
+    ${[[24, 34], [36, 32], [42, 40]].map(([x, y]) => `<rect x="${x}" y="${y}" width="5" height="4" fill="#e53935"/>`).join('')}
+    <path d="M6 50 Q32 46 58 50" stroke="#d08f43" stroke-width="3" fill="none"/>`);
+}
+
+function anticucho() {
+  return svg(`
+    <line x1="6" y1="56" x2="58" y2="8" stroke="#a1887f" stroke-width="3" stroke-linecap="round"/>
+    ${[[18, 45, '#6d3b22'], [28, 36, '#8d4a2a'], [38, 27, '#6d3b22'], [48, 18, '#8d4a2a']]
+      .map(([x, y, c]) => `<rect x="${x - 6}" y="${y - 6}" width="12" height="12" rx="3" fill="${c}" transform="rotate(-42 ${x} ${y})"/>`).join('')}
+    <circle cx="23" cy="40" r="3" fill="#ffca28"/><circle cx="43" cy="22" r="3" fill="#ffca28"/>`);
+}
+
+function choripan() {
+  return svg(`
+    <rect x="4" y="22" width="56" height="20" rx="10" fill="${PAN}"/>
+    <rect x="2" y="28" width="60" height="10" rx="5" fill="#a83a26"/>
+    <path d="M10 30 q6 -4 12 0 q6 4 12 0 q6 -4 12 0 q6 4 10 0" stroke="#4caf50" stroke-width="2.5" fill="none"/>
+    <path d="M4 36 h56 v3 a9 9 0 0 1 -9 9 h-38 a9 9 0 0 1 -9 -9 Z" fill="${PAN_SOMBRA}"/>`);
+}
+
+// ---------- Genéricos por categoría (cuando el nombre no se reconoce) ----------
+
+function platoConCubiertos() {
+  return svg(`
+    <circle cx="32" cy="34" r="20" fill="#fff" stroke="#cfd8dc" stroke-width="2"/>
+    <circle cx="32" cy="34" r="13" fill="#f5f5f5" stroke="#e0e0e0" stroke-width="1.5"/>
+    <path d="M6 16 v14 a3 3 0 0 0 6 0 v-14 M9 30 v24" stroke="#90a4ae" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M56 16 q-6 8 0 18 v20" stroke="#90a4ae" stroke-width="2.5" fill="none" stroke-linecap="round"/>`);
+}
+
+function vasoBebida() {
+  return svg(`
+    <line x1="38" y1="4" x2="34" y2="40" stroke="#ef5350" stroke-width="3" stroke-linecap="round"/>
+    <path d="M17 12 L47 12 L43 58 L21 58 Z" fill="#e1f5fe" stroke="#b3e5fc" stroke-width="1.5"/>
+    <path d="M18.5 22 L45.5 22 L42.6 56.5 L21.4 56.5 Z" fill="#4fc3f7"/>
+    <rect x="24" y="26" width="7" height="7" rx="1.5" fill="#fff" opacity="0.8"/><rect x="33" y="30" width="7" height="7" rx="1.5" fill="#fff" opacity="0.8"/>`);
+}
+
+// Color del jugo según la fruta que aparezca en el nombre.
+const COLORES_FRUTA = {
+  frambuesa: '#c2185b', frutilla: '#ef3e4a', naranja: '#fb8c00', mango: '#ffb300', pina: '#fdd835',
+  maracuya: '#f9a825', limon: '#cddc39', limonada: '#dce775', durazno: '#ffab40', melon: '#aed581',
+  sandia: '#ff5252', mora: '#6a1b9a', arandano: '#3949ab', manzana: '#9ccc65', pera: '#d4e157',
+  platano: '#fff176', kiwi: '#8bc34a', frutos: '#ad1457',
+};
+
+function jugoSegunFruta(texto) {
+  const fruta = Object.keys(COLORES_FRUTA).find((nombre) => tienePalabra(texto, nombre));
+  return jugo(COLORES_FRUTA[fruta] ?? '#ffa726');
+}
+
+// Palabras del nombre → dibujo. Va en orden: la primera que calce gana
+// ("mote con huesillo" va antes que cualquier otra cosa con "con").
+const PALABRAS_CLAVE = [
+  { palabras: ['mote', 'huesillo'], dibujo: moteConHuesillo },
+  { palabras: ['churro', 'churros'], dibujo: churros },
+  { palabras: ['waffle', 'waffles', 'gofre'], dibujo: waffle },
+  { palabras: ['helado', 'helados', 'cono', 'barquillo'], dibujo: helado },
+  { palabras: ['crepe', 'crepes', 'panqueque', 'panqueques'], dibujo: crepe },
+  { palabras: ['torta', 'kuchen', 'pie', 'cheesecake', 'pastel'], dibujo: torta },
+  { palabras: ['donut', 'donuts', 'dona', 'donas'], dibujo: donut },
+  { palabras: ['alfajor', 'alfajores'], dibujo: alfajor },
+  { palabras: ['brownie', 'brownies'], dibujo: brownie },
+  { palabras: ['sopaipilla', 'sopaipillas', 'picaron', 'picarones'], dibujo: sopaipilla },
+  { palabras: ['berlin', 'berlines', 'calzon'], dibujo: berlin },
+  { palabras: ['galleta', 'galletas', 'cookie', 'cookies'], dibujo: galleta },
+  { palabras: ['cupcake', 'cupcakes', 'muffin', 'muffins', 'queque'], dibujo: cupcake },
+  { palabras: ['pizza', 'pizzas'], dibujo: pizza },
+  { palabras: ['taco', 'tacos', 'burrito', 'quesadilla'], dibujo: taco },
+  { palabras: ['anticucho', 'anticuchos', 'brocheta', 'brochetas'], dibujo: anticucho },
+  { palabras: ['choripan', 'chorizo'], dibujo: choripan },
+  { palabras: ['completo', 'completos', 'hot', 'italiano'], dibujo: completo },
+  { palabras: ['hamburguesa', 'burger'], dibujo: () => sandwich(['lechuga', 'tomate', 'queso', 'hamburguesa'], { sesamo: true }) },
+  { palabras: ['churrasco', 'lomito', 'chacarero', 'sandwich', 'barros'], dibujo: () => sandwich(['mayo', 'tomate', 'carne']) },
+  { palabras: ['empanada', 'empanadas'], dibujo: () => empanada('#8d5a3b') },
+  { palabras: ['papas', 'papa', 'salchipapas'], dibujo: () => papas(6, 0.86) },
+  { palabras: ['jugo', 'jugos', 'limonada', 'smoothie', 'batido'], dibujo: jugoSegunFruta },
+  { palabras: ['cafe', 'capuccino', 'cortado', 'latte'], dibujo: () => taza('#4e342e') },
+  { palabras: ['te', 'infusion', 'agua de hierbas'], dibujo: () => taza('#c27c2c', { bolsita: true }) },
+  { palabras: ['agua'], dibujo: () => botellaAgua('#1565c0', false) },
+  { palabras: ['bebida', 'gaseosa', 'lata', 'energetica'], dibujo: () => lata('#e41e2b', '#ffffff') },
+];
+
+// Dibujo genérico de cada categoría, para cuando el nombre no dice nada conocido.
+const DIBUJO_DE_CATEGORIA = {
+  Comida: platoConCubiertos,
+  Empanadas: () => empanada('#8d5a3b'),
+  Papas: () => papas(6, 0.86),
+  Dulces: cupcake,
+  Bebidas: vasoBebida,
+  'Jugos naturales': () => jugo('#ffa726'),
+};
+
+// "Churros con Manjar" → "churros con manjar" (sin tildes ni mayúsculas, para comparar fácil).
+function normalizar(texto) {
+  return texto.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+// ¿Aparece la palabra completa? ("te" calza con "Té verde", pero no con "Tomate").
+function tienePalabra(texto, palabra) {
+  return new RegExp(`(^|[^a-z])${palabra}([^a-z]|$)`).test(texto);
+}
+
 // Ícono de incidente "se cayó": plato inclinado, la comida cayendo y líneas de movimiento.
 export function iconoSeCayo(tamano = 34) {
   return `
@@ -198,6 +447,12 @@ export function iconoSeCayo(tamano = 34) {
     </svg>`;
 }
 
-export function dibujoProducto(productoId) {
-  return DIBUJOS[productoId]?.() ?? null;
+// Elige el dibujo de un producto: su dibujo propio, uno de la biblioteca según el nombre,
+// o el genérico de su categoría. Devuelve null solo si no calza nada (Caja usa un emoji).
+export function dibujoProducto(producto) {
+  if (DIBUJOS[producto.id]) return DIBUJOS[producto.id]();
+  const nombre = normalizar(producto.nombre ?? '');
+  const encontrado = PALABRAS_CLAVE.find(({ palabras }) => palabras.some((palabra) => tienePalabra(nombre, palabra)));
+  if (encontrado) return encontrado.dibujo(nombre);
+  return DIBUJO_DE_CATEGORIA[producto.categoria]?.() ?? null;
 }
