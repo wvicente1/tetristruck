@@ -7,6 +7,8 @@
 // Firebase todavía no está conectado: todo usa los datos de prueba de abajo y las
 // ventas se guardan solo en memoria (se pierden al recargar la página).
 
+import { dibujoProducto } from './caja-dibujos.js';
+
 // ---------- Datos de prueba (después vendrán de Firestore) ----------
 
 // Insumos cargados al camión para el evento (stock inicial).
@@ -295,18 +297,10 @@ const CATEGORIAS = [
   { nombre: 'Jugos naturales', emoji: '🧃' },
 ];
 
-// Emoji de cada producto. Si un producto no está aquí, usa el de su categoría.
-const EMOJI_PRODUCTO = {
-  'completo-italiano': '🌭', 'churrasco-italiano': '🥩', hamburguesa: '🍔',
-  'barros-jarpa': '🥪', 'barros-luco': '🧀', chacarero: '🌶️',
-  'bebida-agua-sin-gas': '💧', 'bebida-agua-con-gas': '🫧',
-  'bebida-red-bull': '⚡', 'bebida-monster': '⚡', te: '🍵', cafe: '☕',
-  'jugo-frambuesa': '🍒', 'jugo-frutilla': '🍓', 'jugo-naranja': '🍊', 'jugo-mango': '🥭', 'jugo-pina': '🍍',
-};
-
-function emojiDe(producto) {
+// Imagen del producto: su dibujo (caja-dibujos.js) o, si no tiene, el emoji de su categoría.
+function imagenDe(producto) {
   const categoria = CATEGORIAS.find((c) => c.nombre === producto.categoria);
-  return EMOJI_PRODUCTO[producto.id] ?? categoria?.emoji ?? '🍽️';
+  return dibujoProducto(producto.id) ?? categoria?.emoji ?? '🍽️';
 }
 
 function dibujarBotonProducto({ productoId, precio }) {
@@ -315,7 +309,7 @@ function dibujarBotonProducto({ productoId, precio }) {
   const enPedido = pedido[productoId] ?? 0;
   return `
     <button class="caja-producto" data-accion="agregar" data-id="${productoId}" ${hay ? '' : 'disabled'}>
-      <span class="caja-emoji" aria-hidden="true">${emojiDe(producto)}</span>
+      <span class="caja-emoji" aria-hidden="true">${imagenDe(producto)}</span>
       <span class="caja-nombre">${producto.nombre}</span>
       <strong class="caja-precio">${hay ? formatoPesos(precio) : 'Agotado'}</strong>
       ${enPedido ? `<span class="caja-contador">${enPedido}</span>` : ''}
@@ -428,7 +422,8 @@ const ESTILOS = `
   }
   .caja-producto:active { transform: scale(0.96); border-color: var(--color-principal); }
   .caja-nombre, .caja-precio { font-size: 0.9rem; }
-  .caja-emoji { font-size: 1.75rem; line-height: 1.1; margin-bottom: 2px; }
+  .caja-emoji { display: block; height: 60px; font-size: 1.75rem; line-height: 1.1; margin-bottom: 2px; }
+  .caja-emoji svg { display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.15)); }
   .caja-nombre { font-weight: 600; line-height: 1.25; }
   .caja-precio { margin-top: auto; color: var(--color-principal-oscuro); }
   .caja-producto:disabled { filter: grayscale(1); opacity: 0.55; cursor: not-allowed; }
