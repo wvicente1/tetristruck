@@ -105,6 +105,13 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 - Trabajadores: **sin PIN ni inicio de sesión propio**, para no retrasar la atención. El modo operación (Caja y Cocina) queda abierto en el dispositivo una vez que el dueño inició sesión.
   - *Decisión del 10-12-2026:* **se quitó el PIN de 4 dígitos** para trabajadores que estaba en la versión anterior, para evitar retrasos en cocina. No volver a agregarlo sin consultar al equipo.
 - Todo debe funcionar desde **un solo celular**. Un segundo dispositivo con navegador puede ser pantalla de cocina (fija en modo cocina, sin PIN). Si no es táctil o no hay internet, los pedidos se marcan listos desde la caja.
+- *Idea de Vicente (14-12-2026), **pendiente**:* **botón para cambiar de modo en el encabezado.** Todavía no es una decisión ni tiene código. Simon la revisa, porque la contraseña y el modo son parte de Ajustes.
+  - **Dónde:** arriba a la derecha del encabezado naranjo. Así se ve en todas las pantallas y en los dos modos. Un botón dentro de Ajustes no basta, porque en modo operación Ajustes queda escondido.
+  - **En modo dueño** muestra "Atender": al tocarlo pasa a modo operación **sin pedir contraseña**, y la barra queda solo con Caja y Cocina.
+  - **En modo operación** muestra "🔒 Dueño": al tocarlo **pide la contraseña del dueño**. Si es correcta, vuelve a las 8 pestañas; si no, se queda en operación.
+  - **El modo queda guardado en el dispositivo:** al recargar la página sigue en el mismo modo. Reemplaza el `?modo=operacion` provisorio que hoy lee `obtenerModo()` en `js/app.js`.
+  - **Le corresponde a Simon decidir:** cómo se revisa la contraseña (Firebase Authentication); dónde y cómo se guarda el modo; y si, mientras no exista Firebase, se usa una contraseña de prueba solo para la feria. Ojo: una contraseña escrita en el código la ve cualquiera, así que no protege de verdad.
+  - **Quién programa qué:** el encabezado está en archivos compartidos (`index.html` y `js/app.js`, de Vicente). Simon y Vicente acuerdan quién programa el botón; la revisión de la contraseña va en los archivos de Simon.
 
 **Pestañas:** Inicio · Calendario · Caja · Cocina · Inventario · Menú · Reportes · Ajustes.
 - *Decisión del 14-12-2026:* **la barra de pestañas va abajo.** En modo dueño muestra **Inicio · Calendario · Caja · Cocina · Más**; "Más" abre un panel con **Inventario, Menú, Reportes y Ajustes** (las que se usan menos). En modo operación muestra **solo Caja y Cocina**; Cierre se abre desde Caja (`#cierre`). Reemplaza a la barra lateral izquierda, que dejaba poco ancho en celular.
