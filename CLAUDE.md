@@ -92,8 +92,9 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 ### Estado del proyecto
 
 - **Fase 0, base común (terminada el 14-12-2026, en `main`):** estructura de carpetas, `index.html` con navegación entre las 8 pestañas (barra lateral izquierda, íconos SVG minimalistas, naranjo como color principal), estilos comunes (`.tarjeta`, `.boton`, `.boton-secundario`) y esqueletos de todas las pestañas. Cada pestaña exporta `mostrar(contenedor)`; `js/app.js` la llama al navegar. Cierre de evento no tiene botón en la barra: se abre con `#cierre`.
+- **Probar cada pantalla en celular:** la barra lateral mide 84 px en el computador y 64 px en pantallas de 480 px o menos. Con eso, el espacio útil del contenido es de unos **232 px en un celular de 320 px** y **305 px en uno de 393 px**. Probar con esos dos anchos (Chrome: `F12` → `Ctrl+Shift+M`) y que nada se salga por la derecha.
 - **Pendiente de la base (Persona 1):** íconos PNG en `manifest.json` para poder instalar la app, activar `sw.js` y conectar Firebase (`js/firebase.js`).
-- **Funcionalidades de prioridad 1:** ninguna empezada todavía.
+- **Funcionalidades de prioridad 1:** venta rápida y cierre de evento (Matias) en revisión, PR #6 a #9. Recetas e insumos (Simon), calendario de eventos y sugerencia newsvendor (Vicente) sin empezar.
 
 ## 4. Reglas de dominio
 
