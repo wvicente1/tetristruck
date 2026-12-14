@@ -63,6 +63,23 @@ function completo() {
     <path d="M5 37 h54 v3 a10 10 0 0 1 -10 10 h-34 a10 10 0 0 1 -10 -10 Z" fill="${PAN_SOMBRA}"/>`);
 }
 
+// Empanada de medialuna con su repulgue (borde trenzado). El relleno se asoma por una mordida.
+function empanada(relleno) {
+  // Puntos sobre la curva del borde (la misma curva del dibujo: de 6,46 a 58,46 pasando arriba).
+  const repulgue = [12, 18, 24, 30, 36, 42, 48].map((x) => {
+    const t = (x + 2 - 6) / 52;
+    const y = 46 * (1 - 2 * t + 2 * t * t);
+    return `<circle cx="${x + 2}" cy="${y + 1}" r="3.2" fill="#c98a3a"/>`;
+  }).join('');
+  return svg(`
+    <path d="M6 46 Q32 0 58 46 Z" fill="#e8b062"/>
+    ${repulgue}
+    <path d="M14 44 Q32 16 50 44" stroke="#f5d29a" stroke-width="2" fill="none" opacity="0.7"/>
+    <circle cx="54" cy="44" r="7" fill="${relleno}"/>
+    <path d="M47 44 a7 7 0 0 1 14 0" fill="none" stroke="#c98a3a" stroke-width="2"/>
+    <ellipse cx="32" cy="50" rx="26" ry="3" fill="#000" opacity="0.08"/>`);
+}
+
 // Papas en su cono: más grande y con más papas según el tamaño.
 function papas(cantidad, escala) {
   let palitos = '';
@@ -129,6 +146,10 @@ const DIBUJOS = {
   'barros-luco': () => sandwich(['queso', 'carne']),
   'barros-jarpa': () => sandwich(['queso', 'jamon', 'jamon']),
   hamburguesa: () => sandwich(['lechuga', 'tomate', 'queso', 'hamburguesa'], { sesamo: true }),
+
+  'empanada-queso': () => empanada('#ffd54f'),
+  'empanada-mechada-queso': () => empanada('#8d5a3b'),
+  'empanada-napolitana': () => empanada('#e53935'),
 
   'papas-chicas': () => papas(4, 0.72),
   'papas-medianas': () => papas(6, 0.86),

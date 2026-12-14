@@ -139,6 +139,7 @@ function alHacerClic(clic) {
 // Una sección por categoría, en este orden, con su emoji. Los colores están en ESTILOS.
 const CATEGORIAS = [
   { nombre: 'Comida', emoji: '🍽️' },
+  { nombre: 'Empanadas', emoji: '🥟' },
   { nombre: 'Papas', emoji: '🍟' },
   { nombre: 'Bebidas', emoji: '🥤' },
   { nombre: 'Jugos naturales', emoji: '🧃' },
@@ -315,6 +316,7 @@ export function mostrar(contenedor) {
 const ESTILOS = `
   /* Colores de cada categoría: fondo suave, borde y texto del título */
   .caja-seccion[data-categoria="Comida"] { --cat-fondo: #fff1e6; --cat-borde: #f6c39b; --cat-texto: #9a3f0b; }
+  .caja-seccion[data-categoria="Empanadas"] { --cat-fondo: #f8ecdd; --cat-borde: #d9b48a; --cat-texto: #7a4a1d; }
   .caja-seccion[data-categoria="Papas"] { --cat-fondo: #fff8d6; --cat-borde: #ecd06a; --cat-texto: #7a5a00; }
   .caja-seccion[data-categoria="Bebidas"] { --cat-fondo: #e7f2ff; --cat-borde: #a9cbf2; --cat-texto: #1d4f8a; }
   .caja-seccion[data-categoria="Jugos naturales"] { --cat-fondo: #ffecf1; --cat-borde: #f2b0c2; --cat-texto: #9b2348; }
