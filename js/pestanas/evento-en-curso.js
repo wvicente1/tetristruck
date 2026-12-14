@@ -199,9 +199,20 @@ export const productos = [
 ];
 
 // Evento en curso. Caja cobra el precio del evento, no el precio base.
+// La fecha y el horario los pondrá Vicente desde el Calendario (campos fecha, horaInicio, horaFin).
+// En los datos de prueba el evento es hoy, para poder iniciarlo sin aviso.
+export function fechaDeHoy() {
+  const hoy = new Date();
+  const dosDigitos = (numero) => String(numero).padStart(2, '0');
+  return `${hoy.getFullYear()}-${dosDigitos(hoy.getMonth() + 1)}-${dosDigitos(hoy.getDate())}`;
+}
+
 export const evento = {
   id: 'evento-prueba',
   tipo: 'Feria',
+  fecha: fechaDeHoy(),
+  horaInicio: '12:00',
+  horaFin: '18:00',
   productos: [
     { productoId: 'completo-italiano', precio: 2800 },
     { productoId: 'churrasco-italiano', precio: 5900 },

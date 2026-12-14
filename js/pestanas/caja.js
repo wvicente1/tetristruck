@@ -10,7 +10,7 @@
 import { dibujoProducto, iconoSeCayo } from './caja-dibujos.js';
 import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
-  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente,
+  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, fechaDeHoy,
   empezarNuevoEvento,
 } from './evento-en-curso.js';
 
@@ -221,6 +221,10 @@ function pagarPedido(indice, medio) {
 
 // El sencillo se escribe en pesos; si queda vacío se parte con $0.
 function iniciarEvento() {
+  if (eventoEsDeOtroDia()
+    && !confirm(`Este evento es para el ${textoFecha(fechaDelEvento())}, no para hoy. ¿Iniciarlo igual?`)) {
+    return;
+  }
   const campo = raiz.querySelector('#caja-sencillo');
   cajaEvento.sencilloInicial = Math.max(0, Math.round(Number(campo.value) || 0));
   cajaEvento.iniciado = true;
@@ -590,8 +594,33 @@ function dibujarStock() {
 // Montos típicos de sencillo: un toque y queda escrito.
 const SENCILLOS_RAPIDOS = [20000, 30000, 50000];
 
+// ---------- Fecha y horario del evento (los pone Vicente en el Calendario) ----------
+
+// "2026-12-20" → fecha local (sin el desfase de zona horaria que da new Date("2026-12-20")).
+function fechaDelEvento() {
+  if (!evento.fecha) return new Date();  // mientras el evento no tenga fecha, se muestra hoy
+  const [anio, mes, dia] = evento.fecha.split('-').map(Number);
+  return new Date(anio, mes - 1, dia);
+}
+
+function textoFecha(fecha) {
+  return fecha.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+function eventoEsDeOtroDia() {
+  return Boolean(evento.fecha) && evento.fecha !== fechaDeHoy();
+}
+
+// Ej: "Feria · lunes, 14 de diciembre · 12:00 a 18:00"
+function textoCuandoEsElEvento() {
+  const horario = evento.horaInicio ? ` · ${evento.horaInicio}${evento.horaFin ? ` a ${evento.horaFin}` : ''}` : '';
+  return `${evento.tipo} · ${textoFecha(fechaDelEvento())}${horario}`;
+}
+
 // Antes de vender: el food truck "abre la ventanilla" con un toldo, el camión y el sencillo.
 function dibujarInicio() {
+  const avisoOtroDia = eventoEsDeOtroDia() ? `
+    <p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento es para el <strong>${textoFecha(fechaDelEvento())}</strong>, no para hoy.</p>` : '';
   const rapidos = SENCILLOS_RAPIDOS.map((monto) => `
     <button class="caja-inicio-rapido" data-accion="sencillo-rapido" data-id="${monto}">${formatoPesos(monto)}</button>`).join('');
   return `
@@ -600,9 +629,10 @@ function dibujarInicio() {
       <div class="caja-inicio-cielo">
         <div class="caja-inicio-camion" aria-hidden="true">${ICONO_VENTANILLA}</div>
         <h2>¡A abrir la ventanilla!</h2>
-        <p>${evento.tipo} · ${new Date().toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+        <p>${textoCuandoEsElEvento()}</p>
       </div>
       <div class="caja-inicio-caja">
+        ${avisoOtroDia}
         <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
           <span class="texto-suave">Es el dinero para dar vuelto.</span>
           <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
@@ -648,7 +678,7 @@ function dibujarTransferenciasPendientes() {
 function dibujarEncabezadoEvento() {
   return `
     <div class="caja-evento">
-      <span>🟢 ${evento.tipo} en curso · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
+      <span>🟢 ${evento.tipo} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
       <span class="caja-evento-botones">
         <button class="caja-boton-incidente" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">💥 Incidente</button>
         <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
@@ -947,6 +977,10 @@ const ESTILOS = `
     padding: var(--espacio); background-color: #fff8ef;
     background-image: radial-gradient(circle at 10px 10px, rgb(232 89 12 / 0.08) 2px, transparent 3px);
     background-size: 20px 20px;
+  }
+  .caja-inicio-aviso {
+    margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radio);
+    background: #fff3cd; color: #7a5a00; border-left: 5px solid #f2a600; font-weight: 600;
   }
   .caja-inicio-campo { display: grid; gap: 4px; font-weight: 700; }
   .caja-inicio-campo .texto-suave { font-weight: 400; font-size: 0.85rem; }
