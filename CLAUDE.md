@@ -98,6 +98,12 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
    - `agotamientos`: `{ productoId: hora }`, la hora en que se agotó cada producto.
    - `incidentes`: `[{ eventoId, insumoId, cantidad, motivo, hora }]`, pérdidas grandes anotadas en Caja (botón opcional), con `motivo` = `"se-cayo"`, `"se-quemo"`, `"se-echo-a-perder"` u `"otro"`. Se descuentan del stock al anotarlas y ya quedan dentro de la merma operacional del cierre.
 6. **Productos e insumos** (Simon): producto con `categoria`; insumo con `costo` (por unidad), `clave` (se cuenta al cierre), `destino` (`"bota"` o `"proximo"`) y `duraDias` opcional. Función de prueba `devolverPorReceta(producto, cantidad)` para anular ventas.
+7. **Dibujos de los productos en Caja** (Matias; *informativo, se programa más adelante*). El dueño crea sus propios productos en Menú, así que Caja no puede depender de dibujos hechos a mano para cada uno. La idea es una **biblioteca de dibujos** en `js/pestanas/caja-dibujos.js` que elige sola el dibujo, en este orden:
+   1. El dibujo propio del producto, si tiene (los precargados: completo, Kem, etc.).
+   2. Un dibujo de la biblioteca según **palabras del nombre** (sin tildes ni mayúsculas): "Churros con manjar" → churros, "Helado de piña" → helado. Incluye dulces (churros, waffle, helado, crepe, torta, donut, alfajor, brownie, sopaipilla, berlín, galleta, mote con huesillo) y otras comidas (pizza, taco, anticucho, choripán).
+   3. Un dibujo **genérico de su categoría** (Dulces → cupcake, Comida → plato, Bebidas → vaso).
+   - Caja suma la categoría **"Dulces"** y una sección **"Otros"** para cualquier categoría que no conozca, para que ningún producto del evento desaparezca.
+   - **Pregunta para Simon:** ¿la categoría del producto la escribe el dueño libremente o la elige de una lista? Y propuesta opcional: un campo `icono` en el producto para que el dueño elija el dibujo en Menú; si existe, Caja usa ese antes que la elección automática.
 
 ### Comandos
 
