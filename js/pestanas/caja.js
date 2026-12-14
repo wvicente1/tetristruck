@@ -55,9 +55,10 @@ function recetaJugo(fruta, gramos = 200, azucar = 15) {
 }
 
 // Recetas: cuánto de cada insumo lleva una unidad del producto.
+// "categoria" agrupa los botones en Caja (Comida, Papas, Bebidas, Jugos).
 const productos = [
   {
-    id: 'completo-italiano', nombre: 'Completo italiano', precioBase: 2500,
+    id: 'completo-italiano', categoria: 'Comida', nombre: 'Completo italiano', precioBase: 2500,
     insumos: [
       { insumoId: 'panCompleto', cantidad: 1 }, { insumoId: 'vienesa', cantidad: 1 },
       { insumoId: 'palta', cantidad: 40 }, { insumoId: 'tomate', cantidad: 30 },
@@ -65,7 +66,7 @@ const productos = [
     ],
   },
   {
-    id: 'churrasco-italiano', nombre: 'Churrasco italiano', precioBase: 5500,
+    id: 'churrasco-italiano', categoria: 'Comida', nombre: 'Churrasco italiano', precioBase: 5500,
     insumos: [
       { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'carne', cantidad: 120 },
       { insumoId: 'palta', cantidad: 50 }, { insumoId: 'tomate', cantidad: 40 },
@@ -73,25 +74,25 @@ const productos = [
     ],
   },
   {
-    id: 'hamburguesa', nombre: 'Hamburguesa', precioBase: 4500,
+    id: 'hamburguesa', categoria: 'Comida', nombre: 'Hamburguesa', precioBase: 4500,
     insumos: [
       { insumoId: 'panHamburguesa', cantidad: 1 }, { insumoId: 'hamburguesa', cantidad: 1 },
       { insumoId: 'queso', cantidad: 1 }, { insumoId: 'tomate', cantidad: 30 },
       { insumoId: 'lechuga', cantidad: 20 }, { insumoId: 'mayonesa', cantidad: 15 },
     ],
   },
-  { id: 'papas-chicas', nombre: 'Papas fritas chicas', precioBase: 1500, insumos: [{ insumoId: 'papas', cantidad: 150 }] },
-  { id: 'papas-medianas', nombre: 'Papas fritas medianas', precioBase: 2000, insumos: [{ insumoId: 'papas', cantidad: 250 }] },
-  { id: 'papas-grandes', nombre: 'Papas fritas grandes', precioBase: 2800, insumos: [{ insumoId: 'papas', cantidad: 400 }] },
+  { id: 'papas-chicas', categoria: 'Papas', nombre: 'Papas fritas chicas', precioBase: 1500, insumos: [{ insumoId: 'papas', cantidad: 150 }] },
+  { id: 'papas-medianas', categoria: 'Papas', nombre: 'Papas fritas medianas', precioBase: 2000, insumos: [{ insumoId: 'papas', cantidad: 250 }] },
+  { id: 'papas-grandes', categoria: 'Papas', nombre: 'Papas fritas grandes', precioBase: 2800, insumos: [{ insumoId: 'papas', cantidad: 400 }] },
   ...SABORES_BEBIDA.map((sabor) => ({
-    id: `bebida-${sabor.id}`, nombre: sabor.nombre, precioBase: 1200,
+    id: `bebida-${sabor.id}`, categoria: 'Bebidas', nombre: sabor.nombre, precioBase: 1200,
     insumos: [{ insumoId: `lata-${sabor.id}`, cantidad: 1 }],
   })),
-  { id: 'jugo-frambuesa', nombre: 'Jugo de frambuesa', precioBase: 2500, insumos: recetaJugo('frambuesa') },
-  { id: 'jugo-frutilla', nombre: 'Jugo de frutilla', precioBase: 2500, insumos: recetaJugo('frutilla') },
-  { id: 'jugo-naranja', nombre: 'Jugo de naranja', precioBase: 2500, insumos: recetaJugo('naranja', 300, 0) },
-  { id: 'jugo-mango', nombre: 'Jugo de mango', precioBase: 2500, insumos: recetaJugo('mango') },
-  { id: 'jugo-pina', nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
+  { id: 'jugo-frambuesa', categoria: 'Jugos', nombre: 'Jugo de frambuesa', precioBase: 2500, insumos: recetaJugo('frambuesa') },
+  { id: 'jugo-frutilla', categoria: 'Jugos', nombre: 'Jugo de frutilla', precioBase: 2500, insumos: recetaJugo('frutilla') },
+  { id: 'jugo-naranja', categoria: 'Jugos', nombre: 'Jugo de naranja', precioBase: 2500, insumos: recetaJugo('naranja', 300, 0) },
+  { id: 'jugo-mango', categoria: 'Jugos', nombre: 'Jugo de mango', precioBase: 2500, insumos: recetaJugo('mango') },
+  { id: 'jugo-pina', categoria: 'Jugos', nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
 ];
 
 // Evento en curso. Caja cobra el precio del evento, no el precio base.
@@ -250,6 +251,17 @@ function dibujarBotonProducto({ productoId, precio }) {
     </button>`;
 }
 
+// Una sección por categoría, en este orden. Las que no tienen productos en el evento no se muestran.
+const CATEGORIAS = ['Comida', 'Papas', 'Bebidas', 'Jugos'];
+
+function dibujarCategoria(categoria) {
+  const delEvento = evento.productos.filter((p) => buscarProducto(p.productoId).categoria === categoria);
+  if (delEvento.length === 0) return '';
+  return `
+    <h3 class="caja-categoria">${categoria}</h3>
+    <div class="caja-productos">${delEvento.map(dibujarBotonProducto).join('')}</div>`;
+}
+
 function dibujarLineaPedido([productoId, cantidad]) {
   const producto = buscarProducto(productoId);
   return `
@@ -288,7 +300,7 @@ function dibujar() {
     ${mensaje ? `<p class="caja-mensaje" role="status">${mensaje}</p>` : ''}
     <section class="tarjeta">
       <h2>Productos</h2>
-      <div class="caja-productos">${evento.productos.map(dibujarBotonProducto).join('')}</div>
+      ${CATEGORIAS.map(dibujarCategoria).join('')}
     </section>
     <section class="tarjeta">
       <h2>Pedido actual</h2>
@@ -316,6 +328,11 @@ export function mostrar(contenedor) {
 
 // Estilos solo de Caja (para no tocar css/estilos.css, que es compartido).
 const ESTILOS = `
+  .caja-categoria {
+    margin: 16px 0 8px; font-size: 0.85rem; letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--color-texto-suave);
+  }
+  .caja-categoria:first-of-type { margin-top: 0; }
   .caja-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
   .caja-producto {
     position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
