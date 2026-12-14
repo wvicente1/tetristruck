@@ -286,7 +286,7 @@ function dibujarTransferenciasPendientes() {
   const filas = pendientes.map(({ venta, indice }) => `
     <li class="caja-linea">
       <span>${formatoPesos(venta.total)} · ${new Date(venta.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
-      <button class="boton boton-secundario" data-accion="verificar" data-id="${indice}">Llegó ✓</button>
+      <button class="boton caja-llego" data-accion="verificar" data-id="${indice}">Llegó ✓</button>
       <button class="boton caja-no-llego" data-accion="anular" data-id="${indice}">No llegó ✕</button>
     </li>`).join('');
   return `
@@ -401,6 +401,8 @@ const ESTILOS = `
   .caja-alerta { border-top: 4px solid #1d4f8a; background: #f3f8ff; }
   .caja-alerta .caja-linea span:first-child { flex: 1 1 100%; }
   .caja-alerta .caja-linea .boton { flex: 1; padding: 0 10px; }
+  .caja-llego { background: #1d4f8a; color: #fff; }
+  .caja-llego:active { background: #143a66; }
   .caja-no-llego { background: #ffebee; color: #b71c1c; }
   .caja-no-llego:active { background: #ffcdd2; }
   .caja-evento {
