@@ -55,7 +55,50 @@ const BEBIDAS_ENVASADAS = [
   { id: 'monster', nombre: 'Monster', unidades: 8, precioBase: 2500, precio: 2800 },
 ];
 for (const bebida of BEBIDAS_ENVASADAS) {
-  stock[`envase-${bebida.id}`] = { nombre: bebida.nombre, unidad: 'unid.', cantidad: bebida.unidades };
+  stock[`envase-${bebida.id}`] = {
+    nombre: bebida.nombre, unidad: 'unid.', cantidad: bebida.unidades,
+    costo: Math.round(bebida.precioBase / 2), clave: false, destino: 'proximo',
+  };
+}
+
+// Datos de cada insumo que vendrán de Inventario (Simon):
+// - costo: pesos por unidad (por gramo si la unidad es "g").
+// - clave: perecible o caro; solo estos se cuentan al cierre.
+// - destino: qué pasa si sobra: "bota" (se bota) o "proximo" (sirve para el próximo evento).
+// - duraDias: (opcional) cuántos días dura si se guarda.
+const DATOS_INSUMO = {
+  panCompleto: { costo: 150, clave: false, destino: 'proximo', duraDias: 2 },
+  vienesa: { costo: 250, clave: true, destino: 'proximo', duraDias: 5 },
+  panFrica: { costo: 200, clave: false, destino: 'proximo', duraDias: 2 },
+  jamon: { costo: 120, clave: true, destino: 'proximo', duraDias: 4 },
+  porotosVerdes: { costo: 4, clave: true, destino: 'bota' },
+  ajiVerde: { costo: 5, clave: false, destino: 'proximo', duraDias: 5 },
+  masaEmpanada: { costo: 150, clave: true, destino: 'proximo', duraDias: 3 },
+  quesoRallado: { costo: 9, clave: true, destino: 'proximo', duraDias: 7 },
+  carneMechada: { costo: 12, clave: true, destino: 'proximo', duraDias: 3 },
+  oregano: { costo: 20, clave: false, destino: 'proximo' },
+  carne: { costo: 12, clave: true, destino: 'proximo', duraDias: 2 },
+  palta: { costo: 6, clave: true, destino: 'bota' },
+  tomate: { costo: 2, clave: true, destino: 'bota' },
+  mayonesa: { costo: 4, clave: false, destino: 'proximo', duraDias: 3 },
+  papas: { costo: 1.2, clave: false, destino: 'proximo', duraDias: 10 },
+  panHamburguesa: { costo: 250, clave: false, destino: 'proximo', duraDias: 2 },
+  hamburguesa: { costo: 600, clave: true, destino: 'proximo', duraDias: 30 },
+  queso: { costo: 150, clave: true, destino: 'proximo', duraDias: 7 },
+  lechuga: { costo: 3, clave: true, destino: 'bota' },
+  frambuesa: { costo: 8, clave: true, destino: 'bota' },
+  frutilla: { costo: 4, clave: true, destino: 'bota' },
+  naranja: { costo: 1.5, clave: true, destino: 'proximo', duraDias: 7 },
+  mango: { costo: 3, clave: true, destino: 'proximo', duraDias: 3 },
+  pina: { costo: 2.5, clave: true, destino: 'proximo', duraDias: 3 },
+  azucar: { costo: 1.2, clave: false, destino: 'proximo' },
+  vaso: { costo: 60, clave: false, destino: 'proximo' },
+  bolsaTe: { costo: 50, clave: false, destino: 'proximo' },
+  cafe: { costo: 30, clave: false, destino: 'proximo' },
+  vasoCaliente: { costo: 80, clave: false, destino: 'proximo' },
+};
+for (const [insumoId, datos] of Object.entries(DATOS_INSUMO)) {
+  Object.assign(stock[insumoId], datos);
 }
 
 // Jugo natural: 200 g de fruta + 15 g de azúcar + 1 vaso. La naranja lleva más fruta y sin azúcar.
@@ -183,14 +226,29 @@ export const evento = {
   ],
 };
 
-// ---------- Versión de prueba de la función de Simon ----------
-// Cuando exista en js/logica/stock.js se borra esta y se importa la de Simon.
+// Stock inicial del evento (la "carga confirmada" que hará Simon en Inventario).
+// Se copia antes de vender: la merma operacional parte de este número.
+export const stockInicial = Object.fromEntries(
+  Object.entries(stock).map(([insumoId, insumo]) => [insumoId, insumo.cantidad]),
+);
+
+// Bodega: lo que vuelve del camión al cierre porque sirve para el próximo evento.
+export const bodega = {};
+
+// ---------- Versiones de prueba de las funciones de Simon (js/logica/stock.js) ----------
+// Cuando existan las de Simon se borran estas y se importan las suyas.
+
 // Recibe el producto completo (con su receta) y cuántas unidades se vendieron.
 export function descontarPorReceta(producto, cantidad) {
   for (const insumo of producto.insumos) {
     const enStock = stock[insumo.insumoId];
     enStock.cantidad = Math.max(0, enStock.cantidad - insumo.cantidad * cantidad);
   }
+}
+
+// Suma a la bodega lo que sobró y sirve para el próximo evento.
+export function agregarStock(insumoId, cantidad) {
+  bodega[insumoId] = (bodega[insumoId] ?? 0) + cantidad;
 }
 
 

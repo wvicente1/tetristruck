@@ -1,10 +1,19 @@
 // Pantalla Cierre de evento (no tiene botón en la barra; se llega con "#cierre").
 // Responsable: Persona 3 (Matias).
 //
-// Por ahora: resumen de ventas por medio de pago y cuadratura de caja.
-// Próximo paso: conteo de sobrante de insumos clave, su destino y la merma (mermas.js).
+// 1. Ventas por medio de pago.
+// 2. Conteo de lo que sobró de los insumos clave y su destino (se bota o vuelve a bodega).
+// 3. Cuadratura de caja (efectivo).
+// 4. Al cerrar: merma por insumo (mermas.js), ganancia y lo que vuelve a bodega.
 
-import { ventas, cajaEvento, evento, MEDIOS_PAGO, formatoPesos } from './evento-en-curso.js';
+import {
+  ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
+} from './evento-en-curso.js';
+import {
+  consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
+} from '../logica/mermas.js';
+
+const DESTINOS = { bota: 'Se bota', proximo: 'Vuelve a bodega' };
 
 let raiz = null;
 
@@ -42,7 +51,45 @@ function textoDiferencia(diferencia) {
   return { clase: 'cierre-error', texto: `Faltan ${formatoPesos(-diferencia)}` };
 }
 
+// Insumos que se cuentan al cierre: los clave que se cargaron al camión.
+function insumosClave() {
+  return Object.keys(stock).filter((insumoId) => stock[insumoId].clave && stockInicial[insumoId] > 0);
+}
+
+// 1500 g → "1.500 g"
+function formatoCantidad(cantidad, unidad) {
+  const redondeado = Math.round(cantidad * 10) / 10;
+  return `${redondeado.toLocaleString('es-CL')} ${unidad}`;
+}
+
 // ---------- Acciones ----------
+
+// Lee lo que el cajero escribió en el conteo: { insumoId: { sobrante, destino } }
+function leerConteo() {
+  const conteo = {};
+  for (const insumoId of insumosClave()) {
+    const campo = raiz.querySelector(`[data-conteo="${insumoId}"]`);
+    const destino = raiz.querySelector(`[data-destino="${insumoId}"]`).value;
+    conteo[insumoId] = { sobrante: Math.max(0, Number(campo.value) || 0), destino };
+  }
+  return conteo;
+}
+
+// Mientras se cuenta, muestra al lado la merma operacional de ese insumo.
+function actualizarMerma(insumoId) {
+  const consumo = consumoPorVentas(ventas, productos);
+  const sobrante = Math.max(0, Number(raiz.querySelector(`[data-conteo="${insumoId}"]`).value) || 0);
+  const merma = mermaOperacional(stockInicial[insumoId], consumo[insumoId] ?? 0, sobrante);
+  const aviso = raiz.querySelector(`[data-merma="${insumoId}"]`);
+  aviso.textContent = textoMerma(merma, stock[insumoId].unidad);
+  aviso.className = merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma';
+}
+
+function textoMerma(merma, unidad) {
+  if (merma === 0) return 'Sin merma';
+  if (merma > 0) return `Merma: ${formatoCantidad(merma, unidad)}`;
+  return `Sobró ${formatoCantidad(-merma, unidad)} más de lo esperado`;
+}
 
 function efectivoContado() {
   const campo = raiz.querySelector('#cierre-contado');
@@ -75,6 +122,22 @@ function cerrarEvento() {
     && !confirm(`Hay ${formatoPesos(resumen.transferenciasPendientes)} en transferencias sin verificar. ¿Cerrar igual?`)) {
     return;
   }
+  // Mermas y ganancia
+  const conteo = leerConteo();
+  const consumo = consumoPorVentas(ventas, productos);
+  const mermas = calcularMermas(stock, stockInicial, consumo, conteo);
+  const costoVendido = costoDeLoVendido(consumo, stock);
+  const { costoMermas, ganancia } = gananciaDelEvento(resumen.totalVendido, costoVendido, mermas);
+
+  // Lo que sirve para el próximo evento vuelve a bodega (función de Simon).
+  const vuelveABodega = [];
+  for (const [insumoId, { sobrante, destino }] of Object.entries(conteo)) {
+    if (destino === 'proximo' && sobrante > 0) {
+      agregarStock(insumoId, sobrante);
+      vuelveABodega.push({ insumoId, cantidad: sobrante });
+    }
+  }
+
   cajaEvento.cerrado = true;
   cajaEvento.cierre = {
     eventoId: evento.id,
@@ -86,6 +149,11 @@ function cerrarEvento() {
     totales: resumen.totales,
     totalVendido: resumen.totalVendido,
     transferenciasPendientes: resumen.transferenciasPendientes,
+    mermas,
+    costoVendido,
+    costoMermas,
+    ganancia,
+    vuelveABodega,
   };
   console.log('Cierre guardado (en memoria):', cajaEvento.cierre);
   dibujar();
@@ -114,6 +182,40 @@ function dibujarResumen(resumen) {
     </section>`;
 }
 
+// Una fila por insumo clave: lo que debería quedar (ya escrito), lo contado y su destino.
+function filaConteo(insumoId) {
+  const insumo = stock[insumoId];
+  const teorico = insumo.cantidad;  // stock inicial menos lo vendido según las recetas
+  const opciones = Object.entries(DESTINOS)
+    .map(([valor, texto]) => `<option value="${valor}" ${insumo.destino === valor ? 'selected' : ''}>${texto}</option>`)
+    .join('');
+  const dura = insumo.duraDias ? ` · dura ${insumo.duraDias} días` : '';
+  return `
+    <li class="cierre-conteo">
+      <div class="cierre-conteo-nombre">
+        <strong>${insumo.nombre}</strong>
+        <small class="texto-suave">Debería quedar ${formatoCantidad(teorico, insumo.unidad)}${dura}</small>
+      </div>
+      <label class="cierre-conteo-campo">
+        <input type="number" inputmode="decimal" min="0" value="${teorico}" data-conteo="${insumoId}"
+          aria-label="Sobrante contado de ${insumo.nombre}">
+        <span>${insumo.unidad}</span>
+      </label>
+      <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${insumo.nombre}">${opciones}</select>
+      <small class="cierre-merma" data-merma="${insumoId}">Sin merma</small>
+    </li>`;
+}
+
+function dibujarConteo() {
+  return `
+    <section class="tarjeta cierre-tarjeta">
+      <h2>📦 ¿Cuánto sobró?</h2>
+      <p class="texto-suave">Solo los insumos clave (perecibles o caros). Ya viene escrito lo que debería quedar según
+        lo vendido: cambia solo lo que sea distinto.</p>
+      <ul class="cierre-lista">${insumosClave().map(filaConteo).join('')}</ul>
+    </section>`;
+}
+
 function dibujarCuadratura(resumen) {
   return `
     <section class="tarjeta cierre-tarjeta">
@@ -134,10 +236,34 @@ function dibujarCuadratura(resumen) {
 function dibujarCierreHecho() {
   const c = cajaEvento.cierre;
   const { clase, texto } = textoDiferencia(c.diferencia);
+  const conMerma = c.mermas.filter((m) => m.operacional !== 0 || m.botado > 0);
+  const filasMerma = conMerma.length === 0
+    ? '<li class="cierre-fila"><span>Sin mermas 🎉</span></li>'
+    : conMerma.map((m) => `
+      <li class="cierre-fila">
+        <span>${m.nombre}
+          <small class="texto-suave">${textoMerma(m.operacional, m.unidad)}${m.botado > 0 ? ` · se botan ${formatoCantidad(m.botado, m.unidad)}` : ''}</small>
+        </span>
+        <span>${formatoPesos(m.costoMerma)}</span>
+      </li>`).join('');
+  const filasBodega = c.vuelveABodega.length === 0
+    ? '<li class="cierre-fila"><span>Nada</span></li>'
+    : c.vuelveABodega.map(({ insumoId, cantidad }) => `
+      <li class="cierre-fila"><span>${stock[insumoId].nombre}</span><span>${formatoCantidad(cantidad, stock[insumoId].unidad)}</span></li>`).join('');
+
   return `
     <section class="tarjeta cierre-tarjeta">
       <h2>✅ Evento cerrado</h2>
-      <p class="cierre-grande">${formatoPesos(c.totalVendido)} <small class="texto-suave">vendidos</small></p>
+      <ul class="cierre-lista">
+        <li class="cierre-fila"><span>Ventas</span><strong>${formatoPesos(c.totalVendido)}</strong></li>
+        <li class="cierre-fila"><span>− Costo de lo vendido</span><span>${formatoPesos(c.costoVendido)}</span></li>
+        <li class="cierre-fila"><span>− Merma</span><span>${formatoPesos(c.costoMermas)}</span></li>
+        <li class="cierre-fila cierre-total"><span>= Ganancia del evento</span><strong>${formatoPesos(c.ganancia)}</strong></li>
+      </ul>
+      <p class="texto-suave">Antes de gastos fijos (permiso, gas, sueldos).</p>
+    </section>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>💵 Caja</h2>
       <ul class="cierre-lista">
         ${Object.keys(MEDIOS_PAGO).map((medio) => `
           <li class="cierre-fila"><span>${MEDIOS_PAGO[medio]}</span><span>${formatoPesos(c.totales[medio])}</span></li>`).join('')}
@@ -145,6 +271,14 @@ function dibujarCierreHecho() {
         <li class="cierre-fila"><span>Efectivo contado</span><span>${formatoPesos(c.efectivoContado)}</span></li>
       </ul>
       <p class="cierre-diferencia ${clase}">${texto}</p>
+    </section>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>🗑️ Merma por insumo</h2>
+      <ul class="cierre-lista">${filasMerma}</ul>
+    </section>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>📦 Vuelve a bodega</h2>
+      <ul class="cierre-lista">${filasBodega}</ul>
     </section>`;
 }
 
@@ -163,8 +297,7 @@ function dibujar() {
     return;
   }
   const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
-  raiz.innerHTML = dibujarResumen(resumen) + dibujarCuadratura(resumen) + `
-    <p class="texto-suave">Próximamente aquí: conteo de lo que sobró y la merma de cada insumo.</p>`;
+  raiz.innerHTML = dibujarResumen(resumen) + dibujarConteo() + dibujarCuadratura(resumen);
 }
 
 export function mostrar(contenedor) {
@@ -175,6 +308,7 @@ export function mostrar(contenedor) {
   });
   raiz.addEventListener('input', (escritura) => {
     if (escritura.target.id === 'cierre-contado') actualizarDiferencia();
+    if (escritura.target.dataset.conteo) actualizarMerma(escritura.target.dataset.conteo);
   });
   contenedor.appendChild(raiz);
   dibujar();
@@ -202,6 +336,19 @@ const ESTILOS = `
     padding: 12px var(--espacio); border-radius: var(--radio);
     background: var(--color-fondo); font-weight: 600;
   }
+  .cierre-conteo {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center;
+    padding: 10px 0; border-bottom: 1px solid var(--color-borde);
+  }
+  .cierre-conteo-nombre { grid-column: 1 / -1; display: grid; }
+  .cierre-conteo-campo { display: flex; align-items: center; gap: 6px; }
+  .cierre-conteo-campo input, .cierre-conteo select {
+    min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde); border-radius: var(--radio);
+    font: inherit; background: #fff;
+  }
+  .cierre-conteo-campo input { width: 100%; min-width: 0; }
+  .cierre-merma { grid-column: 1 / -1; color: var(--color-texto-suave); }
+  .cierre-merma-si { color: #b71c1c; font-weight: 600; }
   .cierre-ok { background: #e8f5e9; color: #1b5e20; }
   .cierre-aviso { background: #fff8d6; color: #7a5a00; }
   .cierre-error { background: #ffebee; color: #b71c1c; }
