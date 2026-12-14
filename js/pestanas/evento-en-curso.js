@@ -257,7 +257,8 @@ export function descontarPorReceta(producto, cantidad) {
   }
 }
 
-// Lo contrario de descontarPorReceta: devuelve al camión los insumos de una venta anulada.
+// Lo contrario de descontarPorReceta: devuelve al camión los insumos de un pedido que no se entregó
+// (WhatsApp "No vino"). No se usa en "No llegó": ahí el cliente ya se llevó la comida.
 export function devolverPorReceta(producto, cantidad) {
   for (const insumo of producto.insumos) {
     stock[insumo.insumoId].cantidad += insumo.cantidad * cantidad;
@@ -279,7 +280,7 @@ export const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transfere
 // - canal: "ventanilla" o "whatsapp". telefono y retiro solo en WhatsApp (retiro null = lo antes posible).
 // - pagado: false si es un pedido de WhatsApp "por pagar" (medioPago queda null hasta que pague).
 // "verificada" solo importa en transferencias (true cuando el cajero ve que llegó el dinero).
-// "anulada" = true si la transferencia no llegó: la venta no cuenta en los totales.
+// "anulada" = true si la transferencia no llegó o el cliente de WhatsApp no vino: la venta no cuenta en los totales.
 export const ventas = [];
 
 // Caja del evento: sencillo con que se partió y si el evento ya se cerró.

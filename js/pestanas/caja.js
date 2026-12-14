@@ -235,12 +235,18 @@ function verificarTransferencia(indice) {
   ventas[indice].verificada = true;
 }
 
-// Se anula la venta (la transferencia no llegó o el cliente de WhatsApp no vino)
-// y los insumos vuelven al camión.
-function anularVenta(indice, motivo) {
+// Se anula la venta: el dinero no se suma a la caja.
+// devolverStock dice si los insumos vuelven al camión:
+// - "No llegó" (transferencia): false, el cliente igual se llevó la comida.
+// - "No vino" (WhatsApp): true, el pedido no se entregó.
+function anularVenta(indice, motivo, devolverStock) {
   const venta = ventas[indice];
   if (!confirm(`¿Anular el pedido #${venta.numero ?? ''} de ${formatoPesos(venta.total)}? ${motivo}`)) return;
   venta.anulada = true;
+  if (!devolverStock) {
+    mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. La comida ya se entregó, así que no vuelve al stock.`;
+    return;
+  }
   for (const item of venta.items) {
     devolverPorReceta(buscarProducto(item.productoId), item.cantidad);
   }
@@ -291,8 +297,8 @@ function alHacerClic(clic) {
   if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
   if (accion === 'verificar') verificarTransferencia(Number(id));
-  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.');
-  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.');
+  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.', false);
+  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.', true);
   if (accion === 'pagar') {
     const [indice, medio] = id.split(':');
     pagarPedido(Number(indice), medio);
@@ -998,10 +1004,11 @@ const ESTILOS = `
     margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radio);
     background: #fff3cd; color: #7a5a00; border-left: 5px solid #f2a600; font-weight: 600;
   }
-  .caja-inicio-campo { display: grid; gap: 4px; font-weight: 700; }
+  /* minmax(0, 1fr): la columna puede achicarse; si no, el ancho de fábrica del input la estira fuera de la tarjeta */
+  .caja-inicio-campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-weight: 700; }
   .caja-inicio-campo .texto-suave { font-weight: 400; font-size: 0.85rem; }
   .caja-inicio-campo input {
-    min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
+    width: 100%; min-width: 0; min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
     background: #fff; font: inherit; font-size: 1.4rem; font-weight: 700;
   }
   .caja-inicio-campo input:focus { outline: none; border-color: var(--color-principal); }
