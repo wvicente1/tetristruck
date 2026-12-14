@@ -1,13 +1,519 @@
 // Pantalla Cierre de evento (no tiene botón en la barra; se llega con "#cierre").
-// Responsable: Persona 3.
-// Aquí irá: conteo de sobrante de insumos clave y su destino, cuadratura de caja
-// y resumen del evento (ventas, merma, ganancia).
+// Responsable: Persona 3 (Matias).
+//
+// 1. Ventas por medio de pago.
+// 2. Conteo de lo que sobró de los insumos clave y su destino (se bota o vuelve a bodega).
+// 3. Cuadratura de caja (efectivo).
+// 4. Al cerrar: merma por insumo (mermas.js), ganancia y lo que vuelve a bodega.
 
-export function mostrar(contenedor) {
-  contenedor.innerHTML = `
-    <section class="tarjeta">
-      <h2>Cerrar evento</h2>
-      <p class="texto-suave">Conteo de sobrante, cuadratura de caja y resumen.</p>
-      <span class="en-construccion">En construcción · Persona 3</span>
+import {
+  ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
+  empezarNuevoEvento,
+} from './evento-en-curso.js';
+import {
+  consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
+} from '../logica/mermas.js';
+
+const DESTINOS = { bota: 'Se bota', proximo: 'Vuelve a bodega' };
+
+let raiz = null;
+
+// ---------- Cálculos (sin pantalla) ----------
+
+// Suma las ventas por medio de pago y calcula el efectivo que debería haber en la caja.
+// Efectivo esperado = sencillo inicial + ventas en efectivo.
+export function resumenPagos(listaVentas, sencilloInicial) {
+  const totales = { efectivo: 0, tarjeta: 0, transferencia: 0 };
+  const cantidad = { efectivo: 0, tarjeta: 0, transferencia: 0 };
+  let transferenciasPendientes = 0;
+  let anuladas = 0;
+  let totalAnulado = 0;
+  const validas = [];
+  for (const venta of listaVentas) {
+    if (venta.anulada) {           // transferencia que no llegó: no cuenta
+      anuladas += 1;
+      totalAnulado += venta.total;
+      continue;
+    }
+    validas.push(venta);
+  }
+  for (const venta of validas) {
+    totales[venta.medioPago] += venta.total;
+    cantidad[venta.medioPago] += 1;
+    if (venta.medioPago === 'transferencia' && !venta.verificada) transferenciasPendientes += venta.total;
+  }
+  return {
+    totales,
+    cantidad,
+    totalVendido: totales.efectivo + totales.tarjeta + totales.transferencia,
+    numeroVentas: validas.length,
+    anuladas,
+    totalAnulado,
+    efectivoEsperado: sencilloInicial + totales.efectivo,
+    transferenciasPendientes,
+  };
+}
+
+// Diferencia entre lo contado y lo esperado: positiva = sobra dinero, negativa = falta.
+export function diferenciaCaja(efectivoContado, efectivoEsperado) {
+  return efectivoContado - efectivoEsperado;
+}
+
+function textoDiferencia(diferencia) {
+  if (diferencia === 0) return { clase: 'cierre-ok', texto: '✅ La caja cuadra' };
+  if (diferencia > 0) return { clase: 'cierre-aviso', texto: `⚠️ Sobran ${formatoPesos(diferencia)}` };
+  return { clase: 'cierre-error', texto: `❌ Faltan ${formatoPesos(-diferencia)}` };
+}
+
+// Insumos que se cuentan al cierre: los clave que se cargaron al camión.
+function insumosClave() {
+  return Object.keys(stock).filter((insumoId) => stock[insumoId].clave && stockInicial[insumoId] > 0);
+}
+
+// 1500 g → "1.500 g"
+function formatoCantidad(cantidad, unidad) {
+  const redondeado = Math.round(cantidad * 10) / 10;
+  return `${redondeado.toLocaleString('es-CL')} ${unidad}`;
+}
+
+// ---------- Acciones ----------
+
+// Lee lo que el cajero escribió en el conteo: { insumoId: { sobrante, destino } }
+function leerConteo() {
+  const conteo = {};
+  for (const insumoId of insumosClave()) {
+    const campo = raiz.querySelector(`[data-conteo="${insumoId}"]`);
+    const destino = raiz.querySelector(`[data-destino="${insumoId}"]`).value;
+    conteo[insumoId] = { sobrante: Math.max(0, Number(campo.value) || 0), destino };
+  }
+  return conteo;
+}
+
+// Mientras se cuenta, muestra al lado la merma operacional de ese insumo.
+function actualizarMerma(insumoId) {
+  const consumo = consumoPorVentas(ventas, productos);
+  const sobrante = Math.max(0, Number(raiz.querySelector(`[data-conteo="${insumoId}"]`).value) || 0);
+  const merma = mermaOperacional(stockInicial[insumoId], consumo[insumoId] ?? 0, sobrante);
+  const aviso = raiz.querySelector(`[data-merma="${insumoId}"]`);
+  aviso.textContent = textoMerma(merma, stock[insumoId].unidad);
+  aviso.className = merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma';
+}
+
+function textoMerma(merma, unidad) {
+  if (merma === 0) return '✓ Sin merma';
+  if (merma > 0) return `▼ Merma: ${formatoCantidad(merma, unidad)}`;
+  return `Sobró ${formatoCantidad(-merma, unidad)} más de lo esperado`;
+}
+
+function efectivoContado() {
+  const campo = raiz.querySelector('#cierre-contado');
+  return campo && campo.value !== '' ? Math.round(Number(campo.value)) : null;
+}
+
+// Mientras se escribe lo contado, solo se actualiza el aviso (para no perder el cursor).
+function actualizarDiferencia() {
+  const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
+  const contado = efectivoContado();
+  const aviso = raiz.querySelector('#cierre-diferencia');
+  if (contado === null) {
+    aviso.className = 'cierre-diferencia';
+    aviso.textContent = 'Cuenta los billetes y monedas de la caja.';
+    return;
+  }
+  const { clase, texto } = textoDiferencia(diferenciaCaja(contado, resumen.efectivoEsperado));
+  aviso.className = `cierre-diferencia ${clase}`;
+  aviso.textContent = texto;
+}
+
+function cerrarEvento() {
+  const contado = efectivoContado();
+  if (contado === null) {
+    alert('Primero escribe cuánto efectivo contaste en la caja.');
+    return;
+  }
+  const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
+  if (resumen.transferenciasPendientes > 0
+    && !confirm(`Hay ${formatoPesos(resumen.transferenciasPendientes)} en transferencias sin verificar. ¿Cerrar igual?`)) {
+    return;
+  }
+  // Mermas y ganancia
+  const conteo = leerConteo();
+  const consumo = consumoPorVentas(ventas, productos);
+  const mermas = calcularMermas(stock, stockInicial, consumo, conteo);
+  const costoVendido = costoDeLoVendido(consumo, stock);
+  const { costoMermas, ganancia } = gananciaDelEvento(resumen.totalVendido, costoVendido, mermas);
+
+  // Lo que sirve para el próximo evento vuelve a bodega (función de Simon).
+  const vuelveABodega = [];
+  for (const [insumoId, { sobrante, destino }] of Object.entries(conteo)) {
+    if (destino === 'proximo' && sobrante > 0) {
+      agregarStock(insumoId, sobrante);
+      vuelveABodega.push({ insumoId, cantidad: sobrante });
+    }
+  }
+
+  cajaEvento.cerrado = true;
+  cajaEvento.cierre = {
+    eventoId: evento.id,
+    hora: new Date().toISOString(),
+    sencilloInicial: cajaEvento.sencilloInicial,
+    efectivoEsperado: resumen.efectivoEsperado,
+    efectivoContado: contado,
+    diferencia: diferenciaCaja(contado, resumen.efectivoEsperado),
+    totales: resumen.totales,
+    totalVendido: resumen.totalVendido,
+    transferenciasPendientes: resumen.transferenciasPendientes,
+    mermas,
+    costoVendido,
+    costoMermas,
+    ganancia,
+    vuelveABodega,
+  };
+  console.log('Cierre guardado (en memoria):', cajaEvento.cierre);
+  dibujar();
+}
+
+// ---------- Pantalla ----------
+
+// Color y emoji de cada medio de pago. Siempre el mismo color para el mismo medio.
+// Colores de una paleta pensada para distinguirse también con daltonismo.
+const COLOR_MEDIO = { efectivo: '#257de0', tarjeta: '#f47230', transferencia: '#00b894' };
+const EMOJI_MEDIO = { efectivo: '💵', tarjeta: '💳', transferencia: '🏦' };
+
+function porcentaje(parte, total) {
+  return total > 0 ? Math.round((parte / total) * 100) : 0;
+}
+
+function tituloPaso(numero, texto) {
+  return `<h2 class="cierre-paso"><span class="cierre-numero">${numero}</span>${texto}</h2>`;
+}
+
+// Barra de colores con cuánto se pagó con cada medio, y debajo la leyenda con monto y %.
+function barraPagos(totales, cantidad) {
+  const total = Object.values(totales).reduce((suma, valor) => suma + valor, 0);
+  const medios = Object.keys(MEDIOS_PAGO);
+  const segmentos = medios.filter((medio) => totales[medio] > 0).map((medio) => `
+    <span class="cierre-segmento" style="flex-grow: ${totales[medio]}; background: ${COLOR_MEDIO[medio]}"
+      title="${MEDIOS_PAGO[medio]}: ${formatoPesos(totales[medio])} (${porcentaje(totales[medio], total)} %)"></span>`).join('');
+  const leyenda = medios.map((medio) => `
+    <li>
+      <span class="cierre-punto" style="background: ${COLOR_MEDIO[medio]}"></span>
+      <span>${EMOJI_MEDIO[medio]} ${MEDIOS_PAGO[medio]}${cantidad ? ` <small class="texto-suave">· ${cantidad[medio]} ${cantidad[medio] === 1 ? 'venta' : 'ventas'}</small>` : ''}</span>
+      <strong>${formatoPesos(totales[medio])}</strong>
+      <small class="texto-suave cierre-porcentaje">${porcentaje(totales[medio], total)} %</small>
+    </li>`).join('');
+  const descripcion = medios.map((medio) => `${MEDIOS_PAGO[medio]} ${porcentaje(totales[medio], total)} %`).join(', ');
+  return `
+    <div class="cierre-barra" role="img" aria-label="${descripcion}">
+      ${total > 0 ? segmentos : '<span class="cierre-segmento cierre-vacio"></span>'}
+    </div>
+    <ul class="cierre-leyenda">${leyenda}</ul>`;
+}
+
+// Sencillo + ventas en efectivo = lo que debería haber, en tres cajitas.
+function ecuacionEfectivo(sencillo, ventasEfectivo, esperado) {
+  return `
+    <div class="cierre-ecuacion">
+      <div><small>Sencillo</small><strong>${formatoPesos(sencillo)}</strong></div>
+      <span>+</span>
+      <div><small>Ventas en efectivo</small><strong>${formatoPesos(ventasEfectivo)}</strong></div>
+      <span>=</span>
+      <div class="cierre-ecuacion-total"><small>Debería haber</small><strong>${formatoPesos(esperado)}</strong></div>
+    </div>`;
+}
+
+function dibujarResumen(resumen) {
+  const pendientes = resumen.transferenciasPendientes > 0
+    ? `<p class="cierre-nota cierre-nota-aviso">⚠️ ${formatoPesos(resumen.transferenciasPendientes)} en transferencias sin verificar ·
+        <a href="#caja">verificar en Caja</a></p>`
+    : '';
+  const anuladas = resumen.anuladas > 0
+    ? `<p class="cierre-nota cierre-nota-error">❌ ${resumen.anuladas} ${resumen.anuladas === 1 ? 'venta anulada' : 'ventas anuladas'}
+        (${formatoPesos(resumen.totalAnulado)}) por transferencias que no llegaron. No se suman.</p>`
+    : '';
+  return `
+    <section class="tarjeta cierre-tarjeta">
+      ${tituloPaso(1, 'Revisa las ventas')}
+      <p class="cierre-grande">${formatoPesos(resumen.totalVendido)}
+        <small class="texto-suave">en ${resumen.numeroVentas} ${resumen.numeroVentas === 1 ? 'venta' : 'ventas'}</small></p>
+      ${barraPagos(resumen.totales, resumen.cantidad)}
+      ${pendientes}
+      ${anuladas}
+      <p class="texto-suave">💳 Compara el total de tarjeta con el cierre de tu terminal (Redcompra, SumUp, etc.).</p>
     </section>`;
 }
+
+// Una fila por insumo clave: lo que debería quedar (ya escrito), lo contado y su destino.
+// La franja de la izquierda es roja si se bota y verde si vuelve a bodega.
+function filaConteo(insumoId) {
+  const insumo = stock[insumoId];
+  const teorico = insumo.cantidad;  // stock inicial menos lo vendido según las recetas
+  const opciones = Object.entries(DESTINOS)
+    .map(([valor, texto]) => `<option value="${valor}" ${insumo.destino === valor ? 'selected' : ''}>${texto}</option>`)
+    .join('');
+  const dura = insumo.duraDias ? ` · dura ${insumo.duraDias} días` : '';
+  return `
+    <li class="cierre-conteo cierre-destino-${insumo.destino}">
+      <div class="cierre-conteo-nombre">
+        <strong>${insumo.nombre}</strong>
+        <small class="texto-suave">Debería quedar ${formatoCantidad(teorico, insumo.unidad)}${dura}</small>
+      </div>
+      <label class="cierre-conteo-campo">
+        <input type="number" inputmode="decimal" min="0" value="${teorico}" data-conteo="${insumoId}"
+          aria-label="Sobrante contado de ${insumo.nombre}">
+        <span>${insumo.unidad}</span>
+      </label>
+      <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${insumo.nombre}">${opciones}</select>
+      <small class="cierre-merma" data-merma="${insumoId}">✓ Sin merma</small>
+    </li>`;
+}
+
+function dibujarConteo() {
+  return `
+    <section class="tarjeta cierre-tarjeta">
+      ${tituloPaso(2, 'Cuenta lo que sobró')}
+      <p class="texto-suave">Solo los insumos clave (perecibles o caros). Ya viene escrito lo que debería quedar:
+        cambia solo lo que sea distinto.</p>
+      <p class="cierre-claves"><span class="cierre-clave cierre-destino-bota">🗑️ Se bota</span>
+        <span class="cierre-clave cierre-destino-proximo">📦 Vuelve a bodega</span></p>
+      <ul class="cierre-lista">${insumosClave().map(filaConteo).join('')}</ul>
+    </section>`;
+}
+
+function dibujarCuadratura(resumen) {
+  return `
+    <section class="tarjeta cierre-tarjeta">
+      ${tituloPaso(3, 'Cuenta el dinero')}
+      ${ecuacionEfectivo(cajaEvento.sencilloInicial, resumen.totales.efectivo, resumen.efectivoEsperado)}
+      <label class="cierre-campo">💵 Efectivo contado
+        <input id="cierre-contado" type="number" inputmode="numeric" min="0" step="10" placeholder="Ej: ${resumen.efectivoEsperado}">
+      </label>
+      <p id="cierre-diferencia" class="cierre-diferencia">Cuenta los billetes y monedas de la caja.</p>
+      <button class="boton cierre-rojo" data-accion="cerrar">■ Cerrar evento</button>
+    </section>`;
+}
+
+// Merma por insumo como barras: la más larga es la que más dinero se perdió.
+function barrasMerma(mermas) {
+  const conMerma = mermas.filter((m) => m.costoMerma > 0).sort((a, b) => b.costoMerma - a.costoMerma);
+  if (conMerma.length === 0) return '<p class="cierre-nota cierre-nota-ok">🎉 Sin mermas en este evento.</p>';
+  const mayor = conMerma[0].costoMerma;
+  return `<ul class="cierre-barras">${conMerma.map((m) => {
+    const detalle = [
+      m.operacional > 0 ? `merma ${formatoCantidad(m.operacional, m.unidad)}` : '',
+      m.botado > 0 ? `se botan ${formatoCantidad(m.botado, m.unidad)}` : '',
+    ].filter(Boolean).join(' · ');
+    return `
+      <li title="${m.nombre}: ${formatoPesos(m.costoMerma)}">
+        <div class="cierre-barras-texto"><span>${m.nombre} <small class="texto-suave">${detalle}</small></span>
+          <strong>${formatoPesos(m.costoMerma)}</strong></div>
+        <div class="cierre-barras-fondo"><span style="width: ${Math.max(3, (m.costoMerma / mayor) * 100)}%"></span></div>
+      </li>`;
+  }).join('')}</ul>`;
+}
+
+function dibujarCierreHecho() {
+  const c = cajaEvento.cierre;
+  const { clase, texto } = textoDiferencia(c.diferencia);
+  const gano = c.ganancia >= 0;
+  const bodega = c.vuelveABodega.length === 0
+    ? '<p class="texto-suave">Nada vuelve a bodega.</p>'
+    : `<p class="cierre-chips">${c.vuelveABodega.map(({ insumoId, cantidad }) => `
+        <span class="cierre-chip">${stock[insumoId].nombre} · ${formatoCantidad(cantidad, stock[insumoId].unidad)}</span>`).join('')}</p>`;
+
+  return `
+    <section class="cierre-heroe ${gano ? 'cierre-heroe-gano' : 'cierre-heroe-perdio'}">
+      <small>${gano ? '🎉 Ganancia del evento' : '⚠️ Pérdida del evento'}</small>
+      <strong>${formatoPesos(c.ganancia)}</strong>
+      <small>Antes de gastos fijos (permiso, gas, sueldos)</small>
+    </section>
+    <div class="cierre-cuadros">
+      <div class="cierre-cuadro"><span>🧾</span><small>Ventas</small><strong>${formatoPesos(c.totalVendido)}</strong></div>
+      <div class="cierre-cuadro"><span>🥩</span><small>Costo de lo vendido</small><strong>−${formatoPesos(c.costoVendido)}</strong></div>
+      <div class="cierre-cuadro"><span>🗑️</span><small>Merma</small><strong>−${formatoPesos(c.costoMermas)}</strong></div>
+    </div>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>💳 ¿Cómo te pagaron?</h2>
+      ${barraPagos(c.totales)}
+    </section>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>💵 Caja</h2>
+      ${ecuacionEfectivo(c.sencilloInicial, c.totales.efectivo, c.efectivoEsperado)}
+      <p class="cierre-contado-final">Contaste <strong>${formatoPesos(c.efectivoContado)}</strong></p>
+      <p class="cierre-diferencia ${clase}">${texto}</p>
+    </section>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>🗑️ ¿Dónde se perdió dinero?</h2>
+      ${barrasMerma(c.mermas)}
+    </section>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>📦 Vuelve a bodega</h2>
+      ${bodega}
+    </section>
+    <button class="boton cierre-nuevo" data-accion="nuevo">▶ Empezar nuevo evento</button>`;
+}
+
+function dibujar() {
+  if (!cajaEvento.iniciado) {
+    raiz.innerHTML = `
+      <section class="tarjeta">
+        <h2>No hay un evento en curso</h2>
+        <p class="texto-suave">Inicia el evento desde Caja para poder cerrarlo después.</p>
+        <a class="boton" href="#caja">Ir a Caja</a>
+      </section>`;
+    return;
+  }
+  if (cajaEvento.cerrado) {
+    raiz.innerHTML = dibujarCierreHecho();
+    return;
+  }
+  const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
+  raiz.innerHTML = dibujarResumen(resumen) + dibujarConteo() + dibujarCuadratura(resumen);
+}
+
+export function mostrar(contenedor) {
+  contenedor.innerHTML = `<style>${ESTILOS}</style>`;
+  raiz = document.createElement('div');
+  raiz.addEventListener('click', (clic) => {
+    if (clic.target.closest('[data-accion="cerrar"]')) cerrarEvento();
+    if (clic.target.closest('[data-accion="nuevo"]')) {
+      empezarNuevoEvento();
+      location.hash = '#caja';  // la Caja pide el sencillo del evento nuevo
+    }
+  });
+  raiz.addEventListener('input', (escritura) => {
+    if (escritura.target.id === 'cierre-contado') actualizarDiferencia();
+    if (escritura.target.dataset.conteo) actualizarMerma(escritura.target.dataset.conteo);
+  });
+  // Al cambiar el destino, la franja de la fila cambia de color (rojo = se bota, verde = bodega).
+  raiz.addEventListener('change', (cambio) => {
+    const destino = cambio.target.dataset.destino ? cambio.target.value : null;
+    if (!destino) return;
+    const fila = cambio.target.closest('.cierre-conteo');
+    fila.classList.remove('cierre-destino-bota', 'cierre-destino-proximo');
+    fila.classList.add(`cierre-destino-${destino}`);
+  });
+  contenedor.appendChild(raiz);
+  dibujar();
+}
+
+// Estilos solo de Cierre (para no tocar css/estilos.css, que es compartido).
+const ESTILOS = `
+  .cierre-tarjeta { border-top: 4px solid var(--color-principal); }
+  .tarjeta .cierre-lista { list-style: none; padding: 0; margin: 8px 0 12px; }
+  .cierre-fila {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+    padding: 8px 0; border-bottom: 1px solid var(--color-borde);
+  }
+  .cierre-fila > span:first-child { display: grid; }
+  .cierre-total { border-bottom: none; font-size: 1.1rem; }
+  .cierre-grande { font-size: 1.8rem; font-weight: 700; }
+  .cierre-grande small { font-size: 0.9rem; font-weight: 400; }
+  .cierre-pendiente { color: #9a3f0b; }
+  .cierre-campo { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
+  .cierre-campo input {
+    min-height: 48px; padding: 0 12px; border: 1px solid var(--color-borde); border-radius: var(--radio);
+    font: inherit; font-size: 1.2rem;
+  }
+  .cierre-diferencia {
+    padding: 12px var(--espacio); border-radius: var(--radio);
+    background: var(--color-fondo); font-weight: 600;
+  }
+  .cierre-conteo {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center;
+    padding: 10px 0; border-bottom: 1px solid var(--color-borde);
+  }
+  .cierre-conteo-nombre { grid-column: 1 / -1; display: grid; }
+  .cierre-conteo-campo { display: flex; align-items: center; gap: 6px; }
+  .cierre-conteo-campo input, .cierre-conteo select {
+    min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde); border-radius: var(--radio);
+    font: inherit; background: #fff;
+  }
+  .cierre-conteo-campo input { width: 100%; min-width: 0; }
+  .cierre-merma { grid-column: 1 / -1; color: var(--color-texto-suave); }
+  .cierre-merma-si { color: #b71c1c; font-weight: 600; }
+  /* Pasos numerados */
+  .tarjeta .cierre-paso { display: flex; align-items: center; gap: 10px; }
+  .cierre-numero {
+    display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+    background: var(--color-principal); color: #fff; font-size: 1rem;
+  }
+
+  /* Barra de medios de pago y su leyenda */
+  .cierre-barra { display: flex; gap: 2px; height: 22px; margin: 8px 0 10px; }
+  .cierre-segmento { min-width: 4px; border-radius: 4px; }
+  .cierre-vacio { flex-grow: 1; background: var(--color-borde); }
+  .tarjeta .cierre-leyenda { list-style: none; padding: 0; margin: 0 0 10px; }
+  .cierre-leyenda li {
+    display: grid; grid-template-columns: 12px 1fr auto 44px; align-items: center; gap: 8px; padding: 6px 0;
+  }
+  .cierre-punto { width: 12px; height: 12px; border-radius: 3px; }
+  .cierre-porcentaje { text-align: right; }
+
+  /* Avisos */
+  .cierre-nota { padding: 10px 12px; border-radius: var(--radio); font-weight: 600; }
+  .cierre-nota-aviso { background: #fff8d6; color: #7a5a00; }
+  .cierre-nota-error { background: #ffebee; color: #b71c1c; }
+  .cierre-nota-ok { background: #e8f5e9; color: #1b5e20; }
+
+  /* Conteo: franja de color según el destino */
+  .cierre-conteo { padding-left: 10px; border-left: 5px solid var(--color-borde); }
+  .cierre-destino-bota { border-left-color: #dc3c3d; }
+  .cierre-destino-proximo { border-left-color: #0aac23; }
+  .cierre-claves { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cierre-clave {
+    padding: 2px 10px; border-left: 5px solid; border-radius: 6px; background: var(--color-fondo);
+    font-size: 0.85rem; font-weight: 600;
+  }
+
+  /* Sencillo + ventas = debería haber */
+  .cierre-ecuacion {
+    display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: 6px; margin: 8px 0;
+  }
+  .cierre-ecuacion > div {
+    display: grid; gap: 2px; padding: 8px; border-radius: var(--radio); background: var(--color-fondo); text-align: center;
+  }
+  .cierre-ecuacion small { font-size: 0.72rem; color: var(--color-texto-suave); line-height: 1.2; }
+  .cierre-ecuacion strong { font-size: 0.95rem; }
+  .cierre-ecuacion > span { font-weight: 700; color: var(--color-texto-suave); }
+  .cierre-ecuacion .cierre-ecuacion-total { background: var(--color-principal-suave); }
+  .cierre-contado-final { text-align: center; }
+
+  /* Resultado después de cerrar */
+  .cierre-heroe {
+    display: grid; gap: 2px; margin-bottom: var(--espacio); padding: 20px var(--espacio);
+    border-radius: var(--radio); text-align: center; color: #fff;
+  }
+  .cierre-heroe strong { font-size: 2.4rem; line-height: 1.1; }
+  .cierre-heroe small { opacity: 0.9; }
+  .cierre-heroe-gano { background: linear-gradient(135deg, #0a8a1e, #0aac23); }
+  .cierre-heroe-perdio { background: linear-gradient(135deg, #b02a2b, #dc3c3d); }
+  .cierre-cuadros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: var(--espacio); }
+  .cierre-cuadro {
+    display: grid; gap: 2px; padding: 10px 8px; border: 1px solid var(--color-borde); border-radius: var(--radio);
+    background: var(--color-tarjeta); text-align: center;
+  }
+  .cierre-cuadro span { font-size: 1.4rem; }
+  .cierre-cuadro small { font-size: 0.75rem; color: var(--color-texto-suave); line-height: 1.2; }
+
+  /* Barras de merma */
+  .tarjeta .cierre-barras { list-style: none; padding: 0; margin: 0; }
+  .cierre-barras li { padding: 6px 0; }
+  .cierre-barras-texto { display: flex; justify-content: space-between; gap: 8px; }
+  .cierre-barras-texto span { display: grid; }
+  .cierre-barras-fondo { height: 10px; margin-top: 4px; border-radius: 4px; background: var(--color-fondo); }
+  .cierre-barras-fondo span { display: block; height: 100%; border-radius: 4px; background: #ec4647; }
+
+  /* Lo que vuelve a bodega */
+  .cierre-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cierre-chip {
+    padding: 4px 10px; border-radius: 999px; background: #e8f5e9; color: #1b5e20; font-size: 0.85rem; font-weight: 600;
+  }
+
+  .cierre-nuevo { width: 100%; margin-bottom: var(--espacio); }
+  .cierre-rojo { width: 100%; background: #c62828; }
+  .cierre-rojo:active { background: #8e1b1b; }
+  .cierre-ok { background: #e8f5e9; color: #1b5e20; }
+  .cierre-aviso { background: #fff8d6; color: #7a5a00; }
+  .cierre-error { background: #ffebee; color: #b71c1c; }
+`;
