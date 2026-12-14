@@ -13,7 +13,10 @@
 const stock = {
   panCompleto: { nombre: 'Pan de completo', unidad: 'unid.', cantidad: 30 },
   vienesa: { nombre: 'Vienesa', unidad: 'unid.', cantidad: 30 },
-  panFrica: { nombre: 'Pan frica', unidad: 'unid.', cantidad: 15 },
+  panFrica: { nombre: 'Pan frica', unidad: 'unid.', cantidad: 40 },
+  jamon: { nombre: 'Jamón laminado', unidad: 'lámina', cantidad: 30 },
+  porotosVerdes: { nombre: 'Porotos verdes', unidad: 'g', cantidad: 800 },
+  ajiVerde: { nombre: 'Ají verde', unidad: 'g', cantidad: 200 },
   carne: { nombre: 'Carne churrasco', unidad: 'g', cantidad: 1800 },
   palta: { nombre: 'Palta', unidad: 'g', cantidad: 1500 },
   tomate: { nombre: 'Tomate', unidad: 'g', cantidad: 1200 },
@@ -21,7 +24,7 @@ const stock = {
   papas: { nombre: 'Papas', unidad: 'g', cantidad: 4000 },
   panHamburguesa: { nombre: 'Pan de hamburguesa', unidad: 'unid.', cantidad: 20 },
   hamburguesa: { nombre: 'Hamburguesa (carne)', unidad: 'unid.', cantidad: 20 },
-  queso: { nombre: 'Queso laminado', unidad: 'lámina', cantidad: 20 },
+  queso: { nombre: 'Queso laminado', unidad: 'lámina', cantidad: 50 },
   lechuga: { nombre: 'Lechuga', unidad: 'g', cantidad: 600 },
   frambuesa: { nombre: 'Frambuesa', unidad: 'g', cantidad: 1500 },
   frutilla: { nombre: 'Frutilla', unidad: 'g', cantidad: 2000 },
@@ -30,21 +33,28 @@ const stock = {
   pina: { nombre: 'Piña', unidad: 'g', cantidad: 1500 },
   azucar: { nombre: 'Azúcar', unidad: 'g', cantidad: 1000 },
   vaso: { nombre: 'Vaso de jugo', unidad: 'unid.', cantidad: 50 },
+  bolsaTe: { nombre: 'Bolsita de té', unidad: 'unid.', cantidad: 30 },
+  cafe: { nombre: 'Café instantáneo', unidad: 'g', cantidad: 100 },
+  vasoCaliente: { nombre: 'Vaso para bebida caliente', unidad: 'unid.', cantidad: 40 },
 };
 
-// Bebidas en lata: cada sabor es un producto y tiene su propio stock de latas.
-// Kem tiene pocas latas a propósito, para ver cómo se agota.
-const SABORES_BEBIDA = [
-  { id: 'coca', nombre: 'Coca-Cola', latas: 24 },
-  { id: 'coca-zero', nombre: 'Coca-Cola Zero', latas: 12 },
-  { id: 'sprite', nombre: 'Sprite', latas: 12 },
-  { id: 'sprite-zero', nombre: 'Sprite Zero', latas: 6 },
-  { id: 'fanta', nombre: 'Fanta', latas: 12 },
-  { id: 'kem', nombre: 'Kem', latas: 3 },
-  { id: 'pap', nombre: 'Pap', latas: 6 },
+// Bebidas envasadas (lata o botella): cada una es un producto con su propio stock.
+// Kem tiene pocas unidades a propósito, para ver cómo se agota.
+const BEBIDAS_ENVASADAS = [
+  { id: 'coca', nombre: 'Coca-Cola', unidades: 24, precioBase: 1200, precio: 1500 },
+  { id: 'coca-zero', nombre: 'Coca-Cola Zero', unidades: 12, precioBase: 1200, precio: 1500 },
+  { id: 'sprite', nombre: 'Sprite', unidades: 12, precioBase: 1200, precio: 1500 },
+  { id: 'sprite-zero', nombre: 'Sprite Zero', unidades: 6, precioBase: 1200, precio: 1500 },
+  { id: 'fanta', nombre: 'Fanta', unidades: 12, precioBase: 1200, precio: 1500 },
+  { id: 'kem', nombre: 'Kem', unidades: 3, precioBase: 1200, precio: 1500 },
+  { id: 'pap', nombre: 'Pap', unidades: 6, precioBase: 1200, precio: 1500 },
+  { id: 'agua-sin-gas', nombre: 'Agua Benedictino sin gas', unidades: 12, precioBase: 1000, precio: 1200 },
+  { id: 'agua-con-gas', nombre: 'Agua Benedictino con gas', unidades: 12, precioBase: 1000, precio: 1200 },
+  { id: 'red-bull', nombre: 'Red Bull', unidades: 8, precioBase: 2200, precio: 2500 },
+  { id: 'monster', nombre: 'Monster', unidades: 8, precioBase: 2500, precio: 2800 },
 ];
-for (const sabor of SABORES_BEBIDA) {
-  stock[`lata-${sabor.id}`] = { nombre: `Lata ${sabor.nombre}`, unidad: 'unid.', cantidad: sabor.latas };
+for (const bebida of BEBIDAS_ENVASADAS) {
+  stock[`envase-${bebida.id}`] = { nombre: bebida.nombre, unidad: 'unid.', cantidad: bebida.unidades };
 }
 
 // Jugo natural: 200 g de fruta + 15 g de azúcar + 1 vaso. La naranja lleva más fruta y sin azúcar.
@@ -55,7 +65,7 @@ function recetaJugo(fruta, gramos = 200, azucar = 15) {
 }
 
 // Recetas: cuánto de cada insumo lleva una unidad del producto.
-// "categoria" agrupa los botones en Caja (Comida, Papas, Bebidas, Jugos).
+// "categoria" agrupa los botones en Caja (Comida, Papas, Bebidas, Jugos naturales).
 const productos = [
   {
     id: 'completo-italiano', categoria: 'Comida', nombre: 'Completo italiano', precioBase: 2500,
@@ -81,18 +91,48 @@ const productos = [
       { insumoId: 'lechuga', cantidad: 20 }, { insumoId: 'mayonesa', cantidad: 15 },
     ],
   },
+  {
+    id: 'barros-jarpa', categoria: 'Comida', nombre: 'Barros Jarpa', precioBase: 4000,
+    insumos: [
+      { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'jamon', cantidad: 2 },
+      { insumoId: 'queso', cantidad: 2 },
+    ],
+  },
+  {
+    id: 'barros-luco', categoria: 'Comida', nombre: 'Barros Luco', precioBase: 5000,
+    insumos: [
+      { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'carne', cantidad: 120 },
+      { insumoId: 'queso', cantidad: 2 },
+    ],
+  },
+  {
+    id: 'chacarero', categoria: 'Comida', nombre: 'Chacarero', precioBase: 5500,
+    insumos: [
+      { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'carne', cantidad: 120 },
+      { insumoId: 'porotosVerdes', cantidad: 50 }, { insumoId: 'tomate', cantidad: 40 },
+      { insumoId: 'ajiVerde', cantidad: 10 }, { insumoId: 'mayonesa', cantidad: 15 },
+    ],
+  },
   { id: 'papas-chicas', categoria: 'Papas', nombre: 'Papas fritas chicas', precioBase: 1500, insumos: [{ insumoId: 'papas', cantidad: 150 }] },
   { id: 'papas-medianas', categoria: 'Papas', nombre: 'Papas fritas medianas', precioBase: 2000, insumos: [{ insumoId: 'papas', cantidad: 250 }] },
   { id: 'papas-grandes', categoria: 'Papas', nombre: 'Papas fritas grandes', precioBase: 2800, insumos: [{ insumoId: 'papas', cantidad: 400 }] },
-  ...SABORES_BEBIDA.map((sabor) => ({
-    id: `bebida-${sabor.id}`, categoria: 'Bebidas', nombre: sabor.nombre, precioBase: 1200,
-    insumos: [{ insumoId: `lata-${sabor.id}`, cantidad: 1 }],
+  ...BEBIDAS_ENVASADAS.map((bebida) => ({
+    id: `bebida-${bebida.id}`, categoria: 'Bebidas', nombre: bebida.nombre, precioBase: bebida.precioBase,
+    insumos: [{ insumoId: `envase-${bebida.id}`, cantidad: 1 }],
   })),
-  { id: 'jugo-frambuesa', categoria: 'Jugos', nombre: 'Jugo de frambuesa', precioBase: 2500, insumos: recetaJugo('frambuesa') },
-  { id: 'jugo-frutilla', categoria: 'Jugos', nombre: 'Jugo de frutilla', precioBase: 2500, insumos: recetaJugo('frutilla') },
-  { id: 'jugo-naranja', categoria: 'Jugos', nombre: 'Jugo de naranja', precioBase: 2500, insumos: recetaJugo('naranja', 300, 0) },
-  { id: 'jugo-mango', categoria: 'Jugos', nombre: 'Jugo de mango', precioBase: 2500, insumos: recetaJugo('mango') },
-  { id: 'jugo-pina', categoria: 'Jugos', nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
+  {
+    id: 'te', categoria: 'Bebidas', nombre: 'Té', precioBase: 800,
+    insumos: [{ insumoId: 'bolsaTe', cantidad: 1 }, { insumoId: 'vasoCaliente', cantidad: 1 }, { insumoId: 'azucar', cantidad: 10 }],
+  },
+  {
+    id: 'cafe', categoria: 'Bebidas', nombre: 'Café', precioBase: 1200,
+    insumos: [{ insumoId: 'cafe', cantidad: 3 }, { insumoId: 'vasoCaliente', cantidad: 1 }, { insumoId: 'azucar', cantidad: 10 }],
+  },
+  { id: 'jugo-frambuesa', categoria: 'Jugos naturales',nombre: 'Jugo de frambuesa', precioBase: 2500, insumos: recetaJugo('frambuesa') },
+  { id: 'jugo-frutilla', categoria: 'Jugos naturales',nombre: 'Jugo de frutilla', precioBase: 2500, insumos: recetaJugo('frutilla') },
+  { id: 'jugo-naranja', categoria: 'Jugos naturales',nombre: 'Jugo de naranja', precioBase: 2500, insumos: recetaJugo('naranja', 300, 0) },
+  { id: 'jugo-mango', categoria: 'Jugos naturales',nombre: 'Jugo de mango', precioBase: 2500, insumos: recetaJugo('mango') },
+  { id: 'jugo-pina', categoria: 'Jugos naturales',nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
 ];
 
 // Evento en curso. Caja cobra el precio del evento, no el precio base.
@@ -103,10 +143,15 @@ const evento = {
     { productoId: 'completo-italiano', precio: 2800 },
     { productoId: 'churrasco-italiano', precio: 5900 },
     { productoId: 'hamburguesa', precio: 4900 },
+    { productoId: 'barros-jarpa', precio: 4400 },
+    { productoId: 'barros-luco', precio: 5400 },
+    { productoId: 'chacarero', precio: 5900 },
     { productoId: 'papas-chicas', precio: 1500 },
     { productoId: 'papas-medianas', precio: 2000 },
     { productoId: 'papas-grandes', precio: 3000 },
-    ...SABORES_BEBIDA.map((sabor) => ({ productoId: `bebida-${sabor.id}`, precio: 1500 })),
+    ...BEBIDAS_ENVASADAS.map((bebida) => ({ productoId: `bebida-${bebida.id}`, precio: bebida.precio })),
+    { productoId: 'te', precio: 1000 },
+    { productoId: 'cafe', precio: 1500 },
     { productoId: 'jugo-frambuesa', precio: 2800 },
     { productoId: 'jugo-frutilla', precio: 2800 },
     { productoId: 'jugo-naranja', precio: 2800 },
@@ -252,7 +297,7 @@ function dibujarBotonProducto({ productoId, precio }) {
 }
 
 // Una sección por categoría, en este orden. Las que no tienen productos en el evento no se muestran.
-const CATEGORIAS = ['Comida', 'Papas', 'Bebidas', 'Jugos'];
+const CATEGORIAS = ['Comida', 'Papas', 'Bebidas', 'Jugos naturales'];
 
 function dibujarCategoria(categoria) {
   const delEvento = evento.productos.filter((p) => buscarProducto(p.productoId).categoria === categoria);
