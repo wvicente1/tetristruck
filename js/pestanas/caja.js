@@ -125,8 +125,12 @@ function cobrar(medio) {
   if (items.length === 0) return;
 
   const esWhatsApp = canal === 'whatsapp';
-  if (esWhatsApp && (!cliente.nombre.trim() || !cliente.telefono.trim())) {
-    avisoFlotante = '💬 Para un pedido de WhatsApp falta el nombre y el teléfono';
+  if (!cliente.nombre.trim()) {
+    avisoFlotante = '✍️ Escribe el nombre del cliente para enviar el pedido';
+    return;
+  }
+  if (esWhatsApp && !cliente.telefono.trim()) {
+    avisoFlotante = '💬 Para un pedido de WhatsApp falta el teléfono';
     return;
   }
 
@@ -154,7 +158,7 @@ function cobrar(medio) {
   ventas.push(venta);
   if (!porPagar) usosMedioPago[medio] += 1;
 
-  const quien = venta.nombre ? ` · ${escaparHtml(venta.nombre)}` : '';
+  const quien = ` · ${escaparHtml(venta.nombre)}`;
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
   mensaje = `✅ Pedido #${venta.numero}${quien} · ${formatoPesos(venta.total)} ${como}.`;
   if (esWhatsApp) {
@@ -420,8 +424,8 @@ function dibujarCanal() {
       ${botonCanal('whatsapp', '💬 WhatsApp')}
     </div>
     <div class="caja-cliente">
-      <label>Nombre ${canal === 'whatsapp' ? '' : '<small class="texto-suave">(opcional)</small>'}
-        <input data-cliente="nombre" type="text" autocomplete="off" placeholder="Ej: Camila" value="${escaparHtml(cliente.nombre)}"></label>
+      <label>Nombre del cliente *
+        <input data-cliente="nombre" type="text" autocomplete="off" required placeholder="Ej: Camila" value="${escaparHtml(cliente.nombre)}"></label>
       ${datosWhatsApp}
     </div>`;
 }
