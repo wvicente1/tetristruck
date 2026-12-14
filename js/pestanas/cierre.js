@@ -488,18 +488,20 @@ const ESTILOS = `
     padding: 12px var(--espacio); border-radius: var(--radio);
     background: var(--color-fondo); font-weight: 600;
   }
+  /* flex-wrap: si no cabe todo en una línea, el select de destino baja en vez de achicar el campo */
   .cierre-conteo {
-    display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center;
+    display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center;
     padding: 10px 0; border-bottom: 1px solid var(--color-borde);
   }
-  .cierre-conteo-nombre { grid-column: 1 / -1; display: grid; }
+  .cierre-conteo-nombre { flex-basis: 100%; display: grid; }
   .cierre-conteo-campo { display: flex; align-items: center; gap: 6px; }
+  .cierre-conteo select { flex: 1 1 auto; min-width: 0; }  /* auto: si su texto no cabe entero al lado, baja */
   .cierre-conteo-campo input, .cierre-conteo select {
     min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde); border-radius: var(--radio);
     font: inherit; background: #fff;
   }
-  .cierre-conteo-campo input { width: 100%; min-width: 0; }
-  .cierre-merma { grid-column: 1 / -1; color: var(--color-texto-suave); }
+  .cierre-conteo-campo input { width: 7rem; }  /* ancho fijo para que siempre se lea el número */
+  .cierre-merma { flex-basis: 100%; color: var(--color-texto-suave); }
   .cierre-merma-si { color: #b71c1c; font-weight: 600; }
   /* Pasos numerados */
   .tarjeta .cierre-paso { display: flex; align-items: center; gap: 10px; }
