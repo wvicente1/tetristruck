@@ -1,11 +1,13 @@
 // Arranque de la app y navegación entre pestañas.
-// Dueño: Persona 1.
+// Archivo compartido: lo cambia Vicente (Persona 2).
 //
 // Cómo funciona:
 // - La pestaña actual se guarda en la dirección después del "#" (ej: index.html#caja).
 //   Así funcionan el botón "atrás" del celular y el recargar la página.
 // - Cada pestaña es un archivo en js/pestanas/ que exporta una función
 //   mostrar(contenedor), que dibuja su contenido dentro de <main id="contenido">.
+// - La barra de abajo muestra 4 pestañas y un botón "Más" con el resto.
+//   En modo operación muestra solo Caja y Cocina.
 
 import * as inicio from './pestanas/inicio.js';
 import * as calendario from './pestanas/calendario.js';
@@ -34,7 +36,7 @@ const ICONOS = {
       .join(''),
 };
 
-// Las 8 pestañas de la barra lateral, en orden.
+// Las 8 pestañas, en orden.
 // Para agregar una pestaña: crear su archivo en js/pestanas/, sumarla aquí y dibujar su ícono arriba.
 const PESTANAS = [
   { id: 'inicio', nombre: 'Inicio', modulo: inicio },
@@ -52,48 +54,124 @@ const PANTALLAS_EXTRA = [
   { id: 'cierre', nombre: 'Cierre de evento', modulo: cierre },
 ];
 
-const PANTALLA_INICIAL = 'inicio';
+// Qué pestañas van a la vista en la barra de abajo; las demás quedan en "Más".
+// Se eligieron por lo seguido que se usan (Caja y Cocina, todo el evento).
+const EN_LA_BARRA = ['inicio', 'calendario', 'caja', 'cocina'];
+
+// Modo operación (trabajadores): solo estas pantallas. Cierre se abre desde Caja.
+const PANTALLAS_OPERACION = ['caja', 'cocina', 'cierre'];
+
+const ICONO_MAS = '<circle cx="5" cy="12" r="2.4"/><circle cx="12" cy="12" r="2.4"/><circle cx="19" cy="12" r="2.4"/>';
 
 const titulo = document.getElementById('titulo-pantalla');
 const contenido = document.getElementById('contenido');
 const barra = document.getElementById('barra-pestanas');
+const panelMas = document.getElementById('panel-mas');
+const fondoMas = document.getElementById('fondo-mas');
+const listaMas = document.getElementById('lista-mas');
 
-// Crea un botón (enlace) por cada pestaña en la barra lateral.
-function crearBarraPestanas() {
-  for (const pestana of PESTANAS) {
-    const enlace = document.createElement('a');
-    enlace.href = `#${pestana.id}`;
-    enlace.dataset.pestana = pestana.id;
-    enlace.innerHTML = `
-      <svg class="icono" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
-        ${ICONOS[pestana.id]}
-      </svg>
-      <span>${pestana.nombre}</span>`;
-    barra.appendChild(enlace);
+// ---------- Modo dueño u operación ----------
+
+// "dueno" (todas las pestañas) u "operacion" (solo Caja y Cocina).
+// PROVISORIO: Simon definirá en Ajustes cómo se guarda el modo (ver CLAUDE.md, "Dónde se tocan").
+// Mientras tanto, el modo operación se prueba abriendo la app con ?modo=operacion
+// (ej: http://localhost:8000/?modo=operacion#caja).
+function obtenerModo() {
+  return new URLSearchParams(location.search).get('modo') === 'operacion' ? 'operacion' : 'dueno';
+}
+
+const modo = obtenerModo();
+
+function pantallaInicial() {
+  return modo === 'operacion' ? 'caja' : 'inicio';
+}
+
+// ---------- Barra de pestañas y panel "Más" ----------
+
+function dibujoIcono(contenidoSvg) {
+  return `<svg class="icono" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
+    ${contenidoSvg}
+  </svg>`;
+}
+
+function crearEnlace(pestana) {
+  const enlace = document.createElement('a');
+  enlace.href = `#${pestana.id}`;
+  enlace.dataset.pestana = pestana.id;
+  enlace.innerHTML = `${dibujoIcono(ICONOS[pestana.id])}<span>${pestana.nombre}</span>`;
+  return enlace;
+}
+
+// Modo operación: solo Caja y Cocina, sin "Más".
+function crearBarraOperacion() {
+  document.body.classList.add('modo-operacion');
+  for (const pestana of PESTANAS.filter((p) => PANTALLAS_OPERACION.includes(p.id))) {
+    barra.appendChild(crearEnlace(pestana));
   }
 }
 
-// Busca una pantalla por su id; si no existe, devuelve la de inicio.
+// Modo dueño: 4 pestañas en la barra, el resto dentro del panel "Más".
+function crearBarraDueno() {
+  for (const pestana of PESTANAS) {
+    const destino = EN_LA_BARRA.includes(pestana.id) ? barra : listaMas;
+    destino.appendChild(crearEnlace(pestana));
+  }
+  const botonMas = document.createElement('button');
+  botonMas.type = 'button';
+  botonMas.id = 'boton-mas';
+  botonMas.setAttribute('aria-expanded', 'false');
+  botonMas.setAttribute('aria-controls', 'panel-mas');
+  botonMas.innerHTML = `${dibujoIcono(ICONO_MAS)}<span>Más</span>`;
+  botonMas.addEventListener('click', alternarPanelMas);
+  barra.appendChild(botonMas);
+}
+
+function abrirPanelMas() {
+  panelMas.hidden = false;
+  fondoMas.hidden = false;
+  document.getElementById('boton-mas').setAttribute('aria-expanded', 'true');
+  listaMas.querySelector('a').focus();
+}
+
+function cerrarPanelMas() {
+  panelMas.hidden = true;
+  fondoMas.hidden = true;
+  document.getElementById('boton-mas')?.setAttribute('aria-expanded', 'false');
+}
+
+function alternarPanelMas() {
+  if (panelMas.hidden) abrirPanelMas();
+  else cerrarPanelMas();
+}
+
+// Destaca la pestaña activa. Si está dentro de "Más", se destaca el botón "Más".
+function marcarPestanaActiva(id) {
+  for (const enlace of document.querySelectorAll('[data-pestana]')) {
+    if (enlace.dataset.pestana === id) enlace.setAttribute('aria-current', 'page');
+    else enlace.removeAttribute('aria-current');
+  }
+  const botonMas = document.getElementById('boton-mas');
+  if (!botonMas) return;
+  const estaEnMas = Boolean(listaMas.querySelector(`[data-pestana="${id}"]`));
+  if (estaEnMas) botonMas.setAttribute('aria-current', 'page');
+  else botonMas.removeAttribute('aria-current');
+}
+
+// ---------- Mostrar la pantalla ----------
+
+// Busca una pantalla por su id. Si no existe, o el modo operación no la permite,
+// devuelve la pantalla inicial del modo.
 function buscarPantalla(id) {
   const todas = [...PESTANAS, ...PANTALLAS_EXTRA];
-  return todas.find((p) => p.id === id) ?? todas.find((p) => p.id === PANTALLA_INICIAL);
-}
-
-// Destaca en la barra la pestaña activa (y la hace visible si la barra está deslizada).
-function marcarPestanaActiva(id) {
-  for (const enlace of barra.querySelectorAll('a')) {
-    if (enlace.dataset.pestana === id) {
-      enlace.setAttribute('aria-current', 'page');
-      enlace.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    } else {
-      enlace.removeAttribute('aria-current');
-    }
-  }
+  const permitida = modo === 'dueno' || PANTALLAS_OPERACION.includes(id);
+  const pantalla = permitida ? todas.find((p) => p.id === id) : null;
+  return pantalla ?? todas.find((p) => p.id === pantallaInicial());
 }
 
 // Dibuja la pantalla que indica la dirección (lo que va después del "#").
 function mostrarPantallaActual() {
-  const id = location.hash.slice(1) || PANTALLA_INICIAL;
+  cerrarPanelMas();
+  const id = location.hash.slice(1) || pantallaInicial();
   const pantalla = buscarPantalla(id);
 
   titulo.textContent = pantalla.nombre;
@@ -116,6 +194,18 @@ function mostrarPantallaActual() {
   contenido.scrollTop = 0; // vuelve arriba al cambiar de pestaña
 }
 
-crearBarraPestanas();
+// ---------- Arranque ----------
+
+if (modo === 'operacion') crearBarraOperacion();
+else crearBarraDueno();
+
+fondoMas.addEventListener('click', cerrarPanelMas);
+// Si se toca la pestaña en que ya se está, la dirección no cambia: el panel se cierra igual.
+listaMas.addEventListener('click', (clic) => {
+  if (clic.target.closest('a')) cerrarPanelMas();
+});
+document.addEventListener('keydown', (tecla) => {
+  if (tecla.key === 'Escape') cerrarPanelMas();
+});
 window.addEventListener('hashchange', mostrarPantallaActual);
 mostrarPantallaActual();

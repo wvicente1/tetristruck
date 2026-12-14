@@ -24,8 +24,15 @@
   <!-- Aquí cada pestaña dibuja su contenido (lo hace js/app.js) -->
   <main id="contenido" tabindex="-1"></main>
 
-  <!-- Barra de pestañas: js/app.js la llena con los botones -->
+  <!-- Barra de pestañas (abajo): js/app.js la llena con los botones -->
   <nav id="barra-pestanas" class="barra-pestanas" aria-label="Pestañas"></nav>
+
+  <!-- Panel "Más": las pestañas que no caben en la barra. Empieza escondido. -->
+  <div id="fondo-mas" class="fondo-mas" hidden></div>
+  <section id="panel-mas" class="panel-mas" aria-label="Más opciones" hidden>
+    <h2>Más opciones</h2>
+    <div id="lista-mas" class="lista-mas"></div>
+  </section>
 
   <noscript>
     <p class="aviso-sin-js">TetrisTruck necesita JavaScript activado para funcionar.</p>

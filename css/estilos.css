@@ -1,6 +1,6 @@
 /* Estilos comunes de TetrisTruck.
    Pensado primero para celular.
-   Distribución: encabezado arriba, barra de pestañas a la izquierda, contenido a la derecha. */
+   Distribución: encabezado arriba, contenido al medio y barra de pestañas abajo. */
 
 /* ---------- Colores y medidas (cambiar aquí cambia toda la app) ---------- */
 :root {
@@ -14,8 +14,8 @@
   --color-tarjeta: #ffffff;
   --color-borde: #e3ded8;
 
-  --ancho-barra-lateral: 84px;
-  --tamano-icono: 30px;
+  --tamano-icono: 26px;
+  --alto-barra-pestanas: 64px;
   --ancho-maximo: 640px;              /* ancho máximo del contenido en pantallas grandes */
   --radio: 12px;
   --espacio: 16px;
@@ -45,10 +45,9 @@ body {
   color: var(--color-texto);
   background: var(--color-fondo);
 
-  /* Grilla de la página: 2 columnas (barra | contenido) y 2 filas (encabezado | resto) */
+  /* Grilla de la página: 3 filas (encabezado | contenido | barra de pestañas) */
   display: grid;
-  grid-template-columns: calc(var(--ancho-barra-lateral) + var(--margen-seguro-izquierda)) 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto 1fr auto;
   height: 100vh;
   height: 100dvh;                     /* alto real visible en celulares */
   overflow: hidden;
@@ -64,7 +63,6 @@ a {
 
 /* ---------- Encabezado (arriba, a todo el ancho) ---------- */
 .barra-superior {
-  grid-column: 1 / -1;
   display: flex;
   align-items: baseline;
   gap: 12px;
@@ -87,38 +85,41 @@ a {
   font-size: 1.25rem;
 }
 
-/* ---------- Barra de pestañas (a la izquierda) ---------- */
+/* ---------- Barra de pestañas (abajo) ---------- */
+/* Modo dueño: 4 pestañas + botón "Más". Modo operación: solo Caja y Cocina. */
 .barra-pestanas {
-  grid-column: 1;                     /* columna izquierda */
-  grid-row: 2;
+  position: relative;
+  z-index: 22;                        /* queda sobre el fondo oscuro del panel "Más" */
   display: flex;
-  flex-direction: column;
+  justify-content: center;
   gap: 4px;
-  overflow-y: auto;                   /* si el celular es muy bajo, la barra se desliza */
-  scrollbar-width: none;
-  padding: 8px 6px calc(8px + var(--margen-seguro-abajo)) calc(6px + var(--margen-seguro-izquierda));
+  padding: 4px 6px calc(4px + var(--margen-seguro-abajo));
   background: var(--color-tarjeta);
-  border-right: 1px solid var(--color-borde);
+  border-top: 1px solid var(--color-borde);
 }
 
-.barra-pestanas::-webkit-scrollbar {
-  display: none;
-}
-
-.barra-pestanas a {
-  flex: 0 0 auto;
+/* Cada botón de la barra (enlaces de pestaña y el botón "Más") */
+.barra-pestanas a,
+.barra-pestanas button {
+  flex: 1 1 0;
+  max-width: 120px;                   /* en el computador no se estiran de más */
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 68px;                   /* área cómoda para el dedo */
-  padding: 8px 2px;
+  gap: 3px;
+  min-width: 0;
+  min-height: calc(var(--alto-barra-pestanas) - 8px);   /* área cómoda para el dedo */
+  padding: 6px 2px;
+  border: none;
   border-radius: var(--radio);
+  background: none;
   color: var(--color-texto-suave);
-  font-size: 0.72rem;
+  font: inherit;
+  font-size: 0.7rem;
   font-weight: 600;
   text-decoration: none;
+  cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -127,57 +128,119 @@ a {
   height: var(--tamano-icono);
 }
 
-/* Pestaña en la que está el usuario: fondo naranjo, ícono y texto blancos */
-.barra-pestanas a[aria-current="page"] {
+/* Pestaña en la que está el usuario: fondo naranjo, ícono y texto blancos.
+   Si la pestaña está dentro de "Más", se destaca el botón "Más". */
+.barra-pestanas [aria-current="page"] {
   background: var(--color-principal);
   color: #fff;
 }
 
-.barra-pestanas a:active {
+.barra-pestanas a:active,
+.barra-pestanas button:active {
   background: var(--color-principal-suave);
 }
 
-.barra-pestanas a[aria-current="page"]:active {
+.barra-pestanas [aria-current="page"]:active {
   background: var(--color-principal-oscuro);
 }
 
-/* Celulares (480 px o menos): barra más delgada y menos margen,
-   para dejarle más espacio al contenido de cada pestaña. */
-@media (max-width: 480px) {
-  :root {
-    --ancho-barra-lateral: 64px;
-    --tamano-icono: 24px;
-    --espacio: 12px;
-  }
-
-  .barra-pestanas {
-    gap: 2px;
-    padding-left: calc(4px + var(--margen-seguro-izquierda));
-    padding-right: 4px;
-  }
-
-  .barra-pestanas a {
-    gap: 3px;
-    min-height: 56px;                 /* sigue siendo cómodo para el dedo */
-    padding: 6px 0;
-    border-radius: 10px;
-    font-size: 0.62rem;
-  }
-}
-
-.barra-pestanas a:focus-visible {
+.barra-pestanas a:focus-visible,
+.barra-pestanas button:focus-visible {
   outline: 3px solid var(--color-principal-oscuro);
   outline-offset: 2px;
 }
 
+/* Modo operación: solo Caja y Cocina, en dos botones grandes */
+.modo-operacion .barra-pestanas a {
+  max-width: 240px;
+  font-size: 0.9rem;
+}
+
+.modo-operacion {
+  --tamano-icono: 30px;
+}
+
+/* ---------- Panel "Más" ---------- */
+.fondo-mas {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgb(0 0 0 / 0.35);
+}
+
+.panel-mas {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: calc(var(--alto-barra-pestanas) + var(--margen-seguro-abajo) + 8px);
+  z-index: 21;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 14px;
+  background: var(--color-tarjeta);
+  border-radius: 16px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.25);
+}
+
+/* "hidden" tiene que ganarle al display de arriba */
+.fondo-mas[hidden],
+.panel-mas[hidden] {
+  display: none;
+}
+
+.panel-mas h2 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.lista-mas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.lista-mas a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-borde);
+  border-radius: var(--radio);
+  color: var(--color-texto);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.lista-mas .icono {
+  flex: none;
+  width: var(--tamano-icono);
+  height: var(--tamano-icono);
+  color: var(--color-principal);
+}
+
+.lista-mas a[aria-current="page"] {
+  border-color: var(--color-principal);
+  background: var(--color-principal-suave);
+}
+
+.lista-mas a:focus-visible {
+  outline: 3px solid var(--color-principal-oscuro);
+  outline-offset: 2px;
+}
+
+/* Celulares (480 px o menos): un poco menos de margen para dejar más espacio al contenido */
+@media (max-width: 480px) {
+  :root {
+    --espacio: 12px;
+  }
+}
+
 /* ---------- Contenido de cada pestaña ---------- */
 #contenido {
-  grid-column: 2;                     /* columna derecha */
-  grid-row: 2;
   overflow-y: auto;                   /* solo el contenido se desliza; encabezado y barra quedan fijos */
   /* en pantallas grandes el contenido queda centrado con un ancho máximo */
-  padding: var(--espacio) max(var(--espacio), (100% - var(--ancho-maximo)) / 2)
-           calc(var(--espacio) + var(--margen-seguro-abajo));
+  padding: var(--espacio) max(var(--espacio), (100% - var(--ancho-maximo)) / 2);
   outline: none;
 }
 
