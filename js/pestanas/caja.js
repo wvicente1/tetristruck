@@ -7,10 +7,10 @@
 // Antes de vender se inicia el evento con el sencillo (dinero para dar vuelto).
 // Los datos del evento, el stock y las ventas están en evento-en-curso.js (los comparte con Cierre).
 
-import { dibujoProducto } from './caja-dibujos.js';
+import { dibujoProducto, iconoSeCayo } from './caja-dibujos.js';
 import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
-  noAtendidos, agotamientos, escaparHtml,
+  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente,
   empezarNuevoEvento,
 } from './evento-en-curso.js';
 
@@ -21,6 +21,9 @@ const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
 let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
+let panelIncidente = false;        // panel de "¿pasó un accidente?" abierto
+let motivoIncidente = 'se-cayo';
+let mensajeIncidente = '';
 let recibido = 0;                  // efectivo que pasó el cliente (para calcular el vuelto)
 let canal = 'ventanilla';          // "ventanilla" o "whatsapp" (los de WhatsApp se ingresan a mano)
 let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo antes posible
@@ -163,7 +166,9 @@ function cobrar(medio) {
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
   mensaje = `✅ Pedido #${venta.numero}${quien} · ${formatoPesos(venta.total)} ${como}.`;
   if (esWhatsApp) {
-    mensaje += `<br><a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">Confirmar por WhatsApp</a>`;
+    // Se abre solo el chat del cliente con el mensaje escrito; el cajero solo aprieta "Enviar".
+    window.open(linkWhatsApp(venta), '_blank', 'noopener');
+    mensaje += `<br><a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">Abrir WhatsApp de nuevo</a>`;
   }
 
   if (medio === 'efectivo' && recibido > venta.total) {
@@ -287,6 +292,26 @@ function alHacerClic(clic) {
   if (accion === 'pagar') {
     const [indice, medio] = id.split(':');
     pagarPedido(Number(indice), medio);
+  }
+  if (accion === 'abrir-incidente') {
+    panelIncidente = !panelIncidente;
+    mensajeIncidente = '';
+  }
+  if (accion === 'cerrar-incidente') panelIncidente = false;
+  if (accion === 'motivo-incidente') {
+    // Cambiar el motivo no debe borrar lo que ya se eligió en el formulario.
+    motivoIncidente = id;
+    for (const boton of raiz.querySelectorAll('.caja-motivo')) {
+      const activo = boton.dataset.id === id;
+      boton.classList.toggle('caja-motivo-activo', activo);
+      boton.setAttribute('aria-pressed', activo);
+    }
+    return;
+  }
+  if (accion === 'anotar-incidente') anotarIncidente();
+  if (accion === 'sencillo-rapido') {
+    raiz.querySelector('#caja-sencillo').value = id;  // solo lo escribe; se inicia con el botón
+    return;
   }
   if (accion === 'billete') recibido += Number(id);
   if (accion === 'justo') recibido = totalPedido();
@@ -471,7 +496,7 @@ function dibujarVuelto(hayPedido) {
         <input id="caja-recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="O escribe el monto"
           value="${recibido || ''}" aria-label="Monto que paga el cliente">
         <button class="boton boton-secundario" data-accion="justo">Justo</button>
-        <button class="boton boton-secundario" data-accion="borrar-recibido" aria-label="Borrar monto">↺</button>
+        <button class="boton boton-secundario" data-accion="borrar-recibido" aria-label="Borrar el monto que pagó el cliente">↺ Borrar monto</button>
       </div>
       <p id="caja-vuelto-resultado" class="caja-vuelto-resultado ${clase}" role="status">${texto}</p>
     </div>`;
@@ -562,15 +587,29 @@ function dibujarStock() {
 }
 
 // Antes de vender: anotar el sencillo con que parte la caja.
+// Montos típicos de sencillo: un toque y queda escrito.
+const SENCILLOS_RAPIDOS = [20000, 30000, 50000];
+
+// Antes de vender: el food truck "abre la ventanilla" con un toldo, el camión y el sencillo.
 function dibujarInicio() {
+  const rapidos = SENCILLOS_RAPIDOS.map((monto) => `
+    <button class="caja-inicio-rapido" data-accion="sencillo-rapido" data-id="${monto}">${formatoPesos(monto)}</button>`).join('');
   return `
-    <section class="tarjeta caja-pedido">
-      <h2>💵 Iniciar evento</h2>
-      <p class="texto-suave">${evento.tipo} · Anota cuánto dinero hay en la caja para dar vuelto (sencillo).</p>
-      <label class="caja-campo">Sencillo inicial
-        <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
-      </label>
-      <button class="boton" data-accion="iniciar">Iniciar evento</button>
+    <section class="caja-inicio">
+      <div class="caja-inicio-toldo" aria-hidden="true"></div>
+      <div class="caja-inicio-cielo">
+        <div class="caja-inicio-camion" aria-hidden="true">${ICONO_VENTANILLA}</div>
+        <h2>¡A abrir la ventanilla!</h2>
+        <p>${evento.tipo} · ${new Date().toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+      </div>
+      <div class="caja-inicio-caja">
+        <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
+          <span class="texto-suave">Es el dinero para dar vuelto.</span>
+          <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
+        </label>
+        <div class="caja-inicio-rapidos">${rapidos}</div>
+        <button class="boton caja-inicio-boton" data-accion="iniciar">▶ Iniciar evento</button>
+      </div>
     </section>`;
 }
 
@@ -610,8 +649,74 @@ function dibujarEncabezadoEvento() {
   return `
     <div class="caja-evento">
       <span>🟢 ${evento.tipo} en curso · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
-      <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
+      <span class="caja-evento-botones">
+        <button class="caja-boton-incidente" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">💥 Incidente</button>
+        <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
+      </span>
     </div>`;
+}
+
+// ---------- Incidentes (opcional): "se cayó una bandeja de palta" ----------
+
+const MOTIVOS_INCIDENTE = [
+  { id: 'se-cayo', emoji: iconoSeCayo(), texto: 'Se cayó' },
+  { id: 'se-quemo', emoji: '🔥', texto: 'Se quemó' },
+  { id: 'se-echo-a-perder', emoji: '🤢', texto: 'Se echó a perder' },
+  { id: 'otro', emoji: '❓', texto: 'Otro' },
+];
+
+function buscarMotivo(motivoId) {
+  return MOTIVOS_INCIDENTE.find((motivo) => motivo.id === motivoId) ?? { emoji: '❓', texto: motivoId };
+}
+
+function anotarIncidente() {
+  const insumoId = raiz.querySelector('#caja-incidente-insumo').value;
+  const cantidad = Number(raiz.querySelector('#caja-incidente-cantidad').value);
+  if (!insumoId || !(cantidad > 0)) {
+    avisoFlotante = '💥 Elige el insumo y cuánto se perdió';
+    return;
+  }
+  const incidente = registrarIncidente(evento.id, insumoId, cantidad, motivoIncidente);
+  const insumo = stock[insumoId];
+  registrarAgotamientos();  // si por el incidente se acabó algo, queda la hora
+  mensajeIncidente = `Anotado: ${incidente.cantidad} ${insumo.unidad} de ${insumo.nombre} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
+  motivoIncidente = 'se-cayo';
+}
+
+// Panel tipo "parte de accidente": qué insumo, cuánto y por qué.
+function dibujarPanelIncidente() {
+  if (!panelIncidente) return '';
+  const opciones = Object.entries(stock)
+    .filter(([, insumo]) => insumo.cantidad > 0)
+    .map(([id, insumo]) => `<option value="${id}">${insumo.nombre} · quedan ${insumo.cantidad} ${insumo.unidad}</option>`)
+    .join('');
+  const motivos = MOTIVOS_INCIDENTE.map(({ id, emoji, texto }) => `
+    <button class="caja-motivo ${motivoIncidente === id ? 'caja-motivo-activo' : ''}" data-accion="motivo-incidente"
+      data-id="${id}" aria-pressed="${motivoIncidente === id}"><span aria-hidden="true">${emoji}</span>${texto}</button>`).join('');
+  const anotados = incidentes.filter((i) => i.eventoId === evento.id).map((i) => `
+    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${i.cantidad} ${stock[i.insumoId].unidad} de ${stock[i.insumoId].nombre}
+      <small class="texto-suave">· ${horaCorta(i.hora)}</small></li>`).join('');
+  return `
+    <section class="caja-incidente">
+      <div class="caja-incidente-cabeza">
+        <h2>💥 ¿Pasó un accidente?</h2>
+        <button class="caja-incidente-cerrar" data-accion="cerrar-incidente" aria-label="Cerrar">✕</button>
+      </div>
+      <p class="texto-suave">Solo para pérdidas grandes. Lo que anotes se descuenta del camión.</p>
+      ${mensajeIncidente ? `<p class="caja-incidente-ok" role="status">✅ ${mensajeIncidente}</p>` : ''}
+      <div class="caja-motivos">${motivos}</div>
+      <div class="caja-incidente-campos">
+        <label>¿Qué se perdió?
+          <select id="caja-incidente-insumo"><option value="">Elige un insumo…</option>${opciones}</select></label>
+        <label>¿Cuánto?
+          <span class="caja-incidente-cantidad">
+            <input id="caja-incidente-cantidad" type="number" inputmode="decimal" min="0" step="any" placeholder="Ej: 500">
+            <span id="caja-incidente-unidad" class="caja-incidente-unidad"></span>
+          </span></label>
+      </div>
+      <button class="boton caja-incidente-anotar" data-accion="anotar-incidente">Anotar incidente</button>
+      ${anotados ? `<p class="caja-subtitulo">Anotados en este evento</p><ul class="caja-incidente-lista">${anotados}</ul>` : ''}
+    </section>`;
 }
 
 function dibujar() {
@@ -631,6 +736,7 @@ function dibujar() {
   // El aviso ("Venta registrada") va dentro del pedido, que es donde está mirando el cajero.
   raiz.innerHTML = `
     ${dibujarEncabezadoEvento()}
+    ${dibujarPanelIncidente()}
     ${dibujarPorPagar()}
     ${dibujarTransferenciasPendientes()}
     ${dibujarAlertaStock()}
@@ -671,6 +777,12 @@ export function mostrar(contenedor) {
       recibido = Math.max(0, Math.round(Number(evento.target.value) || 0));
       actualizarVuelto();
     }
+  });
+  // Al elegir el insumo del incidente se muestra su unidad (g, unid., etc.).
+  raiz.addEventListener('change', (evento) => {
+    if (evento.target.id !== 'caja-incidente-insumo') return;
+    const insumo = stock[evento.target.value];
+    raiz.querySelector('#caja-incidente-unidad').textContent = insumo ? insumo.unidad : '';
   });
   contenedor.appendChild(raiz);
   dibujar();
@@ -717,20 +829,32 @@ const ESTILOS = `
     content: ''; position: absolute; top: 0; left: 0; right: 0; height: 8px;
     background: repeating-linear-gradient(90deg, #e03131 0 12px, #fff 12px 24px);
   }
-  .caja-canal-ventanilla.caja-canal-activo { border-color: var(--color-principal); background: var(--color-principal-suave); color: var(--color-principal-oscuro); }
-  .caja-canal-whatsapp { border-radius: 20px 20px 20px 4px; }
-  .caja-canal-whatsapp.caja-canal-activo { border-color: #25a244; background: #dcf8c6; color: #14692b; }
+  /* Sin elegir ya tienen color (suave); el elegido se ve más fuerte */
+  .caja-canal-ventanilla { border-color: #ffd8a8; background: #fff4e6; color: #a3440b; }
+  .caja-canal-ventanilla.caja-canal-activo { border-color: var(--color-principal); background: #ffe0c2; color: var(--color-principal-oscuro); }
+  .caja-canal-whatsapp, .caja-cliente-wsp {
+    --logo-wsp: url("data:image/svg+xml,${encodeURIComponent(ICONO_WHATSAPP.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'))}");
+  }
+  /* WhatsApp: de fondo, el mismo logo grande y muy claro (marca de agua) */
+  .caja-canal-whatsapp {
+    border-radius: 20px 20px 20px 4px; border-color: #b9e4c3; color: #14692b; background: #eaf7ee;
+  }
+  .caja-canal-whatsapp > * { position: relative; z-index: 1; }
+  .caja-canal-whatsapp::after, .caja-cliente-wsp::after {
+    content: ''; position: absolute; right: -10px; top: 50%; width: 90px; height: 90px;
+    transform: translateY(-50%) rotate(-12deg); opacity: 0.12; pointer-events: none;
+    background: var(--logo-wsp) center / contain no-repeat;
+  }
+  .caja-canal-whatsapp.caja-canal-activo { border-color: #25a244; background: #d3f5c0; }
+  .caja-canal-whatsapp.caja-canal-activo::after { opacity: 0.18; }
   .caja-cliente {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;
     margin-bottom: 10px; padding: 10px; border-radius: var(--radio); background: #fafafa;
   }
-  /* Datos de WhatsApp sobre un "fondo de chat" con burbujitas */
-  .caja-cliente-wsp {
-    border: 1px solid #b9e4c3; background-color: #eef8ef;
-    background-image: radial-gradient(circle at 20% 30%, rgb(37 162 68 / 0.08) 0 10px, transparent 11px),
-      radial-gradient(circle at 80% 70%, rgb(37 162 68 / 0.08) 0 14px, transparent 15px);
-    background-size: 90px 70px;
-  }
+  /* Datos de WhatsApp: verde claro con el logo de marca de agua en la esquina */
+  .caja-cliente-wsp { position: relative; overflow: hidden; border: 1px solid #b9e4c3; background: #eef8ef; }
+  .caja-cliente-wsp > * { position: relative; z-index: 1; }
+  .caja-cliente-wsp::after { width: 140px; height: 140px; top: auto; bottom: -30px; transform: rotate(-12deg); opacity: 0.1; }
   .caja-cliente label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; font-weight: 600; }
   .caja-cliente input { min-height: 40px; padding: 8px; border: 1px solid var(--color-borde); border-radius: 8px; font: inherit; background: #fff; }
   .caja-wsp::before {
@@ -741,6 +865,104 @@ const ESTILOS = `
     display: inline-flex; align-items: center; margin-top: 8px; padding: 0 14px;
     border-radius: 18px 18px 18px 4px; background: #25a244; color: #fff; text-decoration: none;
   }
+
+  /* Incidente: botón en el encabezado y panel tipo "parte de accidente" */
+  .caja-evento-botones { display: flex; gap: 8px; }
+  .caja-boton-incidente {
+    min-height: 40px; padding: 0 12px; border: 2px solid #f08c00; border-radius: var(--radio);
+    background: #fff4e6; color: #a34700; font: inherit; font-weight: 700; cursor: pointer;
+  }
+  .caja-boton-incidente[aria-expanded="true"] { background: #f08c00; color: #fff; }
+  .caja-incidente {
+    margin-bottom: var(--espacio); padding: 14px var(--espacio) var(--espacio); border-radius: var(--radio);
+    background: #fff9f0; border: 3px solid transparent;
+    /* borde a rayas naranjo y blanco, como una zona de peligro */
+    background-image: linear-gradient(#fff9f0, #fff9f0), repeating-linear-gradient(-45deg, #f08c00 0 10px, #fff 10px 20px);
+    background-origin: border-box; background-clip: padding-box, border-box;
+    box-shadow: 0 4px 14px rgb(240 140 0 / 0.2);
+  }
+  .caja-incidente-cabeza { display: flex; align-items: center; justify-content: space-between; }
+  .caja-incidente-cabeza h2 { margin: 0; color: #a34700; }
+  .caja-incidente-cerrar {
+    width: 40px; height: 40px; border: none; border-radius: 50%; background: #ffe8cc;
+    color: #a34700; font: inherit; font-weight: 700; cursor: pointer;
+  }
+  .caja-motivos { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin: 10px 0; }
+  .caja-motivo {
+    display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px;
+    border: 2px solid #ffd8a8; border-radius: 999px; background: #fff;
+    color: var(--color-texto); font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .caja-motivo span { display: grid; place-items: center; min-width: 34px; font-size: 1.5rem; }
+  .caja-motivo-activo { border-color: #f08c00; background: #ffe8cc; color: #a34700; }
+  .caja-incidente-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+  /* min-width: 0 evita que el selector (con nombres largos) se monte sobre el campo de al lado */
+  .caja-incidente-campos label { display: grid; gap: 4px; min-width: 0; font-size: 0.9rem; font-weight: 600; }
+  .caja-incidente-campos select {
+    width: 100%; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid #ffc078; border-radius: 8px;
+    background: #fff; font: inherit; text-overflow: ellipsis;
+  }
+  /* Cantidad y unidad en el mismo recuadro: [ 12        unid. ] */
+  .caja-incidente-cantidad {
+    display: flex; align-items: center; min-height: 44px; border: 1px solid #ffc078; border-radius: 8px; background: #fff;
+  }
+  .caja-incidente-cantidad input {
+    flex: 1; width: 100%; min-width: 0; height: 42px; padding: 0 10px; border: none; border-radius: 8px;
+    background: transparent; font: inherit;
+  }
+  .caja-incidente-unidad { padding-right: 12px; color: var(--color-texto-suave); font-weight: 600; }
+  .caja-incidente-anotar { width: 100%; margin-top: 12px; background: #e8590c; }
+  .caja-incidente-anotar:active { background: #c2410c; }
+  .caja-incidente-ok { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: #e8f5e9; color: #1b5e20; font-weight: 600; }
+  .tarjeta .caja-incidente-lista, .caja-incidente-lista { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .caja-incidente-lista li { padding: 6px 10px; border-radius: 8px; background: #fff; border-left: 4px solid #f08c00; }
+
+  /* Inicio del evento: toldo, cielo y el food truck */
+  .caja-inicio {
+    overflow: hidden; margin-bottom: var(--espacio); border-radius: var(--radio);
+    background: #fff; box-shadow: 0 4px 18px rgb(0 0 0 / 0.12);
+  }
+  .caja-inicio-toldo {
+    height: 26px;
+    background: repeating-linear-gradient(90deg, #e03131 0 28px, #fff 28px 56px);
+    -webkit-mask: radial-gradient(14px at 14px 12px, #000 98%, #0000) 0 0 / 28px 100% repeat-x,
+      linear-gradient(#000 0 0) 0 0 / 100% 12px no-repeat;
+            mask: radial-gradient(14px at 14px 12px, #000 98%, #0000) 0 0 / 28px 100% repeat-x,
+      linear-gradient(#000 0 0) 0 0 / 100% 12px no-repeat;
+  }
+  .caja-inicio-cielo {
+    margin-top: -26px; padding: 40px var(--espacio) 20px; text-align: center; color: #fff;
+    background: linear-gradient(180deg, #ff922b 0%, #f76707 60%, #d9480f 100%);
+  }
+  .caja-inicio-cielo h2 { margin: 6px 0 2px; font-size: 1.5rem; text-shadow: 0 2px 4px rgb(0 0 0 / 0.2); }
+  .caja-inicio-cielo p { margin: 0; opacity: 0.95; }
+  .caja-inicio-cielo p::first-letter { text-transform: uppercase; }
+  .caja-inicio-camion svg {
+    width: 110px; height: 80px; padding: 8px; border-radius: 50%;
+    background: rgb(255 255 255 / 0.25); animation: caja-rebote 2.4s ease-in-out infinite;
+  }
+  @keyframes caja-rebote { 50% { transform: translateY(-4px); } }
+  @media (prefers-reduced-motion: reduce) { .caja-inicio-camion svg { animation: none; } }
+  .caja-inicio-caja {
+    padding: var(--espacio); background-color: #fff8ef;
+    background-image: radial-gradient(circle at 10px 10px, rgb(232 89 12 / 0.08) 2px, transparent 3px);
+    background-size: 20px 20px;
+  }
+  .caja-inicio-campo { display: grid; gap: 4px; font-weight: 700; }
+  .caja-inicio-campo .texto-suave { font-weight: 400; font-size: 0.85rem; }
+  .caja-inicio-campo input {
+    min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
+    background: #fff; font: inherit; font-size: 1.4rem; font-weight: 700;
+  }
+  .caja-inicio-campo input:focus { outline: none; border-color: var(--color-principal); }
+  .caja-inicio-rapidos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
+  .caja-inicio-rapido {
+    min-height: 44px; border: none; border-radius: 6px; color: #fff; font: inherit; font-weight: 800; cursor: pointer;
+    background: #2f9e44; box-shadow: inset 0 0 0 3px rgb(255 255 255 / 0.35), 0 2px 3px rgb(0 0 0 / 0.2);
+  }
+  .caja-inicio-rapido:active { transform: translateY(2px); }
+  .caja-inicio-boton { width: 100%; min-height: 56px; font-size: 1.15rem; background: #2e7d32; }
+  .caja-inicio-boton:active { background: #1b5e20; }
 
   /* Calculadora de vuelto: billetes de colores */
   .caja-vuelto { margin-top: 12px; padding: 12px; border-radius: var(--radio); background: #f1f8f1; border: 1px dashed #8bc79a; }
@@ -761,7 +983,7 @@ const ESTILOS = `
     flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde);
     border-radius: 8px; font: inherit; font-size: 1.05rem;
   }
-  .caja-vuelto-fila .boton { padding: 0 12px; }
+  .caja-vuelto-fila .boton { padding: 0 12px; white-space: nowrap; }
   .caja-vuelto-resultado {
     margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; background: #fff;
     color: var(--color-texto-suave); font-weight: 600; text-align: center;

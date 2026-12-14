@@ -177,6 +177,27 @@ const DIBUJOS = {
 };
 
 // Devuelve el dibujo del producto, o null si no tiene (entonces Caja usa un emoji).
+// Ícono de incidente "se cayó": plato inclinado, la comida cayendo y líneas de movimiento.
+export function iconoSeCayo(tamano = 34) {
+  return `
+    <svg viewBox="0 0 32 32" width="${tamano}" height="${tamano}" aria-hidden="true">
+      <!-- plato inclinado -->
+      <g transform="rotate(-28 11 9)">
+        <ellipse cx="11" cy="9" rx="10" ry="3.4" fill="#fff" stroke="#495057" stroke-width="1.8"/>
+        <ellipse cx="11" cy="8.4" rx="5.5" ry="1.5" fill="#dee2e6"/>
+      </g>
+      <!-- hamburguesa cayendo, girada -->
+      <g transform="rotate(35 21 21)">
+        <path d="M14 19a7 4 0 0 1 14 0z" fill="#e8a33d" stroke="#8a5a16" stroke-width="1"/>
+        <rect x="13.5" y="19" width="15" height="2" rx="1" fill="#40c057"/>
+        <rect x="14" y="21" width="14" height="2.6" rx="1" fill="#7b3f1d"/>
+        <path d="M14 23.6h14a2 2 0 0 1-2 2.4H16a2 2 0 0 1-2-2.4z" fill="#e8a33d" stroke="#8a5a16" stroke-width="1"/>
+      </g>
+      <!-- líneas de movimiento -->
+      <path d="M26 3v5M30.5 7v5" stroke="#e8590c" stroke-width="2.4" stroke-linecap="round"/>
+    </svg>`;
+}
+
 export function dibujoProducto(productoId) {
   return DIBUJOS[productoId]?.() ?? null;
 }

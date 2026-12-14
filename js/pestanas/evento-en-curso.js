@@ -286,6 +286,19 @@ export function escaparHtml(texto) {
 export const noAtendidos = [];
 export const agotamientos = {};
 
+// Incidentes grandes durante la atención (opcional): { eventoId, insumoId, cantidad, motivo, hora }.
+// Lo perdido se descuenta del stock al tiro; en el Cierre ya forma parte de la merma operacional.
+export const incidentes = [];
+
+export function registrarIncidente(eventoId, insumoId, cantidad, motivo) {
+  const enStock = stock[insumoId];
+  const perdido = Math.min(cantidad, enStock.cantidad);  // no se puede perder más de lo que hay
+  enStock.cantidad -= perdido;
+  const incidente = { eventoId, insumoId, cantidad: perdido, motivo, hora: new Date().toISOString() };
+  incidentes.push(incidente);
+  return incidente;
+}
+
 // Historial: cada evento cerrado entra aquí (después lo leerá Vicente en Reportes).
 export const cierres = [];
 
@@ -296,6 +309,7 @@ export function empezarNuevoEvento() {
   if (cajaEvento.cierre) cierres.push(cajaEvento.cierre);
   ventas.length = 0;
   noAtendidos.length = 0;
+  incidentes.length = 0;
   for (const productoId of Object.keys(agotamientos)) delete agotamientos[productoId];
   Object.assign(cajaEvento, { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null, ultimoNumero: 0 });
   for (const [insumoId, cantidad] of Object.entries(stockInicial)) {

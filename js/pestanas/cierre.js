@@ -8,8 +8,9 @@
 
 import {
   ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
-  empezarNuevoEvento, noAtendidos, agotamientos,
+  empezarNuevoEvento, noAtendidos, agotamientos, incidentes,
 } from './evento-en-curso.js';
+import { iconoSeCayo } from './caja-dibujos.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
 } from '../logica/mermas.js';
@@ -180,6 +181,7 @@ function cerrarEvento() {
     vuelveABodega,
     noAtendidos: [...noAtendidos],        // para la sugerencia de carga de Vicente
     agotamientos: { ...agotamientos },
+    incidentes: incidentes.filter((i) => i.eventoId === evento.id),
   };
   console.log('Cierre guardado (en memoria):', cajaEvento.cierre);
   dibujar();
@@ -328,6 +330,24 @@ function barrasMerma(mermas) {
   }).join('')}</ul>`;
 }
 
+// Incidentes anotados en Caja: explican parte de la merma operacional.
+const EMOJI_MOTIVO = { 'se-cayo': iconoSeCayo(26), 'se-quemo': '🔥', 'se-echo-a-perder': '🤢', otro: '❓' };
+const TEXTO_MOTIVO = { 'se-cayo': 'se cayó', 'se-quemo': 'se quemó', 'se-echo-a-perder': 'se echó a perder', otro: 'otro motivo' };
+
+function dibujarIncidentes(lista = []) {
+  if (lista.length === 0) return '';
+  const filas = lista.map((i) => `
+    <li class="cierre-incidente">
+      <span class="cierre-incidente-emoji" aria-hidden="true">${EMOJI_MOTIVO[i.motivo] ?? '❓'}</span>
+      <span><strong>${formatoCantidad(i.cantidad, stock[i.insumoId].unidad)} de ${stock[i.insumoId].nombre}</strong>
+        <small class="texto-suave">· ${TEXTO_MOTIVO[i.motivo] ?? i.motivo} ·
+          ${new Date(i.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</small></span>
+    </li>`).join('');
+  return `
+    <p class="cierre-incidentes-titulo">💥 Incidentes anotados en Caja <small class="texto-suave">(ya incluidos en la merma)</small></p>
+    <ul class="cierre-incidentes">${filas}</ul>`;
+}
+
 // Productos que se agotaron o que la gente pidió y no había. Sirve para cargar más la próxima vez.
 function dibujarDemandaNoAtendida(c) {
   const productosAfectados = new Set([...Object.keys(c.agotamientos), ...c.noAtendidos.map((r) => r.productoId)]);
@@ -389,6 +409,7 @@ function dibujarCierreHecho() {
     <section class="tarjeta cierre-tarjeta">
       <h2>🗑️ ¿Dónde se perdió dinero?</h2>
       ${barrasMerma(c.mermas)}
+      ${dibujarIncidentes(c.incidentes)}
     </section>
     <section class="tarjeta cierre-tarjeta">
       <h2>🙋 ¿Qué faltó?</h2>
@@ -501,6 +522,17 @@ const ESTILOS = `
   /* Avisos */
   .cierre-nota { padding: 10px 12px; border-radius: var(--radio); font-weight: 600; }
   .cierre-nota-aviso { background: #fff8d6; color: #7a5a00; }
+  /* Incidentes dentro de la sección de merma */
+  .cierre-incidentes-titulo { margin: 16px 0 6px; font-weight: 700; color: #a34700; }
+  .tarjeta .cierre-incidentes { display: grid; gap: 6px; padding: 0; list-style: none; }
+  .cierre-incidente {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--radio);
+    background: #fff4e6; border-left: 5px solid #f08c00;
+  }
+  .cierre-incidente-emoji {
+    display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%;
+    background: #fff; font-size: 1.2rem;
+  }
   /* ¿Qué faltó?: tarjetas con sello de agotado y una figurita por cliente no atendido */
   .tarjeta .cierre-faltos { display: grid; gap: 10px; padding: 0; list-style: none; }
   .cierre-falto {
