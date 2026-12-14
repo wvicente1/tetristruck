@@ -8,6 +8,10 @@
 //   2. Un dibujo de la biblioteca según PALABRAS del nombre ("churro" → churros, "helado" → helado).
 //   3. Un dibujo genérico de su categoría (Dulces → cupcake, Comida → plato, Bebidas → vaso).
 // Así cualquier producto nuevo aparece con un dibujo, sin tocar el código.
+// El nombre también puede decir la cantidad o el tamaño, y el dibujo cambia:
+//   - Donuts y churros: "1", "6" / "media docena", "12" / "docena" → 1 suelto o caja/cono con su número.
+//   - Helado en barquillo: "1 bola" o "2 bolas".
+//   - Pizza: "individual", "mediana", "familiar" o "extra familiar" (más grande y con más trozos).
 // Para agregar un dibujo a la biblioteca: crear la función y sumar sus palabras en PALABRAS_CLAVE.
 // Idea pendiente con Simon: que en Menú el dueño pueda elegir el dibujo (campo "icono" del producto).
 
@@ -185,19 +189,83 @@ const DIBUJOS = {
   'jugo-pina': () => jugo('#fdd835'),
 };
 
+// Insignia naranja con un número (6, 12) o texto corto (XL) en la esquina del dibujo.
+function insignia(texto) {
+  return `
+    <circle cx="53" cy="11" r="10" fill="#e8590c" stroke="#fff" stroke-width="2"/>
+    <text x="53" y="15" text-anchor="middle" font-size="${texto.length > 1 ? 10 : 12}" font-weight="800"
+      fill="#fff" font-family="system-ui, sans-serif">${texto}</text>`;
+}
+
+// ---------- Cantidades y tamaños escritos en el nombre ----------
+
+// "Donuts media docena" → 6, "Churros x12" → 12, "Churro (1)" → 1. null si no dice.
+function cantidadEnNombre(texto) {
+  if (tienePalabra(texto, 'media docena')) return 6;
+  if (tienePalabra(texto, 'docena')) return 12;
+  const numero = texto.match(/(^|[^0-9])(1|6|12)([^0-9]|$)/);
+  if (numero) return Number(numero[2]);
+  if (tienePalabra(texto, 'doce')) return 12;
+  if (tienePalabra(texto, 'seis')) return 6;
+  if (['uno', 'una', 'unidad'].some((palabra) => tienePalabra(texto, palabra))) return 1;
+  return null;
+}
+
+// "Helado 2 bolas", "barquillo doble" → 2; "1 bola", "simple" → 1. null si no dice.
+function bolasEnNombre(texto) {
+  if (/(^|[^0-9a-z])(2|dos) (bolas|pelotas|sabores)/.test(texto) || tienePalabra(texto, 'doble')) return 2;
+  if (/(^|[^0-9a-z])(1|una) (bola|pelota|sabor)/.test(texto) || tienePalabra(texto, 'simple')) return 1;
+  return null;
+}
+
+// Tamaño de pizza: 1 individual, 2 mediana, 3 familiar, 4 extra familiar. null si no dice.
+function tamanoPizza(texto) {
+  if (['extra familiar', 'extrafamiliar', 'xl', 'extra grande'].some((palabra) => tienePalabra(texto, palabra))) return 4;
+  if (tienePalabra(texto, 'familiar')) return 3;
+  if (tienePalabra(texto, 'mediana')) return 2;
+  if (['individual', 'personal', 'chica'].some((palabra) => tienePalabra(texto, palabra))) return 1;
+  return null;
+}
+
 // ---------- Biblioteca: dulces ----------
 
-function churros() {
-  const churro = (x, giro) => `
+// Un churro con sus estrías y azúcar, girado en el ángulo que se pida.
+function unChurro(x, giro, ancho = 8) {
+  return `
     <g transform="rotate(${giro} ${x} 40)">
-      <rect x="${x - 4}" y="8" width="8" height="44" rx="4" fill="#d9903d"/>
-      ${[14, 22, 30, 38, 46].map((y) => `<line x1="${x - 3}" y1="${y}" x2="${x + 3}" y2="${y}" stroke="#a8641f" stroke-width="1.5"/>`).join('')}
+      <rect x="${x - ancho / 2}" y="8" width="${ancho}" height="44" rx="${ancho / 2}" fill="#d9903d" stroke="#b8732a" stroke-width="0.6"/>
+      ${[14, 22, 30, 38, 46].map((y) => `<line x1="${x - ancho / 2 + 1}" y1="${y}" x2="${x + ancho / 2 - 1}" y2="${y}" stroke="#a8641f" stroke-width="1.5"/>`).join('')}
       <circle cx="${x - 1}" cy="12" r="1" fill="#fff"/><circle cx="${x + 1}" cy="20" r="1" fill="#fff"/>
     </g>`;
+}
+
+// Hilo de manjar encima de los churros.
+const MANJAR = '<path d="M14 24 q5 6 9 0 q5 -6 9 0 q5 6 9 0 q5 -6 9 0" stroke="#7b3f1d" stroke-width="3" fill="none" stroke-linecap="round"/>';
+
+// Churros: 1 suelto, o un cono con 6 o 12 (con su número). Sin cantidad: cono con 3.
+function churros({ cantidad = null, manjar = false } = {}) {
+  if (cantidad === 1) {
+    return svg(`
+      <g transform="rotate(35 32 32)">
+        <rect x="27" y="2" width="10" height="60" rx="5" fill="#d9903d" stroke="#b8732a" stroke-width="0.6"/>
+        ${[9, 17, 25, 33, 41, 49, 57].map((y) => `<line x1="28.5" y1="${y}" x2="35.5" y2="${y}" stroke="#a8641f" stroke-width="1.5"/>`).join('')}
+        <circle cx="31" cy="12" r="1" fill="#fff"/><circle cx="33" cy="30" r="1" fill="#fff"/><circle cx="31" cy="46" r="1" fill="#fff"/>
+        ${manjar ? '<path d="M32 6 q4 5 0 10 q-4 5 0 10 q4 5 0 10" stroke="#7b3f1d" stroke-width="3" fill="none" stroke-linecap="round"/>' : ''}
+      </g>`);
+  }
+  const total = cantidad ?? 3;
+  const ancho = total > 6 ? 5 : total > 3 ? 6.5 : 8;
+  let palitos = '';
+  for (let i = 0; i < total; i += 1) {
+    const avance = total === 1 ? 0.5 : i / (total - 1);
+    palitos += unChurro(20 + avance * 24, -16 + avance * 32, ancho);
+  }
   return svg(`
-    ${churro(24, -12)}${churro(32, 0)}${churro(40, 12)}
+    ${palitos}
+    ${manjar ? MANJAR : ''}
     <path d="M14 38 L50 38 L45 60 L19 60 Z" fill="#f8f1e4" stroke="#e0cfae" stroke-width="1.5"/>
-    <path d="M22 46 h20" stroke="#e8590c" stroke-width="3" stroke-linecap="round"/>`);
+    <path d="M22 46 h20" stroke="#e8590c" stroke-width="3" stroke-linecap="round"/>
+    ${cantidad === 6 || cantidad === 12 ? insignia(String(cantidad)) : ''}`);
 }
 
 function waffle() {
@@ -211,7 +279,30 @@ function waffle() {
     <circle cx="44" cy="18" r="5" fill="#e53935"/><circle cx="46" cy="16" r="1" fill="#fff"/>`);
 }
 
-function helado() {
+// Barquillo con su enrejado.
+const BARQUILLO = `
+  <path d="M20 32 L44 32 L32 61 Z" fill="#e8ad62"/>
+  <path d="M23 35 L36 52 M30 33 L40 43 M25 44 L37 34 M28 52 L41 36" stroke="#c98a3a" stroke-width="1.5"/>`;
+
+// Helado en barquillo: 1 bola, 2 bolas (de distinto sabor) o, si no dice, el de 3 bolas.
+function helado(bolas = null) {
+  if (bolas === 1) {
+    return svg(`
+      ${BARQUILLO}
+      <circle cx="32" cy="24" r="13" fill="#f8bbd0"/>
+      <path d="M20 29 q3 6 6 0 q3 6 6 0 q3 6 6 0 q3 6 6 0" fill="#f8bbd0"/>
+      <circle cx="27" cy="19" r="3" fill="#fff" opacity="0.5"/>
+      <circle cx="36" cy="10" r="3" fill="#e53935"/>`);
+  }
+  if (bolas === 2) {
+    return svg(`
+      ${BARQUILLO}
+      <circle cx="32" cy="27" r="12" fill="#f8bbd0"/>
+      <path d="M21 31 q3 5 5.5 0 q3 5 5.5 0 q3 5 5.5 0 q3 5 5.5 0" fill="#f8bbd0"/>
+      <circle cx="32" cy="12" r="11" fill="#8d5a3b"/>
+      <path d="M22 16 q3 4 5 0 q3 4 5 0 q3 4 5 0 q3 4 5 0" fill="#8d5a3b"/>
+      <circle cx="28" cy="8" r="2.5" fill="#fff" opacity="0.4"/>`);
+  }
   return svg(`
     <circle cx="26" cy="20" r="11" fill="#f8bbd0"/>
     <circle cx="38" cy="20" r="11" fill="#fff3e0"/>
@@ -248,6 +339,33 @@ function donut() {
     <path d="M12 30 q4 -18 20 -18 q18 0 20 18 q-2 6 -6 4 q-4 10 -10 6 q-6 8 -12 2 q-6 4 -8 -4 q-4 2 -4 -8z" fill="#f06292"/>
     <circle cx="32" cy="32" r="8" fill="#fff8f0"/>
     ${chispas}`);
+}
+
+// Donuts: 1 suelto, o una caja abierta con 6 (3 × 2) o 12 (4 × 3) y su número.
+function donuts(cantidad = null) {
+  if (cantidad !== 6 && cantidad !== 12) return donut();
+  const columnas = cantidad === 6 ? 3 : 4;
+  const filas = cantidad === 6 ? 2 : 3;
+  const anchoCelda = 52 / columnas;
+  const altoCelda = 38 / filas;
+  const radio = Math.min(anchoCelda, altoCelda) / 2 - 1;
+  const glaseados = ['#f06292', '#8d5a3b', '#fff3e0', '#81d4fa'];
+  let dentro = '';
+  for (let fila = 0; fila < filas; fila += 1) {
+    for (let columna = 0; columna < columnas; columna += 1) {
+      const cx = 6 + anchoCelda * (columna + 0.5);
+      const cy = 20 + altoCelda * (fila + 0.5);
+      dentro += `
+        <circle cx="${cx}" cy="${cy}" r="${radio}" fill="#e0a95a"/>
+        <circle cx="${cx}" cy="${cy}" r="${radio * 0.82}" fill="${glaseados[(fila + columna) % glaseados.length]}"/>
+        <circle cx="${cx}" cy="${cy}" r="${radio * 0.32}" fill="#f8e1c8"/>`;
+    }
+  }
+  return svg(`
+    <path d="M6 18 L12 6 L52 6 L58 18 Z" fill="#f48fb1"/>
+    <rect x="4" y="18" width="56" height="42" rx="4" fill="#f8e1c8" stroke="#d7b48a" stroke-width="1.5"/>
+    ${dentro}
+    ${insignia(String(cantidad))}`);
 }
 
 function alfajor() {
@@ -308,6 +426,29 @@ function cupcake() {
     <circle cx="34" cy="10" r="4" fill="#e53935"/>`);
 }
 
+// Tartaleta: masa con borde ondulado, crema y frutas encima (frutilla, kiwi, arándanos).
+function tartaleta() {
+  return svg(`
+    <path d="M6 34 L58 34 L52 54 L12 54 Z" fill="#e0a95a"/>
+    ${[12, 18, 24, 30, 36, 42, 48].map((x) => `<line x1="${x + 2}" y1="36" x2="${x + 2 + (x - 30) * 0.06}" y2="52" stroke="#c98a3a" stroke-width="1.5"/>`).join('')}
+    <ellipse cx="32" cy="34" rx="26" ry="7" fill="#fff3e0"/>
+    <path d="M14 34 a6 6 0 0 1 12 0 Z" fill="#e53935"/><circle cx="18" cy="31" r="0.8" fill="#ffeb3b"/><circle cx="22" cy="32" r="0.8" fill="#ffeb3b"/>
+    <circle cx="33" cy="30" r="6" fill="#8bc34a" stroke="#cddc39" stroke-width="1.5"/><circle cx="33" cy="30" r="1.5" fill="#fff"/>
+    ${[[31, 28], [35, 28], [31, 32], [35, 32]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="0.7" fill="#212121"/>`).join('')}
+    <circle cx="44" cy="33" r="3" fill="#3949ab"/><circle cx="49" cy="35" r="3" fill="#283593"/><circle cx="42" cy="37" r="2.6" fill="#3949ab"/>`);
+}
+
+// Pie de limón: masa, relleno amarillo y merengue con las puntas tostadas.
+function pieDeLimon() {
+  return svg(`
+    <rect x="8" y="48" width="48" height="8" rx="2" fill="#d08f43"/>
+    <rect x="8" y="34" width="48" height="15" fill="#ffe066"/>
+    <path d="M8 36 Q10 20 18 28 Q24 12 32 26 Q38 10 46 26 Q52 16 56 36 Z" fill="#fffaf0" stroke="#f0e0c0" stroke-width="1"/>
+    <circle cx="18" cy="26" r="2" fill="#e0a95a"/><circle cx="32" cy="23" r="2" fill="#e0a95a"/><circle cx="45" cy="23" r="2" fill="#e0a95a"/>
+    <circle cx="52" cy="12" r="7" fill="#fdd835" stroke="#f9a825" stroke-width="1.5"/>
+    <path d="M52 12 l0 -6 M52 12 l5 3 M52 12 l-5 3 M52 12 l5 -3 M52 12 l-5 -3 M52 12 l0 6" stroke="#fff59d" stroke-width="1"/>`);
+}
+
 // ---------- Biblioteca: otras comidas ----------
 
 function pizza() {
@@ -316,6 +457,181 @@ function pizza() {
     <path d="M8 14 Q32 4 56 14 L54 18 Q32 9 10 18 Z" fill="#d08f43"/>
     ${[[26, 22], [38, 24], [32, 36], [28, 46]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4" fill="#c62828"/>`).join('')}
     <path d="M42 34 l3 3 M22 32 l3 -3" stroke="#388e3c" stroke-width="2" stroke-linecap="round"/>`);
+}
+
+// Pizza entera vista desde arriba: más grande y con más trozos según el tamaño
+// (1 individual, 2 mediana, 3 familiar, 4 extra familiar). Sin tamaño: el trozo de siempre.
+function pizzaSegunTamano(tamano) {
+  if (!tamano) return pizza();
+  const escala = [0.62, 0.76, 0.9, 1][tamano - 1];
+  const trozos = [4, 6, 8, 10][tamano - 1];
+  const cortes = Array.from({ length: trozos }, (_, i) => {
+    const angulo = (i * 2 * Math.PI) / trozos;
+    return `<line x1="0" y1="0" x2="${(25 * Math.cos(angulo)).toFixed(1)}" y2="${(25 * Math.sin(angulo)).toFixed(1)}" stroke="#e6a817" stroke-width="1.5"/>`;
+  }).join('');
+  const pepperoni = Array.from({ length: trozos }, (_, i) => {
+    const angulo = ((i + 0.5) * 2 * Math.PI) / trozos;
+    const distancia = i % 2 === 0 ? 15 : 9;
+    return `<circle cx="${(distancia * Math.cos(angulo)).toFixed(1)}" cy="${(distancia * Math.sin(angulo)).toFixed(1)}" r="3.6" fill="#c62828"/>`;
+  }).join('');
+  return svg(`
+    <g transform="translate(32 34) scale(${escala})">
+      <circle r="29" fill="#d08f43"/>
+      <circle r="25" fill="#ffca28"/>
+      ${cortes}
+      ${pepperoni}
+      <path d="M-6 -18 l3 3 M14 6 l3 3 M-18 8 l3 -3" stroke="#388e3c" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    ${tamano === 4 ? insignia('XL') : ''}`);
+}
+
+// Selladito: pan de molde tostado cortado en dos triángulos, con jamón y queso en el corte.
+function selladito() {
+  return svg(`
+    <path d="M6 16 L6 54 L44 54 Z" fill="#f3cf8a"/>
+    <line x1="6" y1="18" x2="42" y2="54" stroke="#f48fb1" stroke-width="5"/>
+    <line x1="6" y1="22" x2="38" y2="54" stroke="#ffca28" stroke-width="3"/>
+    <path d="M10 50 L20 40 M10 40 L15 35 M24 52 L30 46" stroke="#b8732a" stroke-width="2" stroke-linecap="round"/>
+    <path d="M6 16 L6 54 L44 54 Z" fill="none" stroke="#c98a3a" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M20 10 L58 10 L58 48 Z" fill="#f3cf8a"/>
+    <line x1="22" y1="10" x2="58" y2="46" stroke="#f48fb1" stroke-width="5"/>
+    <line x1="26" y1="10" x2="58" y2="42" stroke="#ffca28" stroke-width="3"/>
+    <path d="M54 14 L44 24 M54 26 L49 31 M40 13 L35 18" stroke="#b8732a" stroke-width="2" stroke-linecap="round"/>
+    <path d="M20 10 L58 10 L58 48 Z" fill="none" stroke="#c98a3a" stroke-width="3" stroke-linejoin="round"/>`);
+}
+
+// Chorrillana: plato con papas fritas, carne, cebolla y un huevo frito encima.
+function chorrillana() {
+  const papasFritas = [[12, 40, 20], [18, 34, -30], [24, 42, 60], [30, 36, 10], [38, 42, -50], [44, 36, 30], [48, 42, -10], [20, 44, -70], [34, 46, 80]]
+    .map(([x, y, giro]) => `<rect x="${x}" y="${y}" width="12" height="3.5" rx="1" fill="#ffd54f" stroke="#f0b429" stroke-width="0.6" transform="rotate(${giro} ${x + 6} ${y + 2})"/>`).join('');
+  const carne = [[16, 38, 15], [28, 40, -20], [40, 38, 40], [36, 44, -10]]
+    .map(([x, y, giro]) => `<rect x="${x}" y="${y}" width="9" height="4" rx="2" fill="#7b4a2e" transform="rotate(${giro} ${x + 4} ${y + 2})"/>`).join('');
+  return svg(`
+    <ellipse cx="32" cy="46" rx="29" ry="11" fill="#fff" stroke="#cfd8dc" stroke-width="2"/>
+    ${papasFritas}
+    ${carne}
+    <path d="M14 44 q4 -4 8 0 M42 46 q4 -4 8 0" stroke="#f3e5f5" stroke-width="2" fill="none"/>
+    <path d="M24 26 q2 -8 10 -7 q9 -1 10 7 q2 6 -6 7 q-10 3 -14 -7z" fill="#fff" stroke="#eceff1" stroke-width="1"/>
+    <circle cx="34" cy="26" r="4.5" fill="#ffb300"/><circle cx="33" cy="25" r="1.3" fill="#fff" opacity="0.6"/>`);
+}
+
+// Un trozo de sushi (maki): alga, arroz, salmón y palta.
+function maki(cx, cy, r) {
+  return `
+    <ellipse cx="${cx}" cy="${cy + r * 0.25}" rx="${r}" ry="${r}" fill="#1e2b25"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="#263238"/>
+    <circle cx="${cx}" cy="${cy}" r="${r * 0.8}" fill="#fafafa"/>
+    <circle cx="${cx - r * 0.12}" cy="${cy}" r="${r * 0.36}" fill="#ff8a65"/>
+    <circle cx="${cx + r * 0.32}" cy="${cy + r * 0.12}" r="${r * 0.18}" fill="#7cb342"/>`;
+}
+
+// Sushi: dos makis y los palitos.
+function sushi() {
+  return svg(`
+    ${maki(44, 32, 12)}
+    ${maki(22, 40, 14)}
+    <line x1="12" y1="14" x2="58" y2="4" stroke="#a1887f" stroke-width="3" stroke-linecap="round"/>
+    <line x1="14" y1="19" x2="60" y2="11" stroke="#8d6e63" stroke-width="3" stroke-linecap="round"/>`);
+}
+
+// Handroll: cono de alga con arroz, salmón y palta asomando.
+function handroll() {
+  return svg(`
+    <path d="M10 22 L52 14 L30 61 Z" fill="#2e3b33"/>
+    <path d="M12 26 L30 58" stroke="#3d5045" stroke-width="2"/>
+    <ellipse cx="31" cy="18" rx="22" ry="7" fill="#fafafa" transform="rotate(-11 31 18)"/>
+    <rect x="20" y="4" width="9" height="16" rx="3" fill="#ff8a65" transform="rotate(-20 24 12)"/>
+    <path d="M23 8 l4 6 M25 5 l4 6" stroke="#ffccbc" stroke-width="1.2" transform="rotate(-20 24 12)"/>
+    <ellipse cx="38" cy="10" rx="4" ry="9" fill="#7cb342" transform="rotate(25 38 10)"/>
+    <ellipse cx="38" cy="10" rx="2" ry="6" fill="#c5e1a5" transform="rotate(25 38 10)"/>`);
+}
+
+// Gohan: pocillo con arroz, salmón en cubos, palta, edamame y sésamo.
+function gohan() {
+  return svg(`
+    <path d="M5 32 L59 32 Q57 58 32 58 Q7 58 5 32 Z" fill="#37474f"/>
+    <path d="M9 40 Q32 46 55 40" stroke="#e53935" stroke-width="2" fill="none"/>
+    <ellipse cx="32" cy="32" rx="27" ry="7" fill="#fafafa"/>
+    ${[[16, 25], [22, 22], [19, 29]].map(([x, y]) => `<rect x="${x}" y="${y}" width="7" height="6" rx="1.5" fill="#ff8a65"/>`).join('')}
+    <ellipse cx="34" cy="26" rx="8" ry="4" fill="#7cb342"/><ellipse cx="34" cy="25" rx="5" ry="2.2" fill="#c5e1a5"/>
+    ${[[46, 27], [50, 30], [44, 31]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.8" fill="#9ccc65"/>`).join('')}
+    ${[[28, 31], [38, 32], [24, 34], [42, 35]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="1" ry="0.6" fill="#5d4037"/>`).join('')}`);
+}
+
+// Shawarma: pan enrollado en diagonal, con papel a rayas abajo y el relleno asomando arriba.
+function shawarma() {
+  return svg(`
+    <g transform="rotate(-38 32 32)">
+      <rect x="6" y="21" width="50" height="22" rx="11" fill="#f0d29a"/>
+      <ellipse cx="53" cy="32" rx="5" ry="10" fill="#8d5a3b"/>
+      <circle cx="54" cy="26" r="2.5" fill="#7cb342"/><circle cx="53" cy="36" r="2.5" fill="#e53935"/><circle cx="55" cy="31" r="1.8" fill="#fffde7"/>
+      <path d="M22 23 q6 9 0 18 M34 23 q6 9 0 18" stroke="#e0b26e" stroke-width="1.5" fill="none"/>
+      <rect x="4" y="19" width="24" height="26" rx="4" fill="#fff" stroke="#d7ccc8" stroke-width="1"/>
+      <rect x="4" y="28" width="24" height="5" fill="#e53935" opacity="0.85"/>
+    </g>`);
+}
+
+// Burrito: tortilla gruesa envuelta en papel de aluminio, con arroz, porotos y carne en la punta.
+function burrito() {
+  return svg(`
+    <g transform="rotate(-20 32 32)">
+      <rect x="4" y="18" width="54" height="28" rx="12" fill="#f3dcae"/>
+      <ellipse cx="54" cy="32" rx="6" ry="12" fill="#fafafa"/>
+      <circle cx="53" cy="27" r="2.2" fill="#3e2723"/><circle cx="56" cy="34" r="2.2" fill="#3e2723"/><circle cx="52" cy="37" r="2.4" fill="#8d5a3b"/><circle cx="55" cy="23" r="1.8" fill="#7cb342"/>
+      <path d="M26 20 q5 12 0 24 M40 20 q5 12 0 24" stroke="#e0c08a" stroke-width="1.5" fill="none"/>
+      <path d="M2 16 h22 l-3 4 l3 4 l-3 4 l3 4 l-3 4 l3 4 l-3 4 l3 4 h-22 Z" fill="#cfd8dc" stroke="#90a4ae" stroke-width="1"/>
+      <path d="M6 22 l8 3 M5 32 l10 2 M7 40 l7 -2" stroke="#eceff1" stroke-width="1.5"/>
+    </g>`);
+}
+
+// Quesadilla: trozo de tortilla doblada con marcas de plancha y queso derretido saliendo.
+function quesadilla() {
+  return svg(`
+    <path d="M8 46 L36 10 L58 40 Z" fill="#f2c06b" stroke="#d9a55a" stroke-width="1.5" transform="translate(-4 6)"/>
+    <path d="M10 48 L36 12 L58 44 Q34 54 10 48 Z" fill="#f3cf8a" stroke="#d9a55a" stroke-width="1.5"/>
+    <path d="M24 38 L38 22 M30 44 L46 26 M38 48 L52 36" stroke="#b8732a" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+    <path d="M12 50 q4 8 7 1 q4 7 8 1 q5 6 8 0 q5 6 9 -1 q4 5 8 -3" stroke="#ffca28" stroke-width="3.5" fill="none" stroke-linecap="round"/>`);
+}
+
+// Arepa: tapas planas de masa de maíz blanca con manchas tostadas,
+// abierta y con el relleno (carne mechada, palta y queso) desbordando por los lados.
+function arepa() {
+  const manchas = (y) => [[20, -1], [30, 1], [40, -1], [46, 1]]
+    .map(([x, d]) => `<ellipse cx="${x}" cy="${y + d}" rx="2.5" ry="1.2" fill="#c98a3a" opacity="0.7"/>`).join('');
+  return svg(`
+    <path d="M12 46 L52 46 L52 52 Q32 58 12 52 Z" fill="#ead9b0"/>
+    <ellipse cx="32" cy="46" rx="20" ry="5" fill="#f7ecd2"/>
+    <path d="M4 44 q4 -8 9 -2 q5 -7 10 -1 q5 -7 10 -1 q5 -7 10 -1 q5 -7 10 -1 q4 -6 7 4 Z" fill="#8d5a3b"/>
+    <path d="M3 41 q6 -6 12 0 q4 -5 8 0 M41 41 q6 -6 12 0 q4 -5 8 0" stroke="#7cb342" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <rect x="22" y="36" width="20" height="5" rx="1.5" fill="#fffaf0"/>
+    <path d="M12 26 L52 26 L52 32 Q32 38 12 32 Z" fill="#ead9b0"/>
+    <ellipse cx="32" cy="26" rx="20" ry="7" fill="#f7ecd2"/>
+    ${manchas(25)}`);
+}
+
+// Tequeños: palitos de masa dorada con queso blanco en la punta, y su salsa.
+function tequenos() {
+  const palito = (x, y, giro) => `
+    <g transform="rotate(${giro} ${x} ${y})">
+      <rect x="${x - 5}" y="${y - 20}" width="10" height="40" rx="4" fill="#e8a33d"/>
+      ${[-12, -4, 4, 12].map((d) => `<path d="M${x - 5} ${y + d} l10 -5" stroke="#c97f22" stroke-width="1.5"/>`).join('')}
+      <ellipse cx="${x}" cy="${y - 20}" rx="4.5" ry="2.5" fill="#fffaf0"/>
+    </g>`;
+  return svg(`
+    ${palito(18, 30, -25)}${palito(30, 28, -8)}${palito(42, 30, 10)}
+    <ellipse cx="50" cy="54" rx="11" ry="6" fill="#fff" stroke="#cfd8dc" stroke-width="1.5"/>
+    <ellipse cx="50" cy="53" rx="8" ry="3.5" fill="#f48fb1"/>`);
+}
+
+// Cachapa: panqueque de choclo doblado sobre una tajada gruesa de queso.
+function cachapa() {
+  return svg(`
+    <rect x="8" y="46" width="48" height="6" rx="3" fill="#f2b544"/>
+    <rect x="10" y="40" width="44" height="8" rx="3" fill="#fffaf0" stroke="#e0e0e0" stroke-width="1"/>
+    <path d="M6 42 Q32 2 58 42 Z" fill="#f9c74f"/>
+    ${[[20, 34], [28, 26], [36, 24], [44, 32], [32, 36], [24, 38], [40, 38]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.8" fill="#e0a020"/>`).join('')}
+    <circle cx="26" cy="30" r="3" fill="#d08f43" opacity="0.6"/><circle cx="42" cy="28" r="2.5" fill="#d08f43" opacity="0.6"/>
+    <rect x="27" y="17" width="10" height="6" rx="1.5" fill="#fff59d" stroke="#f9e076" stroke-width="1"/>`);
 }
 
 function taco() {
@@ -378,20 +694,33 @@ function jugoSegunFruta(texto) {
 // ("mote con huesillo" va antes que cualquier otra cosa con "con").
 const PALABRAS_CLAVE = [
   { palabras: ['mote', 'huesillo'], dibujo: moteConHuesillo },
-  { palabras: ['churro', 'churros'], dibujo: churros },
+  { palabras: ['churro', 'churros'], dibujo: (nombre) => churros({ cantidad: cantidadEnNombre(nombre) ?? (tienePalabra(nombre, 'churro') ? 1 : null), manjar: tienePalabra(nombre, 'manjar') }) },
   { palabras: ['waffle', 'waffles', 'gofre'], dibujo: waffle },
-  { palabras: ['helado', 'helados', 'cono', 'barquillo'], dibujo: helado },
+  { palabras: ['helado', 'helados', 'cono', 'barquillo'], dibujo: (nombre) => helado(bolasEnNombre(nombre)) },
   { palabras: ['crepe', 'crepes', 'panqueque', 'panqueques'], dibujo: crepe },
+  { palabras: ['pie de limon', 'lemon pie'], dibujo: pieDeLimon },  // antes que "pie" (torta)
+  { palabras: ['tartaleta', 'tartaletas', 'tarta'], dibujo: tartaleta },
   { palabras: ['torta', 'kuchen', 'pie', 'cheesecake', 'pastel'], dibujo: torta },
-  { palabras: ['donut', 'donuts', 'dona', 'donas'], dibujo: donut },
+  { palabras: ['donut', 'donuts', 'dona', 'donas'], dibujo: (nombre) => donuts(cantidadEnNombre(nombre)) },
   { palabras: ['alfajor', 'alfajores'], dibujo: alfajor },
   { palabras: ['brownie', 'brownies'], dibujo: brownie },
   { palabras: ['sopaipilla', 'sopaipillas', 'picaron', 'picarones'], dibujo: sopaipilla },
   { palabras: ['berlin', 'berlines', 'calzon'], dibujo: berlin },
   { palabras: ['galleta', 'galletas', 'cookie', 'cookies'], dibujo: galleta },
   { palabras: ['cupcake', 'cupcakes', 'muffin', 'muffins', 'queque'], dibujo: cupcake },
-  { palabras: ['pizza', 'pizzas'], dibujo: pizza },
-  { palabras: ['taco', 'tacos', 'burrito', 'quesadilla'], dibujo: taco },
+  { palabras: ['pizza', 'pizzas'], dibujo: (nombre) => pizzaSegunTamano(tamanoPizza(nombre)) },
+  { palabras: ['taco', 'tacos'], dibujo: taco },
+  { palabras: ['burrito', 'burritos'], dibujo: burrito },
+  { palabras: ['quesadilla', 'quesadillas'], dibujo: quesadilla },
+  { palabras: ['chorrillana', 'chorrillanas', 'chorillana', 'chorillanas'], dibujo: chorrillana },  // antes que "papas"
+  { palabras: ['handroll', 'handrolls', 'hand roll', 'temaki'], dibujo: handroll },  // antes que "roll" (sushi)
+  { palabras: ['sushi', 'maki', 'roll', 'rolls', 'california', 'nigiri'], dibujo: sushi },
+  { palabras: ['gohan', 'poke'], dibujo: gohan },
+  { palabras: ['shawarma', 'shawarmas', 'shawerma', 'kebab', 'doner'], dibujo: shawarma },
+  { palabras: ['arepa', 'arepas'], dibujo: arepa },
+  { palabras: ['tequeno', 'tequenos'], dibujo: tequenos },
+  { palabras: ['cachapa', 'cachapas'], dibujo: cachapa },
+  { palabras: ['selladito', 'selladitos', 'sellado', 'sellados'], dibujo: selladito },
   { palabras: ['anticucho', 'anticuchos', 'brocheta', 'brochetas'], dibujo: anticucho },
   { palabras: ['choripan', 'chorizo'], dibujo: choripan },
   { palabras: ['completo', 'completos', 'hot', 'italiano'], dibujo: completo },
