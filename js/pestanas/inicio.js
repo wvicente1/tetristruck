@@ -9,7 +9,7 @@ export function mostrar(contenedor) {
       <h2>Ciclo del evento</h2>
       <ol>
         <li><a href="#calendario">Planificar</a></li>
-        <li><a href="#inventario">Comprar</a></li>
+        <li><a href="#calendario">Comprar</a></li>
         <li><a href="#inventario">Cargar</a></li>
         <li><a href="#caja">Operar</a></li>
         <li><a href="#cierre">Cerrar</a></li>
