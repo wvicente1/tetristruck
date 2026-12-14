@@ -49,6 +49,24 @@ Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/dato
 
 *Decisión del 14-12-2026:* **cambio de reparto.** Vicente pasa de Persona 1 a Persona 2 y conserva los archivos compartidos; Simon toma Persona 1 y Matias Persona 3. Los roles y sus archivos no cambiaron, solo quién los tiene.
 
+### Qué funcionalidad programa cada uno
+
+Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista del usuario, no se programa: se le pide a su dueño.
+
+- **Simon (Persona 1), configurar el negocio y el inventario:** íconos PNG y `manifest.json`; modo sin internet (`sw.js`); conexión a Firebase e inicio de sesión del dueño (`firebase.js`); Menú (recetas precargadas, editar recetas, precio base); Inventario (insumos con unidad de compra, costo y destino del sobrante, stock en bodega y **confirmar carga** = stock inicial); Ajustes (asistente de configuración inicial y contraseña para modo dueño); funciones de stock (`stock.js`).
+- **Vicente (Persona 2), planificar y aprender:** archivos compartidos; Calendario (crear evento, precios del evento, sugerencia de carga con lo sugerido y lo elegido, **lista de compras y marcar comprado**); cálculo newsvendor (`newsvendor.js`); Reportes (historial por tipo y factor de rendimiento); Inicio (resumen del próximo evento); datos simulados.
+- **Matias (Persona 3), operar y cerrar:** Caja (iniciar evento con sencillo, venta rápida, medios de pago, pedidos de WhatsApp a mano, pedidos no atendidos y **alerta de agotamiento**); Cocina (cola FIFO, marcar listo, botones de WhatsApp); Cierre (conteo de sobrante, cuadratura de caja, resumen); merma operacional (`mermas.js`).
+
+### Dónde se tocan (acordar antes de programar)
+
+| Punto de contacto | Lo escribe | Lo usa | Qué acordar |
+| --- | --- | --- | --- |
+| Descontar insumos al vender, según la receta | Simon (`stock.js`) | Matias (Caja) | Nombre y parámetros de la función, p. ej. `descontarPorReceta(producto, cantidad)`. Mientras no exista, Matias usa una versión de prueba con el mismo nombre **dentro de sus archivos**, sin editar `stock.js` |
+| Sumar insumos al comprar | Simon (`stock.js`) | Vicente (Calendario) | Igual, p. ej. `agregarStock(insumo, cantidad)` |
+| Recetas y productos | Simon | Todos | Campos de cada receta (nombre, precio base, insumos y cantidades) |
+| Ventas, no atendidos y hora de agotamiento | Matias los guarda | Vicente (sugerencia newsvendor) | Campos que se guardan de cada evento |
+| Leer y guardar en Firestore | Vicente (`datos.js`) | Todos | Nombres de colecciones y campos, solo con acuerdo de los tres |
+
 ### Comandos
 
 - **Servidor local** (desde la carpeta del proyecto): `python3 -m http.server 8000` y abrir `http://localhost:8000`. También sirve la extensión *Live Server* de VS Code. No abrir `index.html` con doble clic: los módulos JS (`import`/`export`) no cargan desde `file://`.
