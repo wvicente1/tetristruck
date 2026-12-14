@@ -982,10 +982,11 @@ const ESTILOS = `
     margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radio);
     background: #fff3cd; color: #7a5a00; border-left: 5px solid #f2a600; font-weight: 600;
   }
-  .caja-inicio-campo { display: grid; gap: 4px; font-weight: 700; }
+  /* minmax(0, 1fr): la columna puede achicarse; si no, el ancho de fábrica del input la estira fuera de la tarjeta */
+  .caja-inicio-campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-weight: 700; }
   .caja-inicio-campo .texto-suave { font-weight: 400; font-size: 0.85rem; }
   .caja-inicio-campo input {
-    min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
+    width: 100%; min-width: 0; min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
     background: #fff; font: inherit; font-size: 1.4rem; font-weight: 700;
   }
   .caja-inicio-campo input:focus { outline: none; border-color: var(--color-principal); }
