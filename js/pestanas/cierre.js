@@ -340,14 +340,19 @@ function dibujarDemandaNoAtendida(c) {
     const hora = c.agotamientos[productoId]
       ? `se agotó a las ${new Date(c.agotamientos[productoId]).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}`
       : '';
+    // Una figurita por cliente que se fue sin su pedido.
+    const personas = '🙋'.repeat(Math.min(pedidos, 8)) + (pedidos > 8 ? ' …' : '');
     return `
-      <li class="cierre-fila">
-        <span>⛔ ${producto.nombre} <small class="texto-suave">${hora}</small></span>
-        <strong>${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} sin atender</strong>
+      <li class="cierre-falto">
+        <span class="cierre-falto-sello" aria-hidden="true">AGOTADO</span>
+        <strong>${producto.nombre}</strong>
+        <small class="texto-suave">${hora || 'no se agotó, pero faltó'}</small>
+        <span class="cierre-falto-gente">${personas}
+          <b>${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} sin atender</b></span>
       </li>`;
   }).join('');
   return `
-    <ul class="cierre-lista">${filas}</ul>
+    <ul class="cierre-faltos">${filas}</ul>
     <p class="texto-suave">💡 La sugerencia de carga usará esto para que la próxima vez alcance.</p>`;
 }
 
@@ -496,6 +501,19 @@ const ESTILOS = `
   /* Avisos */
   .cierre-nota { padding: 10px 12px; border-radius: var(--radio); font-weight: 600; }
   .cierre-nota-aviso { background: #fff8d6; color: #7a5a00; }
+  /* ¿Qué faltó?: tarjetas con sello de agotado y una figurita por cliente no atendido */
+  .tarjeta .cierre-faltos { display: grid; gap: 10px; padding: 0; list-style: none; }
+  .cierre-falto {
+    position: relative; display: grid; gap: 2px; padding: 12px 14px; border-radius: var(--radio);
+    border: 2px dashed #f1a7a7; background: #fff5f5;
+  }
+  .cierre-falto-sello {
+    position: absolute; top: 10px; right: 12px; transform: rotate(8deg);
+    padding: 1px 8px; border: 3px double #c62828; border-radius: 6px;
+    color: #c62828; font-weight: 900; font-size: 0.75rem; letter-spacing: 1px;
+  }
+  .cierre-falto-gente { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 1.1rem; }
+  .cierre-falto-gente b { font-size: 0.9rem; color: #b71c1c; }
   .cierre-nota-error { background: #ffebee; color: #b71c1c; }
   .cierre-nota-ok { background: #e8f5e9; color: #1b5e20; }
 

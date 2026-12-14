@@ -21,6 +21,7 @@ const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
 let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
+let recibido = 0;                  // efectivo que pasó el cliente (para calcular el vuelto)
 let canal = 'ventanilla';          // "ventanilla" o "whatsapp" (los de WhatsApp se ingresan a mano)
 let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo antes posible
 let raiz = null;                   // elemento donde se dibuja la pestaña
@@ -162,11 +163,16 @@ function cobrar(medio) {
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
   mensaje = `✅ Pedido #${venta.numero}${quien} · ${formatoPesos(venta.total)} ${como}.`;
   if (esWhatsApp) {
-    mensaje += `<br><a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">💬 Confirmar por WhatsApp</a>`;
+    mensaje += `<br><a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">Confirmar por WhatsApp</a>`;
+  }
+
+  if (medio === 'efectivo' && recibido > venta.total) {
+    mensaje += `<br><span class="caja-mensaje-vuelto">💵 Entrega ${formatoPesos(recibido - venta.total)} de vuelto</span>`;
   }
 
   // El próximo pedido parte limpio: ventanilla, sin cliente y con el medio más usado.
   pedido = {};
+  recibido = 0;
   medioElegido = null;
   canal = 'ventanilla';
   cliente = { nombre: '', telefono: '', retiro: '' };
@@ -268,7 +274,10 @@ function alHacerClic(clic) {
   if (accion === 'agregar') agregar(id);
   if (accion === 'no-atendido') registrarNoAtendido(id);
   if (accion === 'quitar') quitar(id);
-  if (accion === 'vaciar') pedido = {};
+  if (accion === 'vaciar') {
+    pedido = {};
+    recibido = 0;
+  }
   if (accion === 'elegir-medio') medioElegido = id;
   if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
@@ -279,6 +288,9 @@ function alHacerClic(clic) {
     const [indice, medio] = id.split(':');
     pagarPedido(Number(indice), medio);
   }
+  if (accion === 'billete') recibido += Number(id);
+  if (accion === 'justo') recibido = totalPedido();
+  if (accion === 'borrar-recibido') recibido = 0;
   if (accion === 'canal') {
     canal = id;
     if (canal === 'ventanilla' && medioElegido === 'por-pagar') medioElegido = null;
@@ -317,7 +329,14 @@ function dibujarBotonProducto({ productoId, precio }) {
   const sinAtender = noAtendidosDe(productoId);
   let etiqueta = '';
   if (agotado && sinAtender > 0) etiqueta = `<span class="caja-quedan caja-quedan-agotado">🙋 ${sinAtender} sin atender</span>`;
-  else if (!agotado && quedan <= AVISO_QUEDAN_POCOS) etiqueta = `<span class="caja-quedan">⚠️ Quedan ${quedan}</span>`;
+  else if (!agotado && quedan <= AVISO_QUEDAN_POCOS) {
+    // Medidor tipo "estanque": se vacía a medida que quedan menos.
+    etiqueta = `
+      <span class="caja-quedan">Quedan ${quedan}
+        <span class="caja-medidor" aria-hidden="true"><span style="width: ${(quedan / AVISO_QUEDAN_POCOS) * 100}%"></span></span>
+      </span>`;
+  }
+  if (agotado) etiqueta = `<span class="caja-sello-agotado" aria-hidden="true">AGOTADO</span>${etiqueta}`;
   return `
     <button class="caja-producto ${agotado ? 'caja-agotado' : ''}" data-accion="${agotado ? 'no-atendido' : 'agregar'}"
       data-id="${productoId}">
@@ -408,10 +427,81 @@ function dibujarBotonCobrar(hayPedido) {
   return `<button class="boton caja-cobrar" data-accion="cobrar" ${hayPedido ? '' : 'disabled'}>${texto}</button>`;
 }
 
+// ---------- Calculadora de vuelto (solo para efectivo) ----------
+
+// Billetes chilenos: tocar uno lo suma a lo que pasó el cliente (puede pasar varios).
+const BILLETES = [
+  { valor: 1000, color: '#3f7fbf' },
+  { valor: 2000, color: '#8a4fb5' },
+  { valor: 5000, color: '#d0457a' },
+  { valor: 10000, color: '#2f5f9e' },
+  { valor: 20000, color: '#e08a1e' },
+];
+
+function textoVuelto() {
+  const total = totalPedido();
+  if (recibido === 0) return { clase: '', texto: 'Toca los billetes que te pasó el cliente' };
+  if (recibido < total) return { clase: 'caja-vuelto-falta', texto: `Faltan ${formatoPesos(total - recibido)}` };
+  if (recibido === total) return { clase: 'caja-vuelto-ok', texto: 'Pagó justo · sin vuelto' };
+  return { clase: 'caja-vuelto-ok', texto: `Vuelto: ${formatoPesos(recibido - total)}` };
+}
+
+// Al escribir el monto a mano solo se cambia el resultado (así no se pierde el cursor).
+function actualizarVuelto() {
+  const resultado = raiz.querySelector('#caja-vuelto-resultado');
+  if (!resultado) return;
+  const { clase, texto } = textoVuelto();
+  resultado.className = `caja-vuelto-resultado ${clase}`;
+  resultado.textContent = texto;
+}
+
+function dibujarVuelto(hayPedido) {
+  if (!hayPedido || medioActual() !== 'efectivo') return '';
+  const { clase, texto } = textoVuelto();
+  const billetes = BILLETES.map(({ valor, color }) => `
+    <button class="caja-billete" style="--billete: ${color}" data-accion="billete" data-id="${valor}"
+      aria-label="Suma un billete de ${formatoPesos(valor)}">
+      <span class="caja-billete-sello" aria-hidden="true"></span>${formatoPesos(valor)}
+    </button>`).join('');
+  return `
+    <div class="caja-vuelto">
+      <p class="caja-subtitulo">💵 ¿Con cuánto paga?</p>
+      <div class="caja-billetes">${billetes}</div>
+      <div class="caja-vuelto-fila">
+        <input id="caja-recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="O escribe el monto"
+          value="${recibido || ''}" aria-label="Monto que paga el cliente">
+        <button class="boton boton-secundario" data-accion="justo">Justo</button>
+        <button class="boton boton-secundario" data-accion="borrar-recibido" aria-label="Borrar monto">↺</button>
+      </div>
+      <p id="caja-vuelto-resultado" class="caja-vuelto-resultado ${clase}" role="status">${texto}</p>
+    </div>`;
+}
+
+// Íconos de canal: burbuja verde con teléfono (estilo WhatsApp) y ventanilla del food truck.
+const ICONO_WHATSAPP = `
+  <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+    <path d="M16 3a13 13 0 0 0-11.2 19.6L3 29l6.6-1.7A13 13 0 1 0 16 3z" fill="#25d366"/>
+    <path d="M16 5.4a10.6 10.6 0 0 0-9 16.2l.3.4-1 3.7 3.8-1 .4.2A10.6 10.6 0 1 0 16 5.4z" fill="#fff"/>
+    <path d="M16 7a9 9 0 0 0-7.6 13.8l.2.4-.7 2.6 2.7-.7.4.2A9 9 0 1 0 16 7z" fill="#25d366"/>
+    <path d="M12.4 10.6c-.3-.6-.6-.6-.9-.6h-.7c-.3 0-.7.1-1 .5-.4.4-1.3 1.3-1.3 3.1s1.3 3.6 1.5 3.8c.2.3 2.6 4.1 6.4 5.6 3.1 1.2 3.8 1 4.5.9.7-.1 2.2-.9 2.5-1.8.3-.9.3-1.6.2-1.8-.1-.2-.3-.3-.7-.5l-2.4-1.2c-.3-.1-.6-.2-.8.2l-1.1 1.4c-.2.2-.4.3-.8.1-.4-.2-1.6-.6-3-1.9-1.1-1-1.9-2.2-2.1-2.6-.2-.4 0-.6.2-.8l.6-.7.4-.6c.1-.3 0-.5 0-.7l-1.2-2.8z" fill="#fff"/>
+  </svg>`;
+
+const ICONO_VENTANILLA = `
+  <svg viewBox="0 0 44 32" width="44" height="32" aria-hidden="true">
+    <rect x="2" y="4" width="40" height="25" rx="4" fill="#e8590c"/>
+    <rect x="8" y="11" width="22" height="11" rx="1.5" fill="#3b2a20"/>
+    <circle cx="15" cy="17" r="2.2" fill="#ffd8a8"/><rect x="12.6" y="18.5" width="4.8" height="3.5" rx="1.5" fill="#fff"/>
+    <path d="M6 7h26l-2 5H8z" fill="#fff"/>
+    <path d="M8.6 7h4.3l-.6 5H8zM17.2 7h4.3l-.1 5h-3.7zM25.8 7h4.3L30 12h-3.6z" fill="#e03131"/>
+    <rect x="6" y="21.5" width="26" height="2.5" rx="1" fill="#adb5bd"/>
+    <rect x="34" y="10" width="5" height="9" rx="1" fill="#a5d8ff"/>
+    <circle cx="11" cy="29" r="3" fill="#343a40"/><circle cx="34" cy="29" r="3" fill="#343a40"/>
+  </svg>`;
+
 // Ventanilla o WhatsApp. En WhatsApp se piden nombre, teléfono y hora de retiro.
 function dibujarCanal() {
   const botonCanal = (valor, texto) => `
-    <button class="caja-canal-boton ${canal === valor ? 'caja-canal-activo' : ''}" data-accion="canal" data-id="${valor}"
+    <button class="caja-canal-boton caja-canal-${valor} ${canal === valor ? 'caja-canal-activo' : ''}" data-accion="canal" data-id="${valor}"
       aria-pressed="${canal === valor}">${texto}</button>`;
   const datosWhatsApp = canal === 'whatsapp' ? `
     <label>Teléfono <input data-cliente="telefono" type="tel" inputmode="tel" placeholder="9 1234 5678"
@@ -420,10 +510,10 @@ function dibujarCanal() {
       <small class="texto-suave">Vacío = lo antes posible</small></label>` : '';
   return `
     <div class="caja-canal">
-      ${botonCanal('ventanilla', '🪟 Ventanilla')}
-      ${botonCanal('whatsapp', '💬 WhatsApp')}
+      ${botonCanal('ventanilla', `${ICONO_VENTANILLA}<span>Ventanilla</span>`)}
+      ${botonCanal('whatsapp', `${ICONO_WHATSAPP}<span>WhatsApp</span>`)}
     </div>
-    <div class="caja-cliente">
+    <div class="caja-cliente ${canal === 'whatsapp' ? 'caja-cliente-wsp' : ''}">
       <label>Nombre del cliente *
         <input data-cliente="nombre" type="text" autocomplete="off" required placeholder="Ej: Camila" value="${escaparHtml(cliente.nombre)}"></label>
       ${datosWhatsApp}
@@ -436,16 +526,19 @@ function dibujarPorPagar() {
     .map((venta, indice) => ({ venta, indice }))
     .filter(({ venta }) => venta.pagado === false && !venta.anulada);
   if (pendientes.length === 0) return '';
+  // Cada pedido se ve como una comanda de papel con borde picado.
   const filas = pendientes.map(({ venta, indice }) => `
-    <li class="caja-por-pagar-fila">
-      <div>
-        <strong>#${venta.numero} · ${escaparHtml(venta.nombre)}</strong> · ${formatoPesos(venta.total)}
-        <small class="texto-suave">· retiro ${venta.retiro ? `a las ${venta.retiro}` : 'lo antes posible'}</small>
+    <li class="caja-comanda">
+      <div class="caja-comanda-cabeza">
+        <span class="caja-comanda-numero">#${venta.numero}</span>
+        <span class="caja-comanda-cliente"><strong>${escaparHtml(venta.nombre)}</strong>
+          <small>🕐 ${venta.retiro ? `retira a las ${venta.retiro}` : 'lo antes posible'}</small></span>
+        <strong class="caja-comanda-total">${formatoPesos(venta.total)}</strong>
       </div>
       <div class="caja-por-pagar-botones">
         ${Object.keys(MEDIOS_PAGO).map((medio) => `
           <button class="boton boton-secundario" data-accion="pagar" data-id="${indice}:${medio}">${MEDIOS_PAGO[medio]}</button>`).join('')}
-        <a class="boton boton-secundario" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">💬</a>
+        <a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener" aria-label="Escribir por WhatsApp">WhatsApp</a>
         <button class="boton caja-no-llego" data-accion="no-vino" data-id="${indice}">No vino ✕</button>
       </div>
     </li>`).join('');
@@ -453,7 +546,7 @@ function dibujarPorPagar() {
     <section class="tarjeta caja-por-pagar">
       <h2>⏳ Pedidos por pagar (${pendientes.length})</h2>
       <p class="texto-suave">Cuando el cliente pague, toca cómo pagó.</p>
-      <ul class="caja-lista">${filas}</ul>
+      <ul class="caja-comandas">${filas}</ul>
     </section>`;
 }
 
@@ -556,6 +649,7 @@ function dibujar() {
       <div class="caja-pagos">
         ${mediosDisponibles().map(dibujarBotonPago).join('')}
       </div>
+      ${dibujarVuelto(hayPedido)}
       ${dibujarBotonCobrar(hayPedido)}
       ${hayPedido ? '<button class="caja-vaciar" data-accion="vaciar">Vaciar pedido</button>' : ''}
     </section>
@@ -573,6 +667,10 @@ export function mostrar(contenedor) {
   raiz.addEventListener('input', (evento) => {
     const campo = evento.target.dataset.cliente;
     if (campo) cliente[campo] = evento.target.value;
+    if (evento.target.id === 'caja-recibido') {
+      recibido = Math.max(0, Math.round(Number(evento.target.value) || 0));
+      actualizarVuelto();
+    }
   });
   contenedor.appendChild(raiz);
   dibujar();
@@ -602,33 +700,124 @@ const ESTILOS = `
   .caja-emoji svg { display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.15)); }
   .caja-nombre { font-weight: 600; line-height: 1.25; }
   .caja-precio { margin-top: auto; color: var(--color-principal-oscuro); }
-  /* Canal del pedido y datos del cliente */
-  .caja-canal { display: flex; gap: 6px; margin-bottom: 8px; }
+  /* Canal: la ventanilla tiene toldo de food truck; WhatsApp es una burbuja de chat */
+  .caja-canal { display: flex; gap: 10px; margin-bottom: 10px; }
   .caja-canal-boton {
-    flex: 1; padding: 10px; border: 2px solid var(--color-borde); border-radius: var(--radio);
-    background: #fff; font: inherit; font-weight: 600; cursor: pointer;
+    position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 56px; padding: 8px 10px; overflow: hidden;
+    border: 2px solid var(--color-borde); border-radius: var(--radio);
+    background: #fff; color: var(--color-texto); font: inherit; font-weight: 700; cursor: pointer;
+    opacity: 0.75;
   }
-  .caja-canal-activo { border-color: #25a244; background: #e8f7ec; color: #14692b; }
-  .caja-cliente { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .caja-canal-boton svg { flex: none; }
+  .caja-canal-activo { opacity: 1; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); }
+  /* Ventanilla: toldo a rayas arriba, como el de un food truck */
+  .caja-canal-ventanilla { padding-top: 14px; }
+  .caja-canal-ventanilla::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 8px;
+    background: repeating-linear-gradient(90deg, #e03131 0 12px, #fff 12px 24px);
+  }
+  .caja-canal-ventanilla.caja-canal-activo { border-color: var(--color-principal); background: var(--color-principal-suave); color: var(--color-principal-oscuro); }
+  .caja-canal-whatsapp { border-radius: 20px 20px 20px 4px; }
+  .caja-canal-whatsapp.caja-canal-activo { border-color: #25a244; background: #dcf8c6; color: #14692b; }
+  .caja-cliente {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;
+    margin-bottom: 10px; padding: 10px; border-radius: var(--radio); background: #fafafa;
+  }
+  /* Datos de WhatsApp sobre un "fondo de chat" con burbujitas */
+  .caja-cliente-wsp {
+    border: 1px solid #b9e4c3; background-color: #eef8ef;
+    background-image: radial-gradient(circle at 20% 30%, rgb(37 162 68 / 0.08) 0 10px, transparent 11px),
+      radial-gradient(circle at 80% 70%, rgb(37 162 68 / 0.08) 0 14px, transparent 15px);
+    background-size: 90px 70px;
+  }
   .caja-cliente label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; font-weight: 600; }
-  .caja-cliente input { padding: 8px; border: 1px solid var(--color-borde); border-radius: 8px; font: inherit; }
-  .caja-wsp { display: inline-block; margin-top: 8px; background: #25a244; color: #fff; text-decoration: none; }
-  .caja-por-pagar { border-top: 4px solid #f2a600; background: #fffaf0; }
-  .caja-por-pagar-fila { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--color-borde); }
-  .caja-por-pagar-botones { display: flex; flex-wrap: wrap; gap: 6px; }
-  .caja-por-pagar-botones .boton { padding: 6px 10px; text-decoration: none; }
-  /* Agotado: se ve gris pero se puede tocar (anota el pedido no atendido) */
-  .caja-agotado { background: #f1f1f1; border-color: var(--color-borde); }
-  .caja-agotado .caja-emoji, .caja-agotado .caja-nombre { filter: grayscale(1); opacity: 0.5; }
+  .caja-cliente input { min-height: 40px; padding: 8px; border: 1px solid var(--color-borde); border-radius: 8px; font: inherit; background: #fff; }
+  .caja-wsp::before {
+    content: ''; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 6.5c-.3-.6-.5-.6-.8-.6h-.6c-.2 0-.6.1-.9.4-.3.4-1.1 1.1-1.1 2.6s1.1 3.1 1.3 3.3c.2.2 2.2 3.5 5.4 4.7 2.7 1 3.2.8 3.8.8.6-.1 1.9-.8 2.1-1.5.3-.8.3-1.4.2-1.5l-.6-.4-2-1c-.3-.1-.5-.2-.7.2l-.9 1.1c-.2.2-.3.2-.6.1-.3-.2-1.4-.5-2.6-1.6-.9-.8-1.6-1.9-1.8-2.2-.2-.3 0-.5.1-.7l.5-.6.3-.5c.1-.2 0-.4 0-.6z' fill='%2325a244'/%3E%3C/svg%3E") center / 16px no-repeat;
+  }
+  .caja-wsp {
+    display: inline-flex; align-items: center; margin-top: 8px; padding: 0 14px;
+    border-radius: 18px 18px 18px 4px; background: #25a244; color: #fff; text-decoration: none;
+  }
+
+  /* Calculadora de vuelto: billetes de colores */
+  .caja-vuelto { margin-top: 12px; padding: 12px; border-radius: var(--radio); background: #f1f8f1; border: 1px dashed #8bc79a; }
+  .caja-billetes { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+  .caja-billete {
+    position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+    min-height: 44px; padding: 0 8px 0 26px; border: none; border-radius: 6px; font-size: 0.85rem;
+    background: var(--billete); color: #fff; font: inherit; font-weight: 800; cursor: pointer;
+    box-shadow: inset 0 0 0 3px rgb(255 255 255 / 0.35), 0 2px 3px rgb(0 0 0 / 0.2);
+  }
+  .caja-billete:active { transform: translateY(2px); }
+  .caja-billete-sello {
+    position: absolute; left: 6px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%);
+    border-radius: 50%; border: 2px solid rgb(255 255 255 / 0.6); background: rgb(255 255 255 / 0.2);
+  }
+  .caja-vuelto-fila { display: flex; gap: 6px; margin-top: 8px; }
+  .caja-vuelto-fila input {
+    flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde);
+    border-radius: 8px; font: inherit; font-size: 1.05rem;
+  }
+  .caja-vuelto-fila .boton { padding: 0 12px; }
+  .caja-vuelto-resultado {
+    margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; background: #fff;
+    color: var(--color-texto-suave); font-weight: 600; text-align: center;
+  }
+  .caja-vuelto-ok { background: #2e7d32; color: #fff; font-size: 1.3rem; }
+  .caja-vuelto-falta { background: #ffebee; color: #b71c1c; font-size: 1.1rem; }
+  .caja-mensaje-vuelto { display: inline-block; margin-top: 6px; font-size: 1.2rem; }
+
+  /* Pedidos por pagar: comandas de papel con borde picado */
+  .caja-por-pagar {
+    border-top: 0; background-color: #fffaf0;
+    background-image: repeating-linear-gradient(-45deg, #f2a600 0 10px, #fffaf0 10px 20px);
+    background-size: 100% 6px; background-repeat: no-repeat;
+  }
+  .tarjeta .caja-comandas { display: grid; gap: 10px; padding: 0; list-style: none; }
+  .caja-comanda {
+    position: relative; padding: 12px 12px 14px; border-radius: 4px; background: #fff;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.12);
+    /* borde de abajo picado, como papel cortado */
+    -webkit-mask: radial-gradient(circle 5px at 50% 100%, transparent 98%, #000) 0 0 / 14px 100% repeat-x;
+            mask: radial-gradient(circle 5px at 50% 100%, transparent 98%, #000) 0 0 / 14px 100% repeat-x;
+  }
+  .caja-comanda-cabeza { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .caja-comanda-numero {
+    display: grid; place-items: center; min-width: 44px; height: 44px; border-radius: 50%;
+    background: #f2a600; color: #fff; font-weight: 800; font-size: 1.05rem;
+  }
+  .caja-comanda-cliente { display: grid; flex: 1; line-height: 1.25; }
+  .caja-comanda-cliente small { color: var(--color-texto-suave); }
+  .caja-comanda-total { font-size: 1.1rem; }
+  .caja-por-pagar-botones { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 2px dashed #eee; }
+  .caja-por-pagar-botones .boton { flex: 1; min-height: 40px; margin: 0; padding: 0 10px; text-decoration: none; }
+
+  /* Agotado: gris con sello rojo, pero se puede tocar (anota el pedido no atendido) */
+  .caja-agotado { background: #f1f1f1; border-color: var(--color-borde); overflow: hidden; }
+  .caja-agotado .caja-emoji, .caja-agotado .caja-nombre { filter: grayscale(1); opacity: 0.45; }
   .caja-agotado .caja-precio { color: var(--color-texto-suave); }
+  .caja-sello-agotado {
+    position: absolute; top: 26px; left: 50%; transform: translateX(-50%) rotate(-14deg);
+    padding: 2px 8px; border: 3px double #c62828; border-radius: 6px;
+    background: rgb(255 255 255 / 0.85); color: #c62828; font-weight: 900; font-size: 0.8rem; letter-spacing: 1px;
+  }
   .caja-quedan {
-    align-self: stretch; margin-top: 4px; padding: 2px 6px; border-radius: 6px;
+    display: grid; gap: 3px; align-self: stretch; margin-top: 4px; padding: 3px 6px; border-radius: 6px;
     background: #fff3cd; color: #7a5a00; font-size: 0.75rem; font-weight: 700; text-align: center;
   }
+  .caja-medidor { display: block; height: 5px; border-radius: 3px; background: #f3dfa0; overflow: hidden; }
+  .caja-medidor span { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #e53935, #f2a600); }
   .caja-quedan-agotado { background: #ffebee; color: #b71c1c; }
+
+  /* Alerta de stock: con cinta de precaución arriba */
   .caja-stock-alerta {
-    margin-bottom: var(--espacio); padding: 10px 14px; border-radius: var(--radio);
-    border-left: 5px solid #f2a600; background: #fff8e1; font-size: 0.9rem;
+    margin-bottom: var(--espacio); padding: 16px 14px 10px; border-radius: var(--radio);
+    background-color: #fff8e1; font-size: 0.9rem;
+    background-image: repeating-linear-gradient(-45deg, #2b2b2b 0 10px, #f2c200 10px 20px);
+    background-size: 100% 7px; background-repeat: no-repeat;
   }
   .caja-stock-alerta p { margin: 2px 0; }
   .caja-flotante {
@@ -704,9 +893,16 @@ const ESTILOS = `
     margin-top: 10px; padding: 8px 0; border: none; background: none;
     color: var(--color-texto-suave); font: inherit; text-decoration: underline; cursor: pointer;
   }
+  /* Aviso de venta: como una boleta con el borde de abajo cortado en zigzag */
   .caja-mensaje {
-    margin: 0 0 var(--espacio); padding: 12px var(--espacio); border-radius: var(--radio);
+    margin: 0 0 var(--espacio); padding: 12px var(--espacio) 18px; border-radius: var(--radio) var(--radio) 0 0;
     background: #e8f5e9; color: #1b5e20; font-weight: 600;
+    -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+            mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+  }
+  /* Transferencias: fondo azul de banco con líneas finas */
+  .caja-alerta {
+    background-image: repeating-linear-gradient(0deg, rgb(29 79 138 / 0.04) 0 1px, transparent 1px 8px);
   }
   details.tarjeta summary { cursor: pointer; font-weight: 600; }
   details.tarjeta ul { margin-top: 8px; }
