@@ -11,7 +11,9 @@
 export function consumoPorVentas(ventas, productos) {
   const consumo = {};
   for (const venta of ventas) {
-    if (venta.anulada) continue;  // venta anulada: sus insumos volvieron al stock
+    // Venta anulada: no cuenta como venta. Si fue "No vino", sus insumos volvieron al stock;
+    // si fue "No llegó" (transferencia), el cliente se llevó la comida y aparece como merma.
+    if (venta.anulada) continue;
     for (const item of venta.items) {
       const producto = productos.find((p) => p.id === item.productoId);
       for (const insumo of producto.insumos) {

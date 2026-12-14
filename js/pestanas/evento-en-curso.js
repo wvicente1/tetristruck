@@ -199,9 +199,20 @@ export const productos = [
 ];
 
 // Evento en curso. Caja cobra el precio del evento, no el precio base.
+// La fecha y el horario los pondrá Vicente desde el Calendario (campos fecha, horaInicio, horaFin).
+// En los datos de prueba el evento es hoy, para poder iniciarlo sin aviso.
+export function fechaDeHoy() {
+  const hoy = new Date();
+  const dosDigitos = (numero) => String(numero).padStart(2, '0');
+  return `${hoy.getFullYear()}-${dosDigitos(hoy.getMonth() + 1)}-${dosDigitos(hoy.getDate())}`;
+}
+
 export const evento = {
   id: 'evento-prueba',
   tipo: 'Feria',
+  fecha: fechaDeHoy(),
+  horaInicio: '12:00',
+  horaFin: '18:00',
   productos: [
     { productoId: 'completo-italiano', precio: 2800 },
     { productoId: 'churrasco-italiano', precio: 5900 },
@@ -246,7 +257,8 @@ export function descontarPorReceta(producto, cantidad) {
   }
 }
 
-// Lo contrario de descontarPorReceta: devuelve al camión los insumos de una venta anulada.
+// Lo contrario de descontarPorReceta: devuelve al camión los insumos de un pedido que no se entregó
+// (WhatsApp "No vino"). No se usa en "No llegó": ahí el cliente ya se llevó la comida.
 export function devolverPorReceta(producto, cantidad) {
   for (const insumo of producto.insumos) {
     stock[insumo.insumoId].cantidad += insumo.cantidad * cantidad;
@@ -263,19 +275,41 @@ export function agregarStock(insumoId, cantidad) {
 
 export const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 
-// Ventas registradas: { eventoId, hora, items, total, medioPago, verificada, anulada }
+// Ventas registradas (cada venta es también un pedido):
+// { eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada }
+// - canal: "ventanilla" o "whatsapp". telefono y retiro solo en WhatsApp (retiro null = lo antes posible).
+// - pagado: false si es un pedido de WhatsApp "por pagar" (medioPago queda null hasta que pague).
 // "verificada" solo importa en transferencias (true cuando el cajero ve que llegó el dinero).
-// "anulada" = true si la transferencia no llegó: la venta no cuenta en los totales.
+// "anulada" = true si la transferencia no llegó o el cliente de WhatsApp no vino: la venta no cuenta en los totales.
 export const ventas = [];
 
 // Caja del evento: sencillo con que se partió y si el evento ya se cerró.
-export const cajaEvento = { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null };
+// "ultimoNumero" es el número del último pedido (cada evento parte de 1).
+export const cajaEvento = { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null, ultimoNumero: 0 };
+
+// Para mostrar texto escrito por el cajero (ej: nombre del cliente) sin romper la página.
+export function escaparHtml(texto) {
+  return String(texto).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 // Demanda que no se pudo atender (la usa Vicente para corregir la sugerencia de carga):
 // - noAtendidos: cada vez que se tocó un producto agotado: { eventoId, productoId, hora }
 // - agotamientos: a qué hora se agotó cada producto: { productoId: hora }
 export const noAtendidos = [];
 export const agotamientos = {};
+
+// Incidentes grandes durante la atención (opcional): { eventoId, insumoId, cantidad, motivo, hora }.
+// Lo perdido se descuenta del stock al tiro; en el Cierre ya forma parte de la merma operacional.
+export const incidentes = [];
+
+export function registrarIncidente(eventoId, insumoId, cantidad, motivo) {
+  const enStock = stock[insumoId];
+  const perdido = Math.min(cantidad, enStock.cantidad);  // no se puede perder más de lo que hay
+  enStock.cantidad -= perdido;
+  const incidente = { eventoId, insumoId, cantidad: perdido, motivo, hora: new Date().toISOString() };
+  incidentes.push(incidente);
+  return incidente;
+}
 
 // Historial: cada evento cerrado entra aquí (después lo leerá Vicente en Reportes).
 export const cierres = [];
@@ -287,8 +321,9 @@ export function empezarNuevoEvento() {
   if (cajaEvento.cierre) cierres.push(cajaEvento.cierre);
   ventas.length = 0;
   noAtendidos.length = 0;
+  incidentes.length = 0;
   for (const productoId of Object.keys(agotamientos)) delete agotamientos[productoId];
-  Object.assign(cajaEvento, { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null });
+  Object.assign(cajaEvento, { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null, ultimoNumero: 0 });
   for (const [insumoId, cantidad] of Object.entries(stockInicial)) {
     stock[insumoId].cantidad = cantidad;
   }

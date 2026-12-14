@@ -8,8 +8,9 @@
 
 import {
   ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
-  empezarNuevoEvento, noAtendidos, agotamientos,
+  empezarNuevoEvento, noAtendidos, agotamientos, incidentes,
 } from './evento-en-curso.js';
+import { iconoSeCayo } from './caja-dibujos.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
 } from '../logica/mermas.js';
@@ -30,14 +31,19 @@ export function resumenPagos(listaVentas, sencilloInicial) {
   let totalAnulado = 0;
   const validas = [];
   for (const venta of listaVentas) {
-    if (venta.anulada) {           // transferencia que no llegó: no cuenta
+    if (venta.anulada) {           // transferencia que no llegó o cliente que no vino: no cuenta
       anuladas += 1;
       totalAnulado += venta.total;
       continue;
     }
     validas.push(venta);
   }
+  let porPagar = 0;
   for (const venta of validas) {
+    if (venta.pagado === false) {  // pedido de WhatsApp que todavía no se paga
+      porPagar += venta.total;
+      continue;
+    }
     totales[venta.medioPago] += venta.total;
     cantidad[venta.medioPago] += 1;
     if (venta.medioPago === 'transferencia' && !venta.verificada) transferenciasPendientes += venta.total;
@@ -46,11 +52,12 @@ export function resumenPagos(listaVentas, sencilloInicial) {
     totales,
     cantidad,
     totalVendido: totales.efectivo + totales.tarjeta + totales.transferencia,
-    numeroVentas: validas.length,
+    numeroVentas: cantidad.efectivo + cantidad.tarjeta + cantidad.transferencia,
     anuladas,
     totalAnulado,
     efectivoEsperado: sencilloInicial + totales.efectivo,
     transferenciasPendientes,
+    porPagar,
   };
 }
 
@@ -132,6 +139,10 @@ function cerrarEvento() {
     return;
   }
   const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
+  if (resumen.porPagar > 0
+    && !confirm(`Hay ${formatoPesos(resumen.porPagar)} en pedidos de WhatsApp por pagar. No se contarán como venta. ¿Cerrar igual?`)) {
+    return;
+  }
   if (resumen.transferenciasPendientes > 0
     && !confirm(`Hay ${formatoPesos(resumen.transferenciasPendientes)} en transferencias sin verificar. ¿Cerrar igual?`)) {
     return;
@@ -170,6 +181,7 @@ function cerrarEvento() {
     vuelveABodega,
     noAtendidos: [...noAtendidos],        // para la sugerencia de carga de Vicente
     agotamientos: { ...agotamientos },
+    incidentes: incidentes.filter((i) => i.eventoId === evento.id),
   };
   console.log('Cierre guardado (en memoria):', cajaEvento.cierre);
   dibujar();
@@ -231,7 +243,7 @@ function dibujarResumen(resumen) {
     : '';
   const anuladas = resumen.anuladas > 0
     ? `<p class="cierre-nota cierre-nota-error">❌ ${resumen.anuladas} ${resumen.anuladas === 1 ? 'venta anulada' : 'ventas anuladas'}
-        (${formatoPesos(resumen.totalAnulado)}) por transferencias que no llegaron. No se suman.</p>`
+        (${formatoPesos(resumen.totalAnulado)}) por transferencias que no llegaron o clientes que no vinieron. No se suman.</p>`
     : '';
   return `
     <section class="tarjeta cierre-tarjeta">
@@ -240,6 +252,10 @@ function dibujarResumen(resumen) {
         <small class="texto-suave">en ${resumen.numeroVentas} ${resumen.numeroVentas === 1 ? 'venta' : 'ventas'}</small></p>
       ${barraPagos(resumen.totales, resumen.cantidad)}
       ${pendientes}
+      ${resumen.porPagar > 0
+        ? `<p class="cierre-nota cierre-nota-aviso">⏳ ${formatoPesos(resumen.porPagar)} en pedidos de WhatsApp por pagar ·
+            <a href="#caja">cobrar en Caja</a></p>`
+        : ''}
       ${anuladas}
       <p class="texto-suave">💳 Compara el total de tarjeta con el cierre de tu terminal (Redcompra, SumUp, etc.).</p>
     </section>`;
@@ -254,6 +270,10 @@ function filaConteo(insumoId) {
     .map(([valor, texto]) => `<option value="${valor}" ${insumo.destino === valor ? 'selected' : ''}>${texto}</option>`)
     .join('');
   const dura = insumo.duraDias ? ` · dura ${insumo.duraDias} días` : '';
+  // La merma se calcula desde el principio: puede haber aunque se cuente justo lo que debería
+  // quedar, por ejemplo si una transferencia no llegó y el cliente igual se llevó la comida.
+  const consumo = consumoPorVentas(ventas, productos)[insumoId] ?? 0;
+  const merma = mermaOperacional(stockInicial[insumoId], consumo, teorico);
   return `
     <li class="cierre-conteo cierre-destino-${insumo.destino}">
       <div class="cierre-conteo-nombre">
@@ -266,7 +286,7 @@ function filaConteo(insumoId) {
         <span>${insumo.unidad}</span>
       </label>
       <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${insumo.nombre}">${opciones}</select>
-      <small class="cierre-merma" data-merma="${insumoId}">✓ Sin merma</small>
+      <small class="${merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma'}" data-merma="${insumoId}">${textoMerma(merma, insumo.unidad)}</small>
     </li>`;
 }
 
@@ -314,6 +334,24 @@ function barrasMerma(mermas) {
   }).join('')}</ul>`;
 }
 
+// Incidentes anotados en Caja: explican parte de la merma operacional.
+const EMOJI_MOTIVO = { 'se-cayo': iconoSeCayo(26), 'se-quemo': '🔥', 'se-echo-a-perder': '🤢', otro: '❓' };
+const TEXTO_MOTIVO = { 'se-cayo': 'se cayó', 'se-quemo': 'se quemó', 'se-echo-a-perder': 'se echó a perder', otro: 'otro motivo' };
+
+function dibujarIncidentes(lista = []) {
+  if (lista.length === 0) return '';
+  const filas = lista.map((i) => `
+    <li class="cierre-incidente">
+      <span class="cierre-incidente-emoji" aria-hidden="true">${EMOJI_MOTIVO[i.motivo] ?? '❓'}</span>
+      <span><strong>${formatoCantidad(i.cantidad, stock[i.insumoId].unidad)} de ${stock[i.insumoId].nombre}</strong>
+        <small class="texto-suave">· ${TEXTO_MOTIVO[i.motivo] ?? i.motivo} ·
+          ${new Date(i.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</small></span>
+    </li>`).join('');
+  return `
+    <p class="cierre-incidentes-titulo">💥 Incidentes anotados en Caja <small class="texto-suave">(ya incluidos en la merma)</small></p>
+    <ul class="cierre-incidentes">${filas}</ul>`;
+}
+
 // Productos que se agotaron o que la gente pidió y no había. Sirve para cargar más la próxima vez.
 function dibujarDemandaNoAtendida(c) {
   const productosAfectados = new Set([...Object.keys(c.agotamientos), ...c.noAtendidos.map((r) => r.productoId)]);
@@ -326,14 +364,19 @@ function dibujarDemandaNoAtendida(c) {
     const hora = c.agotamientos[productoId]
       ? `se agotó a las ${new Date(c.agotamientos[productoId]).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}`
       : '';
+    // Una figurita por cliente que se fue sin su pedido.
+    const personas = '🙋'.repeat(Math.min(pedidos, 8)) + (pedidos > 8 ? ' …' : '');
     return `
-      <li class="cierre-fila">
-        <span>⛔ ${producto.nombre} <small class="texto-suave">${hora}</small></span>
-        <strong>${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} sin atender</strong>
+      <li class="cierre-falto">
+        <span class="cierre-falto-sello" aria-hidden="true">AGOTADO</span>
+        <strong>${producto.nombre}</strong>
+        <small class="texto-suave">${hora || 'no se agotó, pero faltó'}</small>
+        <span class="cierre-falto-gente">${personas}
+          <b>${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} sin atender</b></span>
       </li>`;
   }).join('');
   return `
-    <ul class="cierre-lista">${filas}</ul>
+    <ul class="cierre-faltos">${filas}</ul>
     <p class="texto-suave">💡 La sugerencia de carga usará esto para que la próxima vez alcance.</p>`;
 }
 
@@ -370,6 +413,7 @@ function dibujarCierreHecho() {
     <section class="tarjeta cierre-tarjeta">
       <h2>🗑️ ¿Dónde se perdió dinero?</h2>
       ${barrasMerma(c.mermas)}
+      ${dibujarIncidentes(c.incidentes)}
     </section>
     <section class="tarjeta cierre-tarjeta">
       <h2>🙋 ¿Qué faltó?</h2>
@@ -448,18 +492,20 @@ const ESTILOS = `
     padding: 12px var(--espacio); border-radius: var(--radio);
     background: var(--color-fondo); font-weight: 600;
   }
+  /* flex-wrap: si no cabe todo en una línea, el select de destino baja en vez de achicar el campo */
   .cierre-conteo {
-    display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center;
+    display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center;
     padding: 10px 0; border-bottom: 1px solid var(--color-borde);
   }
-  .cierre-conteo-nombre { grid-column: 1 / -1; display: grid; }
+  .cierre-conteo-nombre { flex-basis: 100%; display: grid; }
   .cierre-conteo-campo { display: flex; align-items: center; gap: 6px; }
+  .cierre-conteo select { flex: 1 1 auto; min-width: 0; }  /* auto: si su texto no cabe entero al lado, baja */
   .cierre-conteo-campo input, .cierre-conteo select {
     min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde); border-radius: var(--radio);
     font: inherit; background: #fff;
   }
-  .cierre-conteo-campo input { width: 100%; min-width: 0; }
-  .cierre-merma { grid-column: 1 / -1; color: var(--color-texto-suave); }
+  .cierre-conteo-campo input { width: 7rem; }  /* ancho fijo para que siempre se lea el número */
+  .cierre-merma { flex-basis: 100%; color: var(--color-texto-suave); }
   .cierre-merma-si { color: #b71c1c; font-weight: 600; }
   /* Pasos numerados */
   .tarjeta .cierre-paso { display: flex; align-items: center; gap: 10px; }
@@ -482,6 +528,30 @@ const ESTILOS = `
   /* Avisos */
   .cierre-nota { padding: 10px 12px; border-radius: var(--radio); font-weight: 600; }
   .cierre-nota-aviso { background: #fff8d6; color: #7a5a00; }
+  /* Incidentes dentro de la sección de merma */
+  .cierre-incidentes-titulo { margin: 16px 0 6px; font-weight: 700; color: #a34700; }
+  .tarjeta .cierre-incidentes { display: grid; gap: 6px; padding: 0; list-style: none; }
+  .cierre-incidente {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--radio);
+    background: #fff4e6; border-left: 5px solid #f08c00;
+  }
+  .cierre-incidente-emoji {
+    display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%;
+    background: #fff; font-size: 1.2rem;
+  }
+  /* ¿Qué faltó?: tarjetas con sello de agotado y una figurita por cliente no atendido */
+  .tarjeta .cierre-faltos { display: grid; gap: 10px; padding: 0; list-style: none; }
+  .cierre-falto {
+    position: relative; display: grid; gap: 2px; padding: 12px 14px; border-radius: var(--radio);
+    border: 2px dashed #f1a7a7; background: #fff5f5;
+  }
+  .cierre-falto-sello {
+    position: absolute; top: 10px; right: 12px; transform: rotate(8deg);
+    padding: 1px 8px; border: 3px double #c62828; border-radius: 6px;
+    color: #c62828; font-weight: 900; font-size: 0.75rem; letter-spacing: 1px;
+  }
+  .cierre-falto-gente { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 1.1rem; }
+  .cierre-falto-gente b { font-size: 0.9rem; color: #b71c1c; }
   .cierre-nota-error { background: #ffebee; color: #b71c1c; }
   .cierre-nota-ok { background: #e8f5e9; color: #1b5e20; }
 
