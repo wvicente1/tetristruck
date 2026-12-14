@@ -8,6 +8,7 @@
 
 import {
   ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
+  empezarNuevoEvento,
 } from './evento-en-curso.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
@@ -279,7 +280,8 @@ function dibujarCierreHecho() {
     <section class="tarjeta cierre-tarjeta">
       <h2>📦 Vuelve a bodega</h2>
       <ul class="cierre-lista">${filasBodega}</ul>
-    </section>`;
+    </section>
+    <button class="boton cierre-nuevo" data-accion="nuevo">Empezar nuevo evento</button>`;
 }
 
 function dibujar() {
@@ -305,6 +307,10 @@ export function mostrar(contenedor) {
   raiz = document.createElement('div');
   raiz.addEventListener('click', (clic) => {
     if (clic.target.closest('[data-accion="cerrar"]')) cerrarEvento();
+    if (clic.target.closest('[data-accion="nuevo"]')) {
+      empezarNuevoEvento();
+      location.hash = '#caja';  // la Caja pide el sencillo del evento nuevo
+    }
   });
   raiz.addEventListener('input', (escritura) => {
     if (escritura.target.id === 'cierre-contado') actualizarDiferencia();
@@ -349,6 +355,7 @@ const ESTILOS = `
   .cierre-conteo-campo input { width: 100%; min-width: 0; }
   .cierre-merma { grid-column: 1 / -1; color: var(--color-texto-suave); }
   .cierre-merma-si { color: #b71c1c; font-weight: 600; }
+  .cierre-nuevo { width: 100%; margin-bottom: var(--espacio); }
   .cierre-ok { background: #e8f5e9; color: #1b5e20; }
   .cierre-aviso { background: #fff8d6; color: #7a5a00; }
   .cierre-error { background: #ffebee; color: #b71c1c; }

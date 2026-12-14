@@ -263,6 +263,22 @@ export const ventas = [];
 // Caja del evento: sencillo con que se partió y si el evento ya se cerró.
 export const cajaEvento = { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null };
 
+// Historial: cada evento cerrado entra aquí (después lo leerá Vicente en Reportes).
+export const cierres = [];
+
+// Deja todo listo para un evento nuevo: guarda el cierre en el historial, borra las
+// ventas y la caja, y vuelve a cargar el stock de prueba.
+// En la app real, el evento nuevo vendrá del Calendario y la carga de Inventario.
+export function empezarNuevoEvento() {
+  if (cajaEvento.cierre) cierres.push(cajaEvento.cierre);
+  ventas.length = 0;
+  Object.assign(cajaEvento, { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null });
+  for (const [insumoId, cantidad] of Object.entries(stockInicial)) {
+    stock[insumoId].cantidad = cantidad;
+  }
+  evento.id = `evento-prueba-${cierres.length + 1}`;
+}
+
 // 9990 → "$9.990"
 export function formatoPesos(monto) {
   const signo = monto < 0 ? '-' : '';

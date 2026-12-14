@@ -10,6 +10,7 @@
 import { dibujoProducto } from './caja-dibujos.js';
 import {
   stock, productos, evento, descontarPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
+  empezarNuevoEvento,
 } from './evento-en-curso.js';
 
 // ---------- Estado de la pantalla ----------
@@ -131,6 +132,10 @@ function alHacerClic(clic) {
   if (accion === 'cobrar') cobrar(id);
   if (accion === 'iniciar') iniciarEvento();
   if (accion === 'verificar') verificarTransferencia(Number(id));
+  if (accion === 'nuevo-evento') {
+    empezarNuevoEvento();
+    pedido = {};
+  }
   dibujar();
 }
 
@@ -237,7 +242,10 @@ function dibujarEventoCerrado() {
     <section class="tarjeta caja-pedido">
       <h2>✅ Evento cerrado</h2>
       <p>Ya no se pueden registrar ventas en este evento.</p>
-      <a class="boton" href="#cierre">Ver resumen del cierre</a>
+      <div class="caja-acciones">
+        <a class="boton boton-secundario" href="#cierre">Ver resumen del cierre</a>
+        <button class="boton" data-accion="nuevo-evento">Empezar nuevo evento</button>
+      </div>
     </section>`;
 }
 
@@ -306,6 +314,7 @@ export function mostrar(contenedor) {
   // Se dibuja dentro de un div propio: así el "clic" no queda pegado al <main>
   // cuando se cambia de pestaña.
   contenedor.innerHTML = `<style>${ESTILOS}</style>`;
+  mensaje = '';  // el aviso de la última venta no se repite al volver a la pestaña
   raiz = document.createElement('div');
   raiz.addEventListener('click', alHacerClic);
   contenedor.appendChild(raiz);
@@ -365,6 +374,7 @@ const ESTILOS = `
     background: #e8f5e9; color: #1b5e20; font-weight: 600; font-size: 0.9rem;
   }
   .caja-evento a { color: var(--color-principal-oscuro); }
+  .caja-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .caja-campo { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
   .caja-campo input {
     min-height: 48px; padding: 0 12px; border: 1px solid var(--color-borde); border-radius: var(--radio);
