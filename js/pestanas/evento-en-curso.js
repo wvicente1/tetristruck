@@ -271,6 +271,12 @@ export const ventas = [];
 // Caja del evento: sencillo con que se partió y si el evento ya se cerró.
 export const cajaEvento = { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null };
 
+// Demanda que no se pudo atender (la usa Vicente para corregir la sugerencia de carga):
+// - noAtendidos: cada vez que se tocó un producto agotado: { eventoId, productoId, hora }
+// - agotamientos: a qué hora se agotó cada producto: { productoId: hora }
+export const noAtendidos = [];
+export const agotamientos = {};
+
 // Historial: cada evento cerrado entra aquí (después lo leerá Vicente en Reportes).
 export const cierres = [];
 
@@ -280,6 +286,8 @@ export const cierres = [];
 export function empezarNuevoEvento() {
   if (cajaEvento.cierre) cierres.push(cajaEvento.cierre);
   ventas.length = 0;
+  noAtendidos.length = 0;
+  for (const productoId of Object.keys(agotamientos)) delete agotamientos[productoId];
   Object.assign(cajaEvento, { iniciado: false, sencilloInicial: 0, cerrado: false, cierre: null });
   for (const [insumoId, cantidad] of Object.entries(stockInicial)) {
     stock[insumoId].cantidad = cantidad;

@@ -8,7 +8,7 @@
 
 import {
   ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
-  empezarNuevoEvento,
+  empezarNuevoEvento, noAtendidos, agotamientos,
 } from './evento-en-curso.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
@@ -168,6 +168,8 @@ function cerrarEvento() {
     costoMermas,
     ganancia,
     vuelveABodega,
+    noAtendidos: [...noAtendidos],        // para la sugerencia de carga de Vicente
+    agotamientos: { ...agotamientos },
   };
   console.log('Cierre guardado (en memoria):', cajaEvento.cierre);
   dibujar();
@@ -312,6 +314,29 @@ function barrasMerma(mermas) {
   }).join('')}</ul>`;
 }
 
+// Productos que se agotaron o que la gente pidió y no había. Sirve para cargar más la próxima vez.
+function dibujarDemandaNoAtendida(c) {
+  const productosAfectados = new Set([...Object.keys(c.agotamientos), ...c.noAtendidos.map((r) => r.productoId)]);
+  if (productosAfectados.size === 0) {
+    return '<p class="cierre-nota cierre-nota-ok">🎉 No se agotó nada: alcanzó para todos.</p>';
+  }
+  const filas = [...productosAfectados].map((productoId) => {
+    const producto = productos.find((p) => p.id === productoId);
+    const pedidos = c.noAtendidos.filter((r) => r.productoId === productoId).length;
+    const hora = c.agotamientos[productoId]
+      ? `se agotó a las ${new Date(c.agotamientos[productoId]).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}`
+      : '';
+    return `
+      <li class="cierre-fila">
+        <span>⛔ ${producto.nombre} <small class="texto-suave">${hora}</small></span>
+        <strong>${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} sin atender</strong>
+      </li>`;
+  }).join('');
+  return `
+    <ul class="cierre-lista">${filas}</ul>
+    <p class="texto-suave">💡 La sugerencia de carga usará esto para que la próxima vez alcance.</p>`;
+}
+
 function dibujarCierreHecho() {
   const c = cajaEvento.cierre;
   const { clase, texto } = textoDiferencia(c.diferencia);
@@ -345,6 +370,10 @@ function dibujarCierreHecho() {
     <section class="tarjeta cierre-tarjeta">
       <h2>🗑️ ¿Dónde se perdió dinero?</h2>
       ${barrasMerma(c.mermas)}
+    </section>
+    <section class="tarjeta cierre-tarjeta">
+      <h2>🙋 ¿Qué faltó?</h2>
+      ${dibujarDemandaNoAtendida(c)}
     </section>
     <section class="tarjeta cierre-tarjeta">
       <h2>📦 Vuelve a bodega</h2>

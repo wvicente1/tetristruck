@@ -10,6 +10,7 @@
 import { dibujoProducto } from './caja-dibujos.js';
 import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
+  noAtendidos, agotamientos,
   empezarNuevoEvento,
 } from './evento-en-curso.js';
 
@@ -19,6 +20,7 @@ let pedido = {};                   // pedido actual: { productoId: cantidad }
 const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
+let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
 // ---------- Cálculos ----------
@@ -50,13 +52,41 @@ function consumoDelPedido() {
   return consumo;
 }
 
+// Cuántas unidades más se pueden hacer de este producto con lo que queda en el camión.
+// Manda el insumo que alcanza para menos (si no hay palta, no hay completo).
+// Con descontarPedido = true, también resta lo que ya está en el pedido actual.
+function unidadesPosibles(producto, descontarPedido = true) {
+  const consumo = descontarPedido ? consumoDelPedido() : {};
+  return Math.min(...producto.insumos.map((insumo) => {
+    const queda = stock[insumo.insumoId].cantidad - (consumo[insumo.insumoId] ?? 0);
+    return Math.floor(queda / insumo.cantidad);
+  }));
+}
+
 // ¿Alcanza el stock para agregar una unidad más de este producto al pedido?
 function alcanzaParaUnaMas(producto) {
-  const consumo = consumoDelPedido();
-  return producto.insumos.every((insumo) => {
-    const queda = stock[insumo.insumoId].cantidad - (consumo[insumo.insumoId] ?? 0);
-    return queda >= insumo.cantidad;
-  });
+  return unidadesPosibles(producto) >= 1;
+}
+
+// Desde cuántas unidades se avisa "quedan pocos".
+const AVISO_QUEDAN_POCOS = 5;
+
+function noAtendidosDe(productoId) {
+  return noAtendidos.filter((registro) => registro.productoId === productoId).length;
+}
+
+function horaCorta(fechaIso) {
+  return new Date(fechaIso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+}
+
+// Después de cada venta: anota la hora en que se agotó cada producto (solo la primera vez).
+function registrarAgotamientos() {
+  const ahora = new Date().toISOString();
+  for (const { productoId } of evento.productos) {
+    if (!agotamientos[productoId] && unidadesPosibles(buscarProducto(productoId), false) <= 0) {
+      agotamientos[productoId] = ahora;
+    }
+  }
 }
 
 // El medio más usado queda destacado (si hay empate, gana el primero: efectivo).
@@ -94,6 +124,7 @@ function cobrar(medioPago) {
   for (const item of items) {
     descontarPorReceta(buscarProducto(item.productoId), item.cantidad);
   }
+  registrarAgotamientos();
 
   const venta = {
     eventoId: evento.id,
@@ -131,7 +162,30 @@ function anularTransferencia(indice) {
   for (const item of venta.items) {
     devolverPorReceta(buscarProducto(item.productoId), item.cantidad);
   }
+  // Si con lo devuelto un producto vuelve a alcanzar, deja de estar agotado.
+  for (const productoId of Object.keys(agotamientos)) {
+    if (unidadesPosibles(buscarProducto(productoId), false) > 0) delete agotamientos[productoId];
+  }
   mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. Los productos volvieron al stock.`;
+}
+
+// Tocaron un producto agotado: no se vende, pero se anota como pedido no atendido.
+function registrarNoAtendido(productoId) {
+  noAtendidos.push({ eventoId: evento.id, productoId, hora: new Date().toISOString() });
+  const producto = buscarProducto(productoId);
+  avisoFlotante = `🙋 ${producto.nombre} agotado · anotado como pedido no atendido (${noAtendidosDe(productoId)})`;
+}
+
+// Aviso que aparece un momento abajo de la pantalla, donde está mirando el cajero.
+function mostrarAvisoFlotante() {
+  if (!avisoFlotante) return;
+  const aviso = document.createElement('p');
+  aviso.className = 'caja-flotante';
+  aviso.setAttribute('role', 'status');
+  aviso.textContent = avisoFlotante;
+  raiz.appendChild(aviso);
+  avisoFlotante = '';
+  setTimeout(() => aviso.remove(), 2500);
 }
 
 function alHacerClic(clic) {
@@ -145,6 +199,7 @@ function alHacerClic(clic) {
   }
   mensaje = '';
   if (accion === 'agregar') agregar(id);
+  if (accion === 'no-atendido') registrarNoAtendido(id);
   if (accion === 'quitar') quitar(id);
   if (accion === 'vaciar') pedido = {};
   if (accion === 'elegir-medio') medioElegido = id;
@@ -157,6 +212,7 @@ function alHacerClic(clic) {
     pedido = {};
   }
   dibujar();
+  mostrarAvisoFlotante();
 }
 
 // ---------- Pantalla ----------
@@ -176,17 +232,43 @@ function imagenDe(producto) {
   return dibujoProducto(producto.id) ?? categoria?.emoji ?? '🍽️';
 }
 
+// Un producto agotado se puede tocar igual: así se anota el pedido no atendido.
 function dibujarBotonProducto({ productoId, precio }) {
   const producto = buscarProducto(productoId);
-  const hay = alcanzaParaUnaMas(producto);
+  const quedan = unidadesPosibles(producto);
+  const agotado = quedan <= 0;
   const enPedido = pedido[productoId] ?? 0;
+  const sinAtender = noAtendidosDe(productoId);
+  let etiqueta = '';
+  if (agotado && sinAtender > 0) etiqueta = `<span class="caja-quedan caja-quedan-agotado">🙋 ${sinAtender} sin atender</span>`;
+  else if (!agotado && quedan <= AVISO_QUEDAN_POCOS) etiqueta = `<span class="caja-quedan">⚠️ Quedan ${quedan}</span>`;
   return `
-    <button class="caja-producto" data-accion="agregar" data-id="${productoId}" ${hay ? '' : 'disabled'}>
+    <button class="caja-producto ${agotado ? 'caja-agotado' : ''}" data-accion="${agotado ? 'no-atendido' : 'agregar'}"
+      data-id="${productoId}">
       <span class="caja-emoji" aria-hidden="true">${imagenDe(producto)}</span>
       <span class="caja-nombre">${producto.nombre}</span>
-      <strong class="caja-precio">${hay ? formatoPesos(precio) : 'Agotado'}</strong>
+      <strong class="caja-precio">${agotado ? 'Agotado' : formatoPesos(precio)}</strong>
+      ${etiqueta}
       ${enPedido ? `<span class="caja-contador">${enPedido}</span>` : ''}
     </button>`;
+}
+
+// Arriba de los productos: qué se está acabando y qué ya se acabó (sin contar el pedido actual).
+function dibujarAlertaStock() {
+  const pocos = [];
+  const agotados = [];
+  for (const { productoId } of evento.productos) {
+    const producto = buscarProducto(productoId);
+    const quedan = unidadesPosibles(producto, false);
+    if (quedan <= 0) agotados.push(`${producto.nombre}${agotamientos[productoId] ? ` (${horaCorta(agotamientos[productoId])})` : ''}`);
+    else if (quedan <= AVISO_QUEDAN_POCOS) pocos.push(`${producto.nombre} (${quedan})`);
+  }
+  if (pocos.length === 0 && agotados.length === 0) return '';
+  return `
+    <section class="caja-stock-alerta" role="status">
+      ${pocos.length ? `<p><strong>⚠️ Quedan pocos:</strong> ${pocos.join(', ')}</p>` : ''}
+      ${agotados.length ? `<p><strong>⛔ Agotados:</strong> ${agotados.join(', ')}</p>` : ''}
+    </section>`;
 }
 
 // Las categorías sin productos en el evento no se muestran.
@@ -323,6 +405,7 @@ function dibujar() {
   raiz.innerHTML = `
     ${dibujarEncabezadoEvento()}
     ${dibujarTransferenciasPendientes()}
+    ${dibujarAlertaStock()}
     ${CATEGORIAS.map(dibujarCategoria).join('')}
     ${dibujarBarraTotal()}
     <section class="tarjeta caja-pedido" id="caja-pedido">
@@ -377,8 +460,26 @@ const ESTILOS = `
   .caja-emoji svg { display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.15)); }
   .caja-nombre { font-weight: 600; line-height: 1.25; }
   .caja-precio { margin-top: auto; color: var(--color-principal-oscuro); }
-  .caja-producto:disabled { filter: grayscale(1); opacity: 0.55; cursor: not-allowed; }
-  .caja-producto:disabled .caja-precio { color: var(--color-texto-suave); }
+  /* Agotado: se ve gris pero se puede tocar (anota el pedido no atendido) */
+  .caja-agotado { background: #f1f1f1; border-color: var(--color-borde); }
+  .caja-agotado .caja-emoji, .caja-agotado .caja-nombre { filter: grayscale(1); opacity: 0.5; }
+  .caja-agotado .caja-precio { color: var(--color-texto-suave); }
+  .caja-quedan {
+    align-self: stretch; margin-top: 4px; padding: 2px 6px; border-radius: 6px;
+    background: #fff3cd; color: #7a5a00; font-size: 0.75rem; font-weight: 700; text-align: center;
+  }
+  .caja-quedan-agotado { background: #ffebee; color: #b71c1c; }
+  .caja-stock-alerta {
+    margin-bottom: var(--espacio); padding: 10px 14px; border-radius: var(--radio);
+    border-left: 5px solid #f2a600; background: #fff8e1; font-size: 0.9rem;
+  }
+  .caja-stock-alerta p { margin: 2px 0; }
+  .caja-flotante {
+    position: fixed; left: 50%; bottom: 90px; z-index: 5; transform: translateX(-50%);
+    max-width: 90vw; margin: 0; padding: 10px 16px; border-radius: 999px;
+    background: var(--color-texto); color: #fff; font-weight: 600; text-align: center;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+  }
   .caja-pagos .boton:disabled, .caja-mini:disabled { opacity: 0.5; cursor: not-allowed; }
   .caja-contador {
     position: absolute; top: 8px; right: 8px; min-width: 28px; height: 28px; padding: 0 6px;
