@@ -41,11 +41,13 @@ Colecciones de Firestore previstas: negocio, productos y recetas, insumos, event
 
 | Persona | Archivos |
 | --- | --- |
-| Persona 1 (Vicente) | `index.html`, `manifest.json`, `sw.js`, `css/estilos.css`, `js/app.js`, `js/firebase.js`, `js/datos.js`, `js/logica/stock.js`, pestañas `menu.js`, `inventario.js`, `ajustes.js` |
-| Persona 2 | pestañas `inicio.js`, `calendario.js`, `reportes.js`, `js/logica/newsvendor.js`, `datos-simulados/` |
-| Persona 3 | pestañas `caja.js`, `cocina.js`, `cierre.js`, `js/logica/mermas.js` |
+| Persona 1 (Simon) | `manifest.json`, `sw.js`, `js/firebase.js`, `js/logica/stock.js`, pestañas `menu.js`, `inventario.js`, `ajustes.js` |
+| Persona 2 (Vicente) | pestañas `inicio.js`, `calendario.js`, `reportes.js`, `js/logica/newsvendor.js`, `datos-simulados/` y los **archivos compartidos** |
+| Persona 3 (Matias) | pestañas `caja.js`, `cocina.js`, `cierre.js`, `js/logica/mermas.js` |
 
-Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/datos.js`) los cambia Persona 1. **Si una tarea necesita tocar un archivo de otra persona o uno compartido, avisarle al usuario antes** para que lo coordine con el equipo, y hacerlo en un Pull Request chico y aparte.
+Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/datos.js`) los cambia **Vicente (Persona 2)**. **Si una tarea necesita tocar un archivo de otra persona o uno compartido, avisarle al usuario antes** para que lo coordine con el equipo, y hacerlo en un Pull Request chico y aparte.
+
+*Decisión del 14-12-2026:* **cambio de reparto.** Vicente pasa de Persona 1 a Persona 2 y conserva los archivos compartidos; Simon toma Persona 1 y Matias Persona 3. Los roles y sus archivos no cambiaron, solo quién los tiene.
 
 ### Comandos
 
@@ -59,6 +61,12 @@ Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/dato
 3. **Si alcanza:** pantalla para el cliente, menú QR, aviso por WhatsApp.
 
 No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el equipo lo pida.
+
+### Estado del proyecto
+
+- **Fase 0, base común (terminada el 14-12-2026, en `main`):** estructura de carpetas, `index.html` con navegación entre las 8 pestañas (barra lateral izquierda, íconos SVG minimalistas, naranjo como color principal), estilos comunes (`.tarjeta`, `.boton`, `.boton-secundario`) y esqueletos de todas las pestañas. Cada pestaña exporta `mostrar(contenedor)`; `js/app.js` la llama al navegar. Cierre de evento no tiene botón en la barra: se abre con `#cierre`.
+- **Pendiente de la base (Persona 1):** íconos PNG en `manifest.json` para poder instalar la app, activar `sw.js` y conectar Firebase (`js/firebase.js`).
+- **Funcionalidades de prioridad 1:** ninguna empezada todavía.
 
 ## 4. Reglas de dominio
 
@@ -126,7 +134,7 @@ Mantener este cálculo en funciones puras y separadas de la interfaz, para poder
 
 ## 7. Git y GitHub
 
-Vicente es nuevo en GitHub y **3 personas programan en paralelo**, cada una en su propia funcionalidad. Claude debe:
+El equipo es nuevo en GitHub y **3 personas programan en paralelo** (Simon, Vicente y Matias), cada una en su propia funcionalidad. Claude debe:
 
 - **Explicar cada paso de git** (qué hace el comando y por qué) antes de ejecutarlo.
 - Trabajar en **una rama por funcionalidad** (p. ej. `caja-venta-rapida`, `cierre-evento`), nunca directo en `main`.
