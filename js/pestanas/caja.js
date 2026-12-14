@@ -272,7 +272,7 @@ function dibujarEncabezadoEvento() {
   return `
     <div class="caja-evento">
       <span>🟢 ${evento.tipo} en curso · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
-      <a href="#cierre">Cerrar evento</a>
+      <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
     </div>`;
 }
 
@@ -373,7 +373,11 @@ const ESTILOS = `
     margin-bottom: var(--espacio); padding: 10px 14px; border-radius: var(--radio);
     background: #e8f5e9; color: #1b5e20; font-weight: 600; font-size: 0.9rem;
   }
-  .caja-evento a { color: var(--color-principal-oscuro); }
+  .caja-boton-rojo {
+    display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: var(--radio);
+    background: #c62828; color: #fff; font-weight: 700; text-decoration: none;
+  }
+  .caja-boton-rojo:active { background: #8e1b1b; }
   .caja-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .caja-campo { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
   .caja-campo input {

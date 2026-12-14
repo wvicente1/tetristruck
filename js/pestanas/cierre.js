@@ -230,7 +230,7 @@ function dibujarCuadratura(resumen) {
         <input id="cierre-contado" type="number" inputmode="numeric" min="0" step="10" placeholder="Ej: ${resumen.efectivoEsperado}">
       </label>
       <p id="cierre-diferencia" class="cierre-diferencia">Cuenta los billetes y monedas de la caja.</p>
-      <button class="boton" data-accion="cerrar">Cerrar evento</button>
+      <button class="boton cierre-rojo" data-accion="cerrar">■ Cerrar evento</button>
     </section>`;
 }
 
@@ -356,6 +356,8 @@ const ESTILOS = `
   .cierre-merma { grid-column: 1 / -1; color: var(--color-texto-suave); }
   .cierre-merma-si { color: #b71c1c; font-weight: 600; }
   .cierre-nuevo { width: 100%; margin-bottom: var(--espacio); }
+  .cierre-rojo { width: 100%; background: #c62828; }
+  .cierre-rojo:active { background: #8e1b1b; }
   .cierre-ok { background: #e8f5e9; color: #1b5e20; }
   .cierre-aviso { background: #fff8d6; color: #7a5a00; }
   .cierre-error { background: #ffebee; color: #b71c1c; }
