@@ -86,7 +86,15 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
    - ¿Qué hace si no alcanza el stock de un insumo: descuenta igual (queda negativo) o avisa?
 2. **Recetas y productos** (Simon): `{ id, nombre, precioBase, insumos: [{ insumoId, cantidad }] }`.
 3. **Evento: productos y precios del evento** (Vicente): `{ id, tipo, productos: [{ productoId, precio }] }`. Caja cobra `precio`, no `precioBase`.
-4. **Ventas** (Matias guarda, Vicente usa): `{ eventoId, hora, items: [{ productoId, cantidad, precio }], total, medioPago }`, con `medioPago` = `"efectivo"`, `"tarjeta"` o `"transferencia"`. Pedidos no atendidos y hora de agotamiento: se proponen más adelante, en la rama de la alerta de agotamiento.
+4. **Ventas** (Matias guarda, Vicente usa): `{ eventoId, hora, numero, canal, nombre, telefono, retiro, items: [{ productoId, cantidad, precio }], total, medioPago, pagado, verificada, anulada }`. *(Campos agregados el 14-12-2026, Matias de acuerdo.)*
+   - `medioPago` = `"efectivo"`, `"tarjeta"` o `"transferencia"`; queda `null` mientras un pedido de WhatsApp está por pagar (`pagado: false`).
+   - `numero`: número del pedido dentro del evento (parte en 1). `nombre`: nombre del cliente, **obligatorio**.
+   - `canal` = `"ventanilla"` o `"whatsapp"`. `telefono` y `retiro` (hora `"13:30"`, o `null` = lo antes posible) solo en WhatsApp.
+   - `verificada`: la transferencia llegó. `anulada`: la transferencia no llegó o el cliente no vino; no se suma.
+5. **Demanda no atendida por evento** (Matias guarda, Vicente usa en `newsvendor.js`):
+   - `noAtendidos`: `[{ eventoId, productoId, hora }]`, uno por cada vez que en Caja se tocó un producto agotado.
+   - `agotamientos`: `{ productoId: hora }`, la hora en que se agotó cada producto.
+6. **Productos e insumos** (Simon): producto con `categoria`; insumo con `costo` (por unidad), `clave` (se cuenta al cierre), `destino` (`"bota"` o `"proximo"`) y `duraDias` opcional. Función de prueba `devolverPorReceta(producto, cantidad)` para anular ventas.
 
 ### Comandos
 
