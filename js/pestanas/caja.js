@@ -9,7 +9,7 @@
 
 import { dibujoProducto } from './caja-dibujos.js';
 import {
-  stock, productos, evento, descontarPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
+  stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
   empezarNuevoEvento,
 } from './evento-en-curso.js';
 
@@ -123,6 +123,17 @@ function verificarTransferencia(indice) {
   ventas[indice].verificada = true;
 }
 
+// La transferencia no llegó: se anula la venta y los insumos vuelven al camión.
+function anularTransferencia(indice) {
+  const venta = ventas[indice];
+  if (!confirm(`¿Anular la venta de ${formatoPesos(venta.total)}? La transferencia no llegó.`)) return;
+  venta.anulada = true;
+  for (const item of venta.items) {
+    devolverPorReceta(buscarProducto(item.productoId), item.cantidad);
+  }
+  mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. Los productos volvieron al stock.`;
+}
+
 function alHacerClic(clic) {
   const boton = clic.target.closest('button[data-accion]');
   if (!boton) return;
@@ -140,6 +151,7 @@ function alHacerClic(clic) {
   if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
   if (accion === 'verificar') verificarTransferencia(Number(id));
+  if (accion === 'anular') anularTransferencia(Number(id));
   if (accion === 'nuevo-evento') {
     empezarNuevoEvento();
     pedido = {};
@@ -269,12 +281,13 @@ function dibujarEventoCerrado() {
 function dibujarTransferenciasPendientes() {
   const pendientes = ventas
     .map((venta, indice) => ({ venta, indice }))
-    .filter(({ venta }) => venta.medioPago === 'transferencia' && !venta.verificada);
+    .filter(({ venta }) => venta.medioPago === 'transferencia' && !venta.verificada && !venta.anulada);
   if (pendientes.length === 0) return '';
   const filas = pendientes.map(({ venta, indice }) => `
     <li class="caja-linea">
       <span>${formatoPesos(venta.total)} · ${new Date(venta.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
       <button class="boton boton-secundario" data-accion="verificar" data-id="${indice}">Llegó ✓</button>
+      <button class="boton caja-no-llego" data-accion="anular" data-id="${indice}">No llegó ✕</button>
     </li>`).join('');
   return `
     <section class="tarjeta caja-alerta">
@@ -386,7 +399,10 @@ const ESTILOS = `
 
   .caja-pedido { border-top: 4px solid var(--color-principal); }
   .caja-alerta { border-top: 4px solid #1d4f8a; background: #f3f8ff; }
-  .caja-alerta .caja-linea span:first-child { flex: 1; }
+  .caja-alerta .caja-linea span:first-child { flex: 1 1 100%; }
+  .caja-alerta .caja-linea .boton { flex: 1; padding: 0 10px; }
+  .caja-no-llego { background: #ffebee; color: #b71c1c; }
+  .caja-no-llego:active { background: #ffcdd2; }
   .caja-evento {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
     margin-bottom: var(--espacio); padding: 10px 14px; border-radius: var(--radio);

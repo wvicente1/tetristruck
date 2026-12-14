@@ -11,6 +11,7 @@
 export function consumoPorVentas(ventas, productos) {
   const consumo = {};
   for (const venta of ventas) {
+    if (venta.anulada) continue;  // venta anulada: sus insumos volvieron al stock
     for (const item of venta.items) {
       const producto = productos.find((p) => p.id === item.productoId);
       for (const insumo of producto.insumos) {

@@ -26,7 +26,18 @@ export function resumenPagos(listaVentas, sencilloInicial) {
   const totales = { efectivo: 0, tarjeta: 0, transferencia: 0 };
   const cantidad = { efectivo: 0, tarjeta: 0, transferencia: 0 };
   let transferenciasPendientes = 0;
+  let anuladas = 0;
+  let totalAnulado = 0;
+  const validas = [];
   for (const venta of listaVentas) {
+    if (venta.anulada) {           // transferencia que no llegó: no cuenta
+      anuladas += 1;
+      totalAnulado += venta.total;
+      continue;
+    }
+    validas.push(venta);
+  }
+  for (const venta of validas) {
     totales[venta.medioPago] += venta.total;
     cantidad[venta.medioPago] += 1;
     if (venta.medioPago === 'transferencia' && !venta.verificada) transferenciasPendientes += venta.total;
@@ -35,7 +46,9 @@ export function resumenPagos(listaVentas, sencilloInicial) {
     totales,
     cantidad,
     totalVendido: totales.efectivo + totales.tarjeta + totales.transferencia,
-    numeroVentas: listaVentas.length,
+    numeroVentas: validas.length,
+    anuladas,
+    totalAnulado,
     efectivoEsperado: sencilloInicial + totales.efectivo,
     transferenciasPendientes,
   };
@@ -177,8 +190,12 @@ function dibujarResumen(resumen) {
   return `
     <section class="tarjeta cierre-tarjeta">
       <h2>📊 Ventas del evento</h2>
-      <p class="cierre-grande">${formatoPesos(resumen.totalVendido)} <small class="texto-suave">en ${resumen.numeroVentas} ventas</small></p>
+      <p class="cierre-grande">${formatoPesos(resumen.totalVendido)} <small class="texto-suave">en ${resumen.numeroVentas} ${resumen.numeroVentas === 1 ? 'venta' : 'ventas'}</small></p>
       <ul class="cierre-lista">${Object.keys(MEDIOS_PAGO).map((medio) => filaMedio(medio, resumen)).join('')}</ul>
+      ${resumen.anuladas > 0
+        ? `<p class="cierre-pendiente">❌ ${resumen.anuladas} ${resumen.anuladas === 1 ? 'venta anulada' : 'ventas anuladas'}
+            (${formatoPesos(resumen.totalAnulado)}) por transferencias que no llegaron. No se suman.</p>`
+        : ''}
       <p class="texto-suave">Compara el total de tarjeta con el cierre de tu terminal (Redcompra, SumUp, etc.).</p>
     </section>`;
 }
