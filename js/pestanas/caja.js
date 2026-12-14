@@ -4,190 +4,22 @@
 // Venta rápida: el cajero toca productos, ve el total y cobra con un solo toque
 // en el medio de pago. Al cobrar se descuentan los insumos según la receta.
 //
-// Firebase todavía no está conectado: todo usa los datos de prueba de abajo y las
-// ventas se guardan solo en memoria (se pierden al recargar la página).
+// Antes de vender se inicia el evento con el sencillo (plata para dar vuelto).
+// Los datos del evento, el stock y las ventas están en evento-en-curso.js (los comparte con Cierre).
 
 import { dibujoProducto } from './caja-dibujos.js';
+import {
+  stock, productos, evento, descontarPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
+} from './evento-en-curso.js';
 
-// ---------- Datos de prueba (después vendrán de Firestore) ----------
+// ---------- Estado de la pantalla ----------
 
-// Insumos cargados al camión para el evento (stock inicial).
-const stock = {
-  panCompleto: { nombre: 'Pan de completo', unidad: 'unid.', cantidad: 30 },
-  vienesa: { nombre: 'Vienesa', unidad: 'unid.', cantidad: 30 },
-  panFrica: { nombre: 'Pan frica', unidad: 'unid.', cantidad: 40 },
-  jamon: { nombre: 'Jamón laminado', unidad: 'lámina', cantidad: 30 },
-  porotosVerdes: { nombre: 'Porotos verdes', unidad: 'g', cantidad: 800 },
-  ajiVerde: { nombre: 'Ají verde', unidad: 'g', cantidad: 200 },
-  carne: { nombre: 'Carne churrasco', unidad: 'g', cantidad: 1800 },
-  palta: { nombre: 'Palta', unidad: 'g', cantidad: 1500 },
-  tomate: { nombre: 'Tomate', unidad: 'g', cantidad: 1200 },
-  mayonesa: { nombre: 'Mayonesa', unidad: 'g', cantidad: 800 },
-  papas: { nombre: 'Papas', unidad: 'g', cantidad: 4000 },
-  panHamburguesa: { nombre: 'Pan de hamburguesa', unidad: 'unid.', cantidad: 20 },
-  hamburguesa: { nombre: 'Hamburguesa (carne)', unidad: 'unid.', cantidad: 20 },
-  queso: { nombre: 'Queso laminado', unidad: 'lámina', cantidad: 50 },
-  lechuga: { nombre: 'Lechuga', unidad: 'g', cantidad: 600 },
-  frambuesa: { nombre: 'Frambuesa', unidad: 'g', cantidad: 1500 },
-  frutilla: { nombre: 'Frutilla', unidad: 'g', cantidad: 2000 },
-  naranja: { nombre: 'Naranja', unidad: 'g', cantidad: 3000 },
-  mango: { nombre: 'Mango', unidad: 'g', cantidad: 1500 },
-  pina: { nombre: 'Piña', unidad: 'g', cantidad: 1500 },
-  azucar: { nombre: 'Azúcar', unidad: 'g', cantidad: 1000 },
-  vaso: { nombre: 'Vaso de jugo', unidad: 'unid.', cantidad: 50 },
-  bolsaTe: { nombre: 'Bolsita de té', unidad: 'unid.', cantidad: 30 },
-  cafe: { nombre: 'Café instantáneo', unidad: 'g', cantidad: 100 },
-  vasoCaliente: { nombre: 'Vaso para bebida caliente', unidad: 'unid.', cantidad: 40 },
-};
-
-// Bebidas envasadas (lata o botella): cada una es un producto con su propio stock.
-// Kem tiene pocas unidades a propósito, para ver cómo se agota.
-const BEBIDAS_ENVASADAS = [
-  { id: 'coca', nombre: 'Coca-Cola', unidades: 24, precioBase: 1200, precio: 1500 },
-  { id: 'coca-zero', nombre: 'Coca-Cola Zero', unidades: 12, precioBase: 1200, precio: 1500 },
-  { id: 'sprite', nombre: 'Sprite', unidades: 12, precioBase: 1200, precio: 1500 },
-  { id: 'sprite-zero', nombre: 'Sprite Zero', unidades: 6, precioBase: 1200, precio: 1500 },
-  { id: 'fanta', nombre: 'Fanta', unidades: 12, precioBase: 1200, precio: 1500 },
-  { id: 'kem', nombre: 'Kem', unidades: 3, precioBase: 1200, precio: 1500 },
-  { id: 'pap', nombre: 'Pap', unidades: 6, precioBase: 1200, precio: 1500 },
-  { id: 'agua-sin-gas', nombre: 'Agua Benedictino sin gas', unidades: 12, precioBase: 1000, precio: 1200 },
-  { id: 'agua-con-gas', nombre: 'Agua Benedictino con gas', unidades: 12, precioBase: 1000, precio: 1200 },
-  { id: 'red-bull', nombre: 'Red Bull', unidades: 8, precioBase: 2200, precio: 2500 },
-  { id: 'monster', nombre: 'Monster', unidades: 8, precioBase: 2500, precio: 2800 },
-];
-for (const bebida of BEBIDAS_ENVASADAS) {
-  stock[`envase-${bebida.id}`] = { nombre: bebida.nombre, unidad: 'unid.', cantidad: bebida.unidades };
-}
-
-// Jugo natural: 200 g de fruta + 15 g de azúcar + 1 vaso. La naranja lleva más fruta y sin azúcar.
-function recetaJugo(fruta, gramos = 200, azucar = 15) {
-  const insumos = [{ insumoId: fruta, cantidad: gramos }, { insumoId: 'vaso', cantidad: 1 }];
-  if (azucar > 0) insumos.push({ insumoId: 'azucar', cantidad: azucar });
-  return insumos;
-}
-
-// Recetas: cuánto de cada insumo lleva una unidad del producto.
-// "categoria" agrupa los botones en Caja (Comida, Papas, Bebidas, Jugos naturales).
-const productos = [
-  {
-    id: 'completo-italiano', categoria: 'Comida', nombre: 'Completo italiano', precioBase: 2500,
-    insumos: [
-      { insumoId: 'panCompleto', cantidad: 1 }, { insumoId: 'vienesa', cantidad: 1 },
-      { insumoId: 'palta', cantidad: 40 }, { insumoId: 'tomate', cantidad: 30 },
-      { insumoId: 'mayonesa', cantidad: 15 },
-    ],
-  },
-  {
-    id: 'churrasco-italiano', categoria: 'Comida', nombre: 'Churrasco italiano', precioBase: 5500,
-    insumos: [
-      { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'carne', cantidad: 120 },
-      { insumoId: 'palta', cantidad: 50 }, { insumoId: 'tomate', cantidad: 40 },
-      { insumoId: 'mayonesa', cantidad: 15 },
-    ],
-  },
-  {
-    id: 'hamburguesa', categoria: 'Comida', nombre: 'Hamburguesa', precioBase: 4500,
-    insumos: [
-      { insumoId: 'panHamburguesa', cantidad: 1 }, { insumoId: 'hamburguesa', cantidad: 1 },
-      { insumoId: 'queso', cantidad: 1 }, { insumoId: 'tomate', cantidad: 30 },
-      { insumoId: 'lechuga', cantidad: 20 }, { insumoId: 'mayonesa', cantidad: 15 },
-    ],
-  },
-  {
-    id: 'barros-jarpa', categoria: 'Comida', nombre: 'Barros Jarpa', precioBase: 4000,
-    insumos: [
-      { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'jamon', cantidad: 2 },
-      { insumoId: 'queso', cantidad: 2 },
-    ],
-  },
-  {
-    id: 'barros-luco', categoria: 'Comida', nombre: 'Barros Luco', precioBase: 5000,
-    insumos: [
-      { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'carne', cantidad: 120 },
-      { insumoId: 'queso', cantidad: 2 },
-    ],
-  },
-  {
-    id: 'chacarero', categoria: 'Comida', nombre: 'Chacarero', precioBase: 5500,
-    insumos: [
-      { insumoId: 'panFrica', cantidad: 1 }, { insumoId: 'carne', cantidad: 120 },
-      { insumoId: 'porotosVerdes', cantidad: 50 }, { insumoId: 'tomate', cantidad: 40 },
-      { insumoId: 'ajiVerde', cantidad: 10 }, { insumoId: 'mayonesa', cantidad: 15 },
-    ],
-  },
-  { id: 'papas-chicas', categoria: 'Papas', nombre: 'Papas fritas chicas', precioBase: 1500, insumos: [{ insumoId: 'papas', cantidad: 150 }] },
-  { id: 'papas-medianas', categoria: 'Papas', nombre: 'Papas fritas medianas', precioBase: 2000, insumos: [{ insumoId: 'papas', cantidad: 250 }] },
-  { id: 'papas-grandes', categoria: 'Papas', nombre: 'Papas fritas grandes', precioBase: 2800, insumos: [{ insumoId: 'papas', cantidad: 400 }] },
-  ...BEBIDAS_ENVASADAS.map((bebida) => ({
-    id: `bebida-${bebida.id}`, categoria: 'Bebidas', nombre: bebida.nombre, precioBase: bebida.precioBase,
-    insumos: [{ insumoId: `envase-${bebida.id}`, cantidad: 1 }],
-  })),
-  {
-    id: 'te', categoria: 'Bebidas', nombre: 'Té', precioBase: 800,
-    insumos: [{ insumoId: 'bolsaTe', cantidad: 1 }, { insumoId: 'vasoCaliente', cantidad: 1 }, { insumoId: 'azucar', cantidad: 10 }],
-  },
-  {
-    id: 'cafe', categoria: 'Bebidas', nombre: 'Café', precioBase: 1200,
-    insumos: [{ insumoId: 'cafe', cantidad: 3 }, { insumoId: 'vasoCaliente', cantidad: 1 }, { insumoId: 'azucar', cantidad: 10 }],
-  },
-  { id: 'jugo-frambuesa', categoria: 'Jugos naturales',nombre: 'Jugo de frambuesa', precioBase: 2500, insumos: recetaJugo('frambuesa') },
-  { id: 'jugo-frutilla', categoria: 'Jugos naturales',nombre: 'Jugo de frutilla', precioBase: 2500, insumos: recetaJugo('frutilla') },
-  { id: 'jugo-naranja', categoria: 'Jugos naturales',nombre: 'Jugo de naranja', precioBase: 2500, insumos: recetaJugo('naranja', 300, 0) },
-  { id: 'jugo-mango', categoria: 'Jugos naturales',nombre: 'Jugo de mango', precioBase: 2500, insumos: recetaJugo('mango') },
-  { id: 'jugo-pina', categoria: 'Jugos naturales',nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
-];
-
-// Evento en curso. Caja cobra el precio del evento, no el precio base.
-const evento = {
-  id: 'evento-prueba',
-  tipo: 'Feria',
-  productos: [
-    { productoId: 'completo-italiano', precio: 2800 },
-    { productoId: 'churrasco-italiano', precio: 5900 },
-    { productoId: 'hamburguesa', precio: 4900 },
-    { productoId: 'barros-jarpa', precio: 4400 },
-    { productoId: 'barros-luco', precio: 5400 },
-    { productoId: 'chacarero', precio: 5900 },
-    { productoId: 'papas-chicas', precio: 1500 },
-    { productoId: 'papas-medianas', precio: 2000 },
-    { productoId: 'papas-grandes', precio: 3000 },
-    ...BEBIDAS_ENVASADAS.map((bebida) => ({ productoId: `bebida-${bebida.id}`, precio: bebida.precio })),
-    { productoId: 'te', precio: 1000 },
-    { productoId: 'cafe', precio: 1500 },
-    { productoId: 'jugo-frambuesa', precio: 2800 },
-    { productoId: 'jugo-frutilla', precio: 2800 },
-    { productoId: 'jugo-naranja', precio: 2800 },
-    { productoId: 'jugo-mango', precio: 2800 },
-    { productoId: 'jugo-pina', precio: 2800 },
-  ],
-};
-
-// ---------- Versión de prueba de la función de Simon ----------
-// Cuando exista en js/logica/stock.js se borra esta y se importa la de Simon.
-// Recibe el producto completo (con su receta) y cuántas unidades se vendieron.
-function descontarPorReceta(producto, cantidad) {
-  for (const insumo of producto.insumos) {
-    const enStock = stock[insumo.insumoId];
-    enStock.cantidad = Math.max(0, enStock.cantidad - insumo.cantidad * cantidad);
-  }
-}
-
-// ---------- Estado de la caja ----------
-
-const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
-
-const ventas = [];                 // ventas registradas en este evento
 let pedido = {};                   // pedido actual: { productoId: cantidad }
 const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let mensaje = '';                  // aviso de "venta registrada"
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
 // ---------- Cálculos ----------
-
-// 9990 → "$9.990"
-function formatoPesos(monto) {
-  return '$' + Math.round(monto).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-}
 
 function buscarProducto(productoId) {
   return productos.find((p) => p.id === productoId);
@@ -262,12 +94,25 @@ function cobrar(medioPago) {
     items,
     total: totalPedido(),
     medioPago,
+    verificada: medioPago !== 'transferencia',  // las transferencias se verifican después
   };
   ventas.push(venta);
   usosMedioPago[medioPago] += 1;
   pedido = {};
   mensaje = `Venta registrada: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medioPago].toLowerCase()}.`;
   console.log('Venta guardada (en memoria):', venta);
+}
+
+// El sencillo se escribe en pesos; si queda vacío se parte con $0.
+function iniciarEvento() {
+  const campo = raiz.querySelector('#caja-sencillo');
+  cajaEvento.sencilloInicial = Math.max(0, Math.round(Number(campo.value) || 0));
+  cajaEvento.iniciado = true;
+  mensaje = `Evento iniciado con ${formatoPesos(cajaEvento.sencilloInicial)} de sencillo.`;
+}
+
+function verificarTransferencia(indice) {
+  ventas[indice].verificada = true;
 }
 
 function alHacerClic(clic) {
@@ -284,6 +129,8 @@ function alHacerClic(clic) {
   if (accion === 'quitar') quitar(id);
   if (accion === 'vaciar') pedido = {};
   if (accion === 'cobrar') cobrar(id);
+  if (accion === 'iniciar') iniciarEvento();
+  if (accion === 'verificar') verificarTransferencia(Number(id));
   dibujar();
 }
 
@@ -371,12 +218,73 @@ function dibujarStock() {
     </details>`;
 }
 
+// Antes de vender: anotar el sencillo con que parte la caja.
+function dibujarInicio() {
+  return `
+    <section class="tarjeta caja-pedido">
+      <h2>💵 Iniciar evento</h2>
+      <p class="texto-suave">${evento.tipo} · Anota cuánta plata hay en la caja para dar vuelto (sencillo).</p>
+      <label class="caja-campo">Sencillo inicial
+        <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
+      </label>
+      <button class="boton" data-accion="iniciar">Iniciar evento</button>
+    </section>`;
+}
+
+function dibujarEventoCerrado() {
+  return `
+    <section class="tarjeta caja-pedido">
+      <h2>✅ Evento cerrado</h2>
+      <p>Ya no se pueden registrar ventas en este evento.</p>
+      <a class="boton" href="#cierre">Ver resumen del cierre</a>
+    </section>`;
+}
+
+// Transferencias que el cajero todavía no confirma en su banco.
+function dibujarTransferenciasPendientes() {
+  const pendientes = ventas
+    .map((venta, indice) => ({ venta, indice }))
+    .filter(({ venta }) => venta.medioPago === 'transferencia' && !venta.verificada);
+  if (pendientes.length === 0) return '';
+  const filas = pendientes.map(({ venta, indice }) => `
+    <li class="caja-linea">
+      <span>${formatoPesos(venta.total)} · ${new Date(venta.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
+      <button class="boton boton-secundario" data-accion="verificar" data-id="${indice}">Llegó ✓</button>
+    </li>`).join('');
+  return `
+    <section class="tarjeta caja-alerta">
+      <h2>🏦 Transferencias por verificar (${pendientes.length})</h2>
+      <p class="texto-suave">Revisa en el banco y marca las que llegaron.</p>
+      <ul class="caja-lista">${filas}</ul>
+    </section>`;
+}
+
+function dibujarEncabezadoEvento() {
+  return `
+    <div class="caja-evento">
+      <span>🟢 ${evento.tipo} en curso · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
+      <a href="#cierre">Cerrar evento</a>
+    </div>`;
+}
+
 function dibujar() {
+  const avisoMensaje = mensaje ? `<p class="caja-mensaje" role="status">${mensaje}</p>` : '';
+  if (cajaEvento.cerrado) {
+    raiz.innerHTML = dibujarEventoCerrado();
+    return;
+  }
+  if (!cajaEvento.iniciado) {
+    raiz.innerHTML = avisoMensaje + dibujarInicio();
+    return;
+  }
+
   const lineas = Object.entries(pedido);
   const hayPedido = lineas.length > 0;
 
   raiz.innerHTML = `
-    ${mensaje ? `<p class="caja-mensaje" role="status">${mensaje}</p>` : ''}
+    ${dibujarEncabezadoEvento()}
+    ${avisoMensaje}
+    ${dibujarTransferenciasPendientes()}
     ${CATEGORIAS.map(dibujarCategoria).join('')}
     ${dibujarBarraTotal()}
     <section class="tarjeta caja-pedido" id="caja-pedido">
@@ -447,6 +355,19 @@ const ESTILOS = `
   .caja-barra strong { font-size: 1.2rem; }
 
   .caja-pedido { border-top: 4px solid var(--color-principal); }
+  .caja-alerta { border-top: 4px solid #1d4f8a; background: #f3f8ff; }
+  .caja-alerta .caja-linea span:first-child { flex: 1; }
+  .caja-evento {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: var(--espacio); padding: 10px 14px; border-radius: var(--radio);
+    background: #e8f5e9; color: #1b5e20; font-weight: 600; font-size: 0.9rem;
+  }
+  .caja-evento a { color: var(--color-principal-oscuro); }
+  .caja-campo { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
+  .caja-campo input {
+    min-height: 48px; padding: 0 12px; border: 1px solid var(--color-borde); border-radius: var(--radio);
+    font: inherit; font-size: 1.2rem;
+  }
   .tarjeta .caja-lista { list-style: none; padding: 0; }
   .caja-linea {
     display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
