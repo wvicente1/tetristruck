@@ -20,7 +20,25 @@ const stock = {
   mayonesa: { nombre: 'Mayonesa', unidad: 'g', cantidad: 800 },
   papas: { nombre: 'Papas', unidad: 'g', cantidad: 4000 },
   bebida: { nombre: 'Bebida lata', unidad: 'unid.', cantidad: 6 },
+  panHamburguesa: { nombre: 'Pan de hamburguesa', unidad: 'unid.', cantidad: 20 },
+  hamburguesa: { nombre: 'Hamburguesa (carne)', unidad: 'unid.', cantidad: 20 },
+  queso: { nombre: 'Queso laminado', unidad: 'lámina', cantidad: 20 },
+  lechuga: { nombre: 'Lechuga', unidad: 'g', cantidad: 600 },
+  frambuesa: { nombre: 'Frambuesa', unidad: 'g', cantidad: 1500 },
+  frutilla: { nombre: 'Frutilla', unidad: 'g', cantidad: 2000 },
+  naranja: { nombre: 'Naranja', unidad: 'g', cantidad: 3000 },
+  mango: { nombre: 'Mango', unidad: 'g', cantidad: 1500 },
+  pina: { nombre: 'Piña', unidad: 'g', cantidad: 1500 },
+  azucar: { nombre: 'Azúcar', unidad: 'g', cantidad: 1000 },
+  vaso: { nombre: 'Vaso de jugo', unidad: 'unid.', cantidad: 50 },
 };
+
+// Jugo natural: 200 g de fruta + 15 g de azúcar + 1 vaso. La naranja lleva más fruta y sin azúcar.
+function recetaJugo(fruta, gramos = 200, azucar = 15) {
+  const insumos = [{ insumoId: fruta, cantidad: gramos }, { insumoId: 'vaso', cantidad: 1 }];
+  if (azucar > 0) insumos.push({ insumoId: 'azucar', cantidad: azucar });
+  return insumos;
+}
 
 // Recetas: cuánto de cada insumo lleva una unidad del producto.
 const productos = [
@@ -40,8 +58,23 @@ const productos = [
       { insumoId: 'mayonesa', cantidad: 15 },
     ],
   },
-  { id: 'papas-fritas', nombre: 'Papas fritas', precioBase: 2000, insumos: [{ insumoId: 'papas', cantidad: 250 }] },
+  {
+    id: 'hamburguesa', nombre: 'Hamburguesa', precioBase: 4500,
+    insumos: [
+      { insumoId: 'panHamburguesa', cantidad: 1 }, { insumoId: 'hamburguesa', cantidad: 1 },
+      { insumoId: 'queso', cantidad: 1 }, { insumoId: 'tomate', cantidad: 30 },
+      { insumoId: 'lechuga', cantidad: 20 }, { insumoId: 'mayonesa', cantidad: 15 },
+    ],
+  },
+  { id: 'papas-chicas', nombre: 'Papas fritas chicas', precioBase: 1500, insumos: [{ insumoId: 'papas', cantidad: 150 }] },
+  { id: 'papas-medianas', nombre: 'Papas fritas medianas', precioBase: 2000, insumos: [{ insumoId: 'papas', cantidad: 250 }] },
+  { id: 'papas-grandes', nombre: 'Papas fritas grandes', precioBase: 2800, insumos: [{ insumoId: 'papas', cantidad: 400 }] },
   { id: 'bebida', nombre: 'Bebida lata', precioBase: 1200, insumos: [{ insumoId: 'bebida', cantidad: 1 }] },
+  { id: 'jugo-frambuesa', nombre: 'Jugo de frambuesa', precioBase: 2500, insumos: recetaJugo('frambuesa') },
+  { id: 'jugo-frutilla', nombre: 'Jugo de frutilla', precioBase: 2500, insumos: recetaJugo('frutilla') },
+  { id: 'jugo-naranja', nombre: 'Jugo de naranja', precioBase: 2500, insumos: recetaJugo('naranja', 300, 0) },
+  { id: 'jugo-mango', nombre: 'Jugo de mango', precioBase: 2500, insumos: recetaJugo('mango') },
+  { id: 'jugo-pina', nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
 ];
 
 // Evento en curso. Caja cobra el precio del evento, no el precio base.
@@ -51,8 +84,16 @@ const evento = {
   productos: [
     { productoId: 'completo-italiano', precio: 2800 },
     { productoId: 'churrasco-italiano', precio: 5900 },
-    { productoId: 'papas-fritas', precio: 2000 },
+    { productoId: 'hamburguesa', precio: 4900 },
+    { productoId: 'papas-chicas', precio: 1500 },
+    { productoId: 'papas-medianas', precio: 2000 },
+    { productoId: 'papas-grandes', precio: 3000 },
     { productoId: 'bebida', precio: 1500 },
+    { productoId: 'jugo-frambuesa', precio: 2800 },
+    { productoId: 'jugo-frutilla', precio: 2800 },
+    { productoId: 'jugo-naranja', precio: 2800 },
+    { productoId: 'jugo-mango', precio: 2800 },
+    { productoId: 'jugo-pina', precio: 2800 },
   ],
 };
 
