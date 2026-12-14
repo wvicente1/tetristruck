@@ -73,7 +73,7 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 | Sobrante que vuelve a bodega | Matias (Cierre) | Simon (`stock.js`) | Usar la misma función `agregarStock(insumo, cantidad)` para lo que "sirve para el próximo evento" |
 | Merma por insumo y factor de rendimiento | Matias calcula la merma (`mermas.js`); Vicente sugiere el factor (Reportes) | Simon lo guarda en el insumo; Vicente lo usa en `newsvendor.js` | Nombre del campo en el insumo, p. ej. `factorRendimiento` (1,10 = +10 %) |
 | Tipos de evento y ventas mín./máx. por tipo | Simon (Ajustes) | Vicente (Calendario y `newsvendor.js`) | Campos del negocio; newsvendor usa el rango con menos de 3 eventos similares |
-| Modo dueño u operación | Simon (Ajustes) | Vicente (`app.js`) | Cómo se sabe el modo actual; en modo operación la barra muestra solo Caja y Cocina |
+| Modo dueño u operación | Simon (Ajustes) | Vicente (`app.js`) | Cómo se guarda el modo actual. `app.js` ya muestra solo Caja y Cocina en modo operación y lo lee en `obtenerModo()`; **provisorio:** se prueba abriendo la app con `?modo=operacion` (ej. `http://localhost:8000/?modo=operacion#caja`) hasta que Simon lo defina |
 | Leer y guardar en Firestore | Vicente (`datos.js`) | Todos | Nombres de colecciones y campos, solo con acuerdo de los tres |
 
 ### Comandos
@@ -91,9 +91,10 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 
 ### Estado del proyecto
 
-- **Fase 0, base común (terminada el 14-12-2026, en `main`):** estructura de carpetas, `index.html` con navegación entre las 8 pestañas (barra lateral izquierda, íconos SVG minimalistas, naranjo como color principal), estilos comunes (`.tarjeta`, `.boton`, `.boton-secundario`) y esqueletos de todas las pestañas. Cada pestaña exporta `mostrar(contenedor)`; `js/app.js` la llama al navegar. Cierre de evento no tiene botón en la barra: se abre con `#cierre`.
+- **Fase 0, base común (terminada el 14-12-2026, en `main`):** estructura de carpetas, `index.html` con navegación entre las 8 pestañas (barra de pestañas abajo con botón "Más", íconos SVG minimalistas, naranjo como color principal), estilos comunes (`.tarjeta`, `.boton`, `.boton-secundario`) y esqueletos de todas las pestañas. Cada pestaña exporta `mostrar(contenedor)`; `js/app.js` la llama al navegar. Cierre de evento no tiene botón en la barra: se abre con `#cierre`.
+- **Probar cada pantalla en celular:** el contenido usa todo el ancho, menos un margen de 12 px por lado en celulares. El espacio útil es de unos **296 px en un celular de 320 px** y **369 px en uno de 393 px**. Probar con esos dos anchos (Chrome: `F12` → `Ctrl+Shift+M`) y que nada se salga por la derecha. El alto disponible es menor porque la barra está abajo (64 px).
 - **Pendiente de la base (Persona 1):** íconos PNG en `manifest.json` para poder instalar la app, activar `sw.js` y conectar Firebase (`js/firebase.js`).
-- **Funcionalidades de prioridad 1:** ninguna empezada todavía.
+- **Funcionalidades de prioridad 1:** venta rápida y cierre de evento (Matias) en revisión, PR #6 a #9. Recetas e insumos (Simon), calendario de eventos y sugerencia newsvendor (Vicente) sin empezar.
 
 ## 4. Reglas de dominio
 
@@ -106,6 +107,7 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 - Todo debe funcionar desde **un solo celular**. Un segundo dispositivo con navegador puede ser pantalla de cocina (fija en modo cocina, sin PIN). Si no es táctil o no hay internet, los pedidos se marcan listos desde la caja.
 
 **Pestañas:** Inicio · Calendario · Caja · Cocina · Inventario · Menú · Reportes · Ajustes.
+- *Decisión del 14-12-2026:* **la barra de pestañas va abajo.** En modo dueño muestra **Inicio · Calendario · Caja · Cocina · Más**; "Más" abre un panel con **Inventario, Menú, Reportes y Ajustes** (las que se usan menos). En modo operación muestra **solo Caja y Cocina**; Cierre se abre desde Caja (`#cierre`). Reemplaza a la barra lateral izquierda, que dejaba poco ancho en celular.
 
 **Configuración inicial (~10–15 min):** negocio (nombre, comuna, tipos de evento, horario), menú con **recetas precargadas chilenas** editables (completo italiano, dinámico, churrasco, papas fritas, empanadas, sopaipillas, hamburguesa, bebidas) y precio base, insumos generados desde las recetas (unidad de compra y equivalencia, costo, qué pasa si sobra: se bota / sirve para el próximo evento / dura X días), stock en bodega (opcional), ventas mín. y máx. por tipo de evento, equipo (opcional).
 
