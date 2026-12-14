@@ -85,7 +85,9 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
    - ¿La función cambia el stock guardado o devuelve un stock nuevo (función pura)?
    - ¿Qué hace si no alcanza el stock de un insumo: descuenta igual (queda negativo) o avisa?
 2. **Recetas y productos** (Simon): `{ id, nombre, precioBase, insumos: [{ insumoId, cantidad }] }`.
-3. **Evento: productos y precios del evento** (Vicente): `{ id, tipo, productos: [{ productoId, precio }] }`. Caja cobra `precio`, no `precioBase`.
+3. **Evento: productos y precios del evento** (Vicente): `{ id, tipo, fecha, horaInicio, horaFin, productos: [{ productoId, precio }] }`. Caja cobra `precio`, no `precioBase`.
+   - `fecha` = día del evento en formato `"2026-12-20"`; `horaInicio` y `horaFin` en formato `"12:00"`. *(Propuesto por Matias el 14-12-2026.)*
+   - Caja muestra la fecha y el horario al iniciar el evento y avisa si el evento es de otro día. Mientras el evento no tenga `fecha`, Caja muestra la fecha de hoy.
 4. **Ventas** (Matias guarda, Vicente usa): `{ eventoId, hora, numero, canal, nombre, telefono, retiro, items: [{ productoId, cantidad, precio }], total, medioPago, pagado, verificada, anulada }`. *(Campos agregados el 14-12-2026, Matias de acuerdo.)*
    - `medioPago` = `"efectivo"`, `"tarjeta"` o `"transferencia"`; queda `null` mientras un pedido de WhatsApp está por pagar (`pagado: false`).
    - `numero`: número del pedido dentro del evento (parte en 1). `nombre`: nombre del cliente, **obligatorio**.
