@@ -235,12 +235,18 @@ function verificarTransferencia(indice) {
   ventas[indice].verificada = true;
 }
 
-// Se anula la venta (la transferencia no llegó o el cliente de WhatsApp no vino)
-// y los insumos vuelven al camión.
-function anularVenta(indice, motivo) {
+// Se anula la venta: el dinero no se suma a la caja.
+// devolverStock dice si los insumos vuelven al camión:
+// - "No llegó" (transferencia): false, el cliente igual se llevó la comida.
+// - "No vino" (WhatsApp): true, el pedido no se entregó.
+function anularVenta(indice, motivo, devolverStock) {
   const venta = ventas[indice];
   if (!confirm(`¿Anular el pedido #${venta.numero ?? ''} de ${formatoPesos(venta.total)}? ${motivo}`)) return;
   venta.anulada = true;
+  if (!devolverStock) {
+    mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. La comida ya se entregó, así que no vuelve al stock.`;
+    return;
+  }
   for (const item of venta.items) {
     devolverPorReceta(buscarProducto(item.productoId), item.cantidad);
   }
@@ -291,8 +297,8 @@ function alHacerClic(clic) {
   if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
   if (accion === 'verificar') verificarTransferencia(Number(id));
-  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.');
-  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.');
+  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.', false);
+  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.', true);
   if (accion === 'pagar') {
     const [indice, medio] = id.split(':');
     pagarPedido(Number(indice), medio);

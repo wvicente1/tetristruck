@@ -31,7 +31,7 @@ export function resumenPagos(listaVentas, sencilloInicial) {
   let totalAnulado = 0;
   const validas = [];
   for (const venta of listaVentas) {
-    if (venta.anulada) {           // transferencia que no llegó: no cuenta
+    if (venta.anulada) {           // transferencia que no llegó o cliente que no vino: no cuenta
       anuladas += 1;
       totalAnulado += venta.total;
       continue;
@@ -243,7 +243,7 @@ function dibujarResumen(resumen) {
     : '';
   const anuladas = resumen.anuladas > 0
     ? `<p class="cierre-nota cierre-nota-error">❌ ${resumen.anuladas} ${resumen.anuladas === 1 ? 'venta anulada' : 'ventas anuladas'}
-        (${formatoPesos(resumen.totalAnulado)}) por transferencias que no llegaron. No se suman.</p>`
+        (${formatoPesos(resumen.totalAnulado)}) por transferencias que no llegaron o clientes que no vinieron. No se suman.</p>`
     : '';
   return `
     <section class="tarjeta cierre-tarjeta">
@@ -270,6 +270,10 @@ function filaConteo(insumoId) {
     .map(([valor, texto]) => `<option value="${valor}" ${insumo.destino === valor ? 'selected' : ''}>${texto}</option>`)
     .join('');
   const dura = insumo.duraDias ? ` · dura ${insumo.duraDias} días` : '';
+  // La merma se calcula desde el principio: puede haber aunque se cuente justo lo que debería
+  // quedar, por ejemplo si una transferencia no llegó y el cliente igual se llevó la comida.
+  const consumo = consumoPorVentas(ventas, productos)[insumoId] ?? 0;
+  const merma = mermaOperacional(stockInicial[insumoId], consumo, teorico);
   return `
     <li class="cierre-conteo cierre-destino-${insumo.destino}">
       <div class="cierre-conteo-nombre">
@@ -282,7 +286,7 @@ function filaConteo(insumoId) {
         <span>${insumo.unidad}</span>
       </label>
       <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${insumo.nombre}">${opciones}</select>
-      <small class="cierre-merma" data-merma="${insumoId}">✓ Sin merma</small>
+      <small class="${merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma'}" data-merma="${insumoId}">${textoMerma(merma, insumo.unidad)}</small>
     </li>`;
 }
 
