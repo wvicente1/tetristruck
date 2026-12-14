@@ -76,6 +76,18 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 | Modo dueño u operación | Simon (Ajustes) | Vicente (`app.js`) | Cómo se sabe el modo actual; en modo operación la barra muestra solo Caja y Cocina |
 | Leer y guardar en Firestore | Vicente (`datos.js`) | Todos | Nombres de colecciones y campos, solo con acuerdo de los tres |
 
+#### Propuestas pendientes de acuerdo
+
+*Propuesta de Matias (13-12-2026), **pendiente de acuerdo**:* no es una decisión todavía. Simon y Vicente la revisan en el Pull Request; cuando los tres estén de acuerdo se quita "pendiente". Mientras tanto, Matias usa estos campos en sus datos de prueba dentro de sus propios archivos.
+
+1. **Descontar insumos al vender** (Simon escribe, Matias usa): `descontarPorReceta(producto, cantidad)`. Preguntas para Simon:
+   - ¿`producto` es el id del producto o el objeto completo con su receta?
+   - ¿La función cambia el stock guardado o devuelve un stock nuevo (función pura)?
+   - ¿Qué hace si no alcanza el stock de un insumo: descuenta igual (queda negativo) o avisa?
+2. **Recetas y productos** (Simon): `{ id, nombre, precioBase, insumos: [{ insumoId, cantidad }] }`.
+3. **Evento: productos y precios del evento** (Vicente): `{ id, tipo, productos: [{ productoId, precio }] }`. Caja cobra `precio`, no `precioBase`.
+4. **Ventas** (Matias guarda, Vicente usa): `{ eventoId, hora, items: [{ productoId, cantidad, precio }], total, medioPago }`, con `medioPago` = `"efectivo"`, `"tarjeta"` o `"transferencia"`. Pedidos no atendidos y hora de agotamiento: se proponen más adelante, en la rama de la alerta de agotamiento.
+
 ### Comandos
 
 - **Servidor local** (desde la carpeta del proyecto): `python3 -m http.server 8000` y abrir `http://localhost:8000`. También sirve la extensión *Live Server* de VS Code. No abrir `index.html` con doble clic: los módulos JS (`import`/`export`) no cargan desde `file://`.
