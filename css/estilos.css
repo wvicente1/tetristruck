@@ -141,6 +141,30 @@ a {
   background: var(--color-principal-oscuro);
 }
 
+/* Celulares (480 px o menos): barra más delgada y menos margen,
+   para dejarle más espacio al contenido de cada pestaña. */
+@media (max-width: 480px) {
+  :root {
+    --ancho-barra-lateral: 64px;
+    --tamano-icono: 24px;
+    --espacio: 12px;
+  }
+
+  .barra-pestanas {
+    gap: 2px;
+    padding-left: calc(4px + var(--margen-seguro-izquierda));
+    padding-right: 4px;
+  }
+
+  .barra-pestanas a {
+    gap: 3px;
+    min-height: 56px;                 /* sigue siendo cómodo para el dedo */
+    padding: 6px 0;
+    border-radius: 10px;
+    font-size: 0.62rem;
+  }
+}
+
 .barra-pestanas a:focus-visible {
   outline: 3px solid var(--color-principal-oscuro);
   outline-offset: 2px;
