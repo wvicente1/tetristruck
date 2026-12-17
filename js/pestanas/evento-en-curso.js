@@ -1,5 +1,5 @@
 // Evento en curso: datos de prueba y lo que pasa durante el evento.
-// Responsable: Persona 3 (Matias). Lo usan Caja y Cierre.
+// Responsable: Persona 3 (Matias). Lo usan Caja, Cocina y Cierre.
 //
 // Firebase todavía no está conectado: todo vive en memoria y se pierde al recargar.
 // Cuando exista js/datos.js, los datos de prueba se reemplazan por lo que venga de Firestore.
@@ -276,11 +276,12 @@ export function agregarStock(insumoId, cantidad) {
 export const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 
 // Ventas registradas (cada venta es también un pedido):
-// { eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada }
+// { eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada, listo }
 // - canal: "ventanilla" o "whatsapp". telefono y retiro solo en WhatsApp (retiro null = lo antes posible).
 // - pagado: false si es un pedido de WhatsApp "por pagar" (medioPago queda null hasta que pague).
 // "verificada" solo importa en transferencias (true cuando el cajero ve que llegó el dinero).
 // "anulada" = true si la transferencia no llegó o el cliente de WhatsApp no vino: la venta no cuenta en los totales.
+// "listo" = hora en que Cocina lo terminó (null mientras está en la cola).
 export const ventas = [];
 
 // Caja del evento: sencillo con que se partió y si el evento ya se cerró.

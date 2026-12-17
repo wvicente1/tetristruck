@@ -164,6 +164,7 @@ function cobrar(medio) {
     medioPago: porPagar ? null : medio,
     pagado: !porPagar,
     verificada: medio !== 'transferencia',  // las transferencias se verifican después
+    listo: null,  // Cocina pone la hora cuando lo termina
   };
   ventas.push(venta);
   if (!porPagar) usosMedioPago[medio] += 1;
