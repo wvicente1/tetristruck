@@ -37,6 +37,21 @@ const SONIDOS = {
   error: [[220, 0, 0.12, 'sawtooth'], [165, 0.13, 0.2, 'sawtooth']],         // "buu-buu"
   alerta: [[988, 0, 0.1, 'square'], [988, 0.18, 0.1, 'square'], [988, 0.36, 0.1, 'square']],  // bip-bip-bip
   listo: [[784, 0, 0.08, 'sine'], [1175, 0.08, 0.16, 'sine']],                // ding-dong
+  despacho: [[659, 0, 0.07, 'triangle'], [880, 0.07, 0.07, 'triangle'], [1319, 0.14, 0.22, 'triangle']],  // ¡sale pedido!
+  // Celebraciones de Cocina (cada una suena distinta)
+  triunfo: [[523, 0, 0.1, 'triangle'], [659, 0.1, 0.1, 'triangle'], [784, 0.2, 0.1, 'triangle'], [1047, 0.3, 0.12, 'triangle'],
+    [784, 0.42, 0.1, 'triangle'], [1047, 0.52, 0.4, 'triangle']],                       // "¡ta-ra-ra-rá!" cocina al día
+  racha: [[880, 0, 0.06, 'square'], [988, 0.06, 0.06, 'square'], [1109, 0.12, 0.06, 'square'], [1319, 0.18, 0.06, 'square'],
+    [1480, 0.24, 0.06, 'square'], [1760, 0.3, 0.3, 'square']],                          // subida rápida: ¡racha!
+  rapido: [[1319, 0, 0.05, 'sine'], [1760, 0.05, 0.05, 'sine'], [2637, 0.1, 0.12, 'sine']],  // "¡zing!" pedido rapidísimo
+  fuegos: [[200, 0, 0.25, 'sawtooth'], [1568, 0.3, 0.08, 'sine'], [2093, 0.36, 0.08, 'sine'], [1760, 0.44, 0.08, 'sine'],
+    [2349, 0.5, 0.25, 'sine']],                                                         // cohete que sube y explota
+  comida: [[392, 0, 0.12, 'triangle'], [523, 0.14, 0.12, 'triangle'], [392, 0.28, 0.12, 'triangle'], [659, 0.42, 0.12, 'triangle'],
+    [784, 0.56, 0.35, 'triangle']],                                                     // musiquita alegre: lluvia de comida
+  tic: [[1480, 0, 0.04, 'sine']],                                           // marcar un producto en la comanda
+  destic: [[740, 0, 0.05, 'sine']],                                          // desmarcarlo
+  atraso: [[523, 0, 0.18, 'triangle'], [440, 0.2, 0.3, 'triangle']],         // aviso suave: un pedido se atrasó
+  pedido: [[1568, 0, 0.12, 'sine'], [2093, 0.12, 0.12, 'sine'], [1568, 0.3, 0.12, 'sine'], [2093, 0.42, 0.3, 'sine']],  // campanita de pedido nuevo
   inicio: [[523, 0, 0.1, 'triangle'], [659, 0.1, 0.1, 'triangle'], [784, 0.2, 0.1, 'triangle'], [1047, 0.3, 0.25, 'triangle']],
   fanfarria: [[523, 0, 0.12, 'square'], [523, 0.13, 0.08, 'square'], [784, 0.22, 0.12, 'square'], [1047, 0.36, 0.4, 'square']],
 };
