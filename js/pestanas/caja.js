@@ -15,8 +15,9 @@ import {
 import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
   noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, fechaDeHoy,
-  empezarNuevoEvento,
+  empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
 } from './evento-en-curso.js';
+import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
 
 // ---------- Estado de la pantalla ----------
 
@@ -31,6 +32,8 @@ let mensajeIncidente = '';
 let recibido = 0;                  // efectivo que pasó el cliente (para calcular el vuelto)
 let canal = 'ventanilla';          // "ventanilla" o "whatsapp" (los de WhatsApp se ingresan a mano)
 let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo antes posible
+let cocinaAbierta = false;         // lista "En cocina" desplegada (para marcar listos desde la caja)
+let mensajeCocina = '';            // aviso del último pedido marcado listo desde la caja
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
 // ---------- Cálculos ----------
@@ -86,17 +89,7 @@ function noAtendidosDe(productoId) {
 }
 
 function horaCorta(fechaIso) {
-  return new Date(fechaIso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
-}
-
-// Después de cada venta: anota la hora en que se agotó cada producto (solo la primera vez).
-function registrarAgotamientos() {
-  const ahora = new Date().toISOString();
-  for (const { productoId } of evento.productos) {
-    if (!agotamientos[productoId] && unidadesPosibles(buscarProducto(productoId), false) <= 0) {
-      agotamientos[productoId] = ahora;
-    }
-  }
+  return new Date(fechaIso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
 // El medio más usado queda destacado (si hay empate, gana el primero: efectivo).
@@ -164,17 +157,22 @@ function cobrar(medio) {
     medioPago: porPagar ? null : medio,
     pagado: !porPagar,
     verificada: medio !== 'transferencia',  // las transferencias se verifican después
+    listo: null,  // Cocina pone la hora cuando lo termina
   };
   ventas.push(venta);
   if (!porPagar) usosMedioPago[medio] += 1;
 
   const quien = ` · ${escaparHtml(venta.nombre)}`;
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
+  // Espera con este pedido ya en la cola (para decírsela al cliente).
+  const espera = esperaEstimada(ventas, productos);
   mensaje = `✅ Pedido #${venta.numero}${quien} · ${formatoPesos(venta.total)} ${como}.`;
+  if (!venta.retiro) mensaje += ` <span class="caja-mensaje-espera">⏱️ Espera ${textoEspera(espera)}</span>`;
   if (esWhatsApp) {
     // Se abre solo el chat del cliente con el mensaje escrito; el cajero solo aprieta "Enviar".
-    window.open(linkWhatsApp(venta), '_blank', 'noopener');
-    mensaje += `<br><a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener">Abrir WhatsApp de nuevo</a>`;
+    const link = linkConfirmarPedido(venta, espera);
+    window.open(link, '_blank', 'noopener');
+    mensaje += `<br><a class="boton caja-wsp" href="${link}" target="_blank" rel="noopener">Abrir WhatsApp de nuevo</a>`;
   }
 
   if (medio === 'efectivo' && recibido > venta.total) {
@@ -192,26 +190,21 @@ function cobrar(medio) {
 
 // ---------- WhatsApp (sin API: solo abre el chat con el mensaje escrito) ----------
 
-// "9 1234 5678" → "56912345678" (formato que pide wa.me).
-function telefonoParaWhatsApp(telefono) {
-  const digitos = telefono.replace(/\D/g, '');
-  if (digitos.length === 9 && digitos.startsWith('9')) return `56${digitos}`;
-  if (digitos.length === 8) return `569${digitos}`;
-  return digitos;
-}
-
-function linkWhatsApp(venta) {
+// Confirmación del pedido. Si es "lo antes posible" y se pasa la espera (en minutos),
+// el mensaje dice cuánto se va a demorar más o menos.
+function linkConfirmarPedido(venta, espera = null) {
   const productosTexto = venta.items
     .map((item) => `- ${item.cantidad} ${buscarProducto(item.productoId).nombre}`)
     .join('\n');
+  const demora = !venta.retiro && espera > 0 ? ` (unos ${espera} min)` : '';
   const texto = [
     `¡Hola ${venta.nombre}! Recibimos tu pedido #${venta.numero}:`,
     productosTexto,
     `Total: ${formatoPesos(venta.total)} (${venta.pagado ? 'pagado' : 'por pagar'})`,
-    `Retiro: ${venta.retiro ? `a las ${venta.retiro}` : 'lo antes posible'}.`,
+    `Retiro: ${venta.retiro ? `a las ${venta.retiro}` : `lo antes posible${demora}`}.`,
     '¡Gracias!',
   ].join('\n');
-  return `https://wa.me/${telefonoParaWhatsApp(venta.telefono)}?text=${encodeURIComponent(texto)}`;
+  return linkWhatsApp(venta.telefono, texto);
 }
 
 // Un pedido "por pagar" se paga después: queda con su medio y cuenta en la caja.
@@ -261,6 +254,16 @@ function anularVenta(indice, motivo, devolverStock) {
     if (unidadesPosibles(buscarProducto(productoId), false) > 0) delete agotamientos[productoId];
   }
   mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. Los productos volvieron al stock.`;
+}
+
+// Marcar listo desde la caja (cuando la cocina no tiene pantalla táctil o no hay segundo celular).
+function marcarListoDesdeCaja(indice) {
+  const venta = ventas[indice];
+  venta.listo = new Date().toISOString();
+  mensajeCocina = `✅ Pedido #${venta.numero} de ${escaparHtml(venta.nombre)} listo.`;
+  if (venta.canal === 'whatsapp' && venta.telefono) {
+    mensajeCocina += ` <a class="boton caja-wsp" href="${linkAvisarListo(venta)}" target="_blank" rel="noopener">💬 Avisar listo</a>`;
+  }
 }
 
 // Tocaron un producto agotado: no se vende, pero se anota como pedido no atendido.
@@ -320,6 +323,10 @@ function alHacerClic(clic) {
     const [indice, medio] = id.split(':');
     pagarPedido(Number(indice), medio);
   }
+  if (accion === 'cocina-listo') {
+    marcarListoDesdeCaja(Number(id));
+    cocinaAbierta = true;
+  }
   if (accion === 'abrir-incidente') {
     panelIncidente = !panelIncidente;
     mensajeIncidente = '';
@@ -354,6 +361,7 @@ function alHacerClic(clic) {
   if (accion === 'nuevo-evento') {
     empezarNuevoEvento();
     pedido = {};
+    mensajeCocina = '';
   }
   dibujar();
   mostrarAvisoFlotante();
@@ -391,7 +399,7 @@ function aplicarEfectos(accion, id, antes) {
   if (accion === 'quitar' || accion === 'vaciar') sonar('quitar');
   if (accion === 'billete' || accion === 'justo') sonar('billete');
   if (accion === 'iniciar' && !antes.iniciado && cajaEvento.iniciado) sonar('inicio');
-  if (accion === 'verificar') sonar('listo');
+  if (accion === 'verificar' || accion === 'cocina-listo') sonar('listo');
   if ((accion === 'anular' || accion === 'no-vino')
     && ventas.filter((venta) => venta.anulada).length > antes.anuladas) sonar('quitar');
   if (accion === 'anotar-incidente') {
@@ -678,7 +686,7 @@ function dibujarPorPagar() {
       <div class="caja-por-pagar-botones">
         ${Object.keys(MEDIOS_PAGO).map((medio) => `
           <button class="boton boton-secundario" data-accion="pagar" data-id="${indice}:${medio}">${MEDIOS_PAGO[medio]}</button>`).join('')}
-        <a class="boton caja-wsp" href="${linkWhatsApp(venta)}" target="_blank" rel="noopener" aria-label="Escribir por WhatsApp">WhatsApp</a>
+        <a class="boton caja-wsp" href="${linkConfirmarPedido(venta)}" target="_blank" rel="noopener" aria-label="Escribir por WhatsApp">WhatsApp</a>
         <button class="boton caja-no-llego" data-accion="no-vino" data-id="${indice}">No vino ✕</button>
       </div>
     </li>`).join('');
@@ -688,6 +696,27 @@ function dibujarPorPagar() {
       <p class="texto-suave">Cuando el cliente pague, toca cómo pagó.</p>
       <ul class="caja-comandas">${filas}</ul>
     </section>`;
+}
+
+// Pedidos en la cola de Cocina, con la espera estimada y un botón "Listo" por pedido.
+// Se usa cuando la cocina no tiene pantalla (todo desde un solo celular).
+function dibujarEnCocina() {
+  const cola = pedidosEnCola(ventas, productos);
+  if (cola.length === 0 && !mensajeCocina) return '';
+  const filas = cola.map(({ venta, indice }) => {
+    const detalle = venta.items.map((item) => `${item.cantidad} ${buscarProducto(item.productoId).nombre}`).join(', ');
+    return `
+      <li class="caja-linea caja-cocina-linea">
+        <span><strong>#${venta.numero}</strong> ${escaparHtml(venta.nombre)} <small class="texto-suave">· ${escaparHtml(detalle)}</small></span>
+        <button class="boton caja-llego" data-accion="cocina-listo" data-id="${indice}">✓ Listo</button>
+      </li>`;
+  }).join('');
+  return `
+    <details class="tarjeta caja-en-cocina" ${cocinaAbierta ? 'open' : ''}>
+      <summary>🍳 En cocina: <strong>${cola.length}</strong> · espera ${textoEspera(esperaEstimada(ventas, productos))}</summary>
+      ${mensajeCocina ? `<p class="caja-cocina-mensaje" role="status">${mensajeCocina}</p>` : ''}
+      ${cola.length ? `<ul class="caja-lista">${filas}</ul>` : '<p class="texto-suave">No quedan pedidos por preparar.</p>'}
+    </details>`;
 }
 
 function dibujarStock() {
@@ -884,6 +913,7 @@ function dibujar() {
     ${dibujarPanelIncidente()}
     ${dibujarPorPagar()}
     ${dibujarTransferenciasPendientes()}
+    ${dibujarEnCocina()}
     ${dibujarAlertaStock()}
     ${[...CATEGORIAS, CATEGORIA_OTROS].map(dibujarCategoria).join('')}
     ${dibujarBarraTotal()}
@@ -923,6 +953,10 @@ export function mostrar(contenedor) {
       actualizarVuelto();
     }
   });
+  // Se recuerda si la lista "En cocina" quedó abierta, para que no se cierre al redibujar.
+  raiz.addEventListener('toggle', (evento) => {
+    if (evento.target.classList.contains('caja-en-cocina')) cocinaAbierta = evento.target.open;
+  }, true);
   // Al elegir el insumo del incidente se muestra su unidad (g, unid., etc.).
   raiz.addEventListener('change', (evento) => {
     if (evento.target.id !== 'caja-incidente-insumo') return;
@@ -1302,4 +1336,10 @@ const ESTILOS = `
   }
   details.tarjeta summary { cursor: pointer; font-weight: 600; }
   details.tarjeta ul { margin-top: 8px; }
+
+  /* En cocina: pedidos por preparar, para marcarlos listos desde la caja */
+  .caja-en-cocina { border-left: 6px solid #2f9e44; }
+  .caja-cocina-linea { flex-wrap: wrap; }
+  .caja-cocina-mensaje { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; font-weight: 600; }
+  .caja-mensaje-espera { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #fff4e6; color: #9a3f0b; font-weight: 700; }
 `;

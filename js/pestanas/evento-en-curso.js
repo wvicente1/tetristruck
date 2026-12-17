@@ -1,5 +1,5 @@
 // Evento en curso: datos de prueba y lo que pasa durante el evento.
-// Responsable: Persona 3 (Matias). Lo usan Caja y Cierre.
+// Responsable: Persona 3 (Matias). Lo usan Caja, Cocina y Cierre.
 //
 // Firebase todavía no está conectado: todo vive en memoria y se pierde al recargar.
 // Cuando exista js/datos.js, los datos de prueba se reemplazan por lo que venga de Firestore.
@@ -198,6 +198,18 @@ export const productos = [
   { id: 'jugo-pina', categoria: 'Jugos naturales',nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
 ];
 
+// ---------- SIMULADO: tiempo de preparación (después lo pondrá Simon en Menú) ----------
+// Minutos que demora en prepararse una unidad de cada producto. Cocina lo usa para la
+// espera estimada y para saber cuándo entra a la cola un pedido de WhatsApp con hora.
+// Propuesta para Simon: un campo "minutosPreparacion" en cada producto. Mientras no
+// exista, cada producto toma el tiempo de su categoría.
+const MINUTOS_PREPARACION_PRUEBA = {
+  Comida: 8, Empanadas: 4, Papas: 6, Bebidas: 1, 'Jugos naturales': 3,
+};
+for (const producto of productos) {
+  producto.minutosPreparacion ??= MINUTOS_PREPARACION_PRUEBA[producto.categoria] ?? 5;
+}
+
 // Evento en curso. Caja cobra el precio del evento, no el precio base.
 // La fecha y el horario los pondrá Vicente desde el Calendario (campos fecha, horaInicio, horaFin).
 // En los datos de prueba el evento es hoy, para poder iniciarlo sin aviso.
@@ -276,11 +288,12 @@ export function agregarStock(insumoId, cantidad) {
 export const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 
 // Ventas registradas (cada venta es también un pedido):
-// { eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada }
+// { eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada, listo }
 // - canal: "ventanilla" o "whatsapp". telefono y retiro solo en WhatsApp (retiro null = lo antes posible).
 // - pagado: false si es un pedido de WhatsApp "por pagar" (medioPago queda null hasta que pague).
 // "verificada" solo importa en transferencias (true cuando el cajero ve que llegó el dinero).
 // "anulada" = true si la transferencia no llegó o el cliente de WhatsApp no vino: la venta no cuenta en los totales.
+// "listo" = hora en que Cocina lo terminó (null mientras está en la cola).
 export const ventas = [];
 
 // Caja del evento: sencillo con que se partió y si el evento ya se cerró.
@@ -309,6 +322,44 @@ export function registrarIncidente(eventoId, insumoId, cantidad, motivo) {
   const incidente = { eventoId, insumoId, cantidad: perdido, motivo, hora: new Date().toISOString() };
   incidentes.push(incidente);
   return incidente;
+}
+
+// Cuántas unidades se pueden hacer de un producto con lo que queda en el camión.
+// Manda el insumo que alcanza para menos (si no hay palta, no hay completo).
+export function unidadesQueAlcanzan(producto) {
+  return Math.min(...producto.insumos.map((insumo) => Math.floor(stock[insumo.insumoId].cantidad / insumo.cantidad)));
+}
+
+// Después de cada venta: anota la hora en que se agotó cada producto (solo la primera vez).
+// La usan Caja y el simulador de clientes.
+export function registrarAgotamientos() {
+  const ahora = new Date().toISOString();
+  for (const { productoId } of evento.productos) {
+    const producto = productos.find((p) => p.id === productoId);
+    if (!agotamientos[productoId] && unidadesQueAlcanzan(producto) <= 0) {
+      agotamientos[productoId] = ahora;
+    }
+  }
+}
+
+// ---------- WhatsApp (sin API: solo abre el chat con el mensaje escrito) ----------
+
+// "9 1234 5678" → "56912345678" (formato que pide wa.me).
+export function telefonoParaWhatsApp(telefono) {
+  const digitos = telefono.replace(/\D/g, '');
+  if (digitos.length === 9 && digitos.startsWith('9')) return `56${digitos}`;
+  if (digitos.length === 8) return `569${digitos}`;
+  return digitos;
+}
+
+export function linkWhatsApp(telefono, texto) {
+  return `https://wa.me/${telefonoParaWhatsApp(telefono)}?text=${encodeURIComponent(texto)}`;
+}
+
+// Mensaje "tu pedido está listo" (botón "Avisar listo" de Cocina y Caja).
+export function linkAvisarListo(venta) {
+  const pago = venta.pagado ? '' : ` Recuerda que está por pagar: ${formatoPesos(venta.total)}.`;
+  return linkWhatsApp(venta.telefono, `¡Hola ${venta.nombre}! Tu pedido #${venta.numero} ya está listo para retirar.${pago} ¡Te esperamos!`);
 }
 
 // Historial: cada evento cerrado entra aquí (después lo leerá Vicente en Reportes).
