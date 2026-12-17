@@ -98,7 +98,7 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
    - `noAtendidos`: `[{ eventoId, productoId, hora }]`, uno por cada vez que en Caja se tocó un producto agotado.
    - `agotamientos`: `{ productoId: hora }`, la hora en que se agotó cada producto.
    - `incidentes`: `[{ eventoId, insumoId, cantidad, motivo, hora }]`, pérdidas grandes anotadas en Caja (botón opcional), con `motivo` = `"se-cayo"`, `"se-quemo"`, `"se-echo-a-perder"` u `"otro"`. Se descuentan del stock al anotarlas y ya quedan dentro de la merma operacional del cierre.
-6. **Productos e insumos** (Simon): producto con `categoria` y, **propuesta de Matias del 17-12-2026 (falta que Simon acepte)**, `minutosPreparacion` (minutos que demora una unidad). Cocina lo usa para la espera estimada y para que los pedidos de WhatsApp con hora entren a la cola a tiempo (hora de retiro − preparación − 5 min). Mientras no exista, Cocina usa un tiempo simulado por categoría (Comida 8, Empanadas 4, Papas 6, Jugos 3, Bebidas 1); insumo con `costo` (por unidad), `clave` (se cuenta al cierre), `destino` (`"bota"` o `"proximo"`) y `duraDias` opcional. Función de prueba `devolverPorReceta(producto, cantidad)` para anular ventas **solo cuando el pedido no se entregó** (WhatsApp "No vino"). En "No llegó" (transferencia) el cliente ya se llevó la comida: el stock no vuelve y en el cierre aparece como merma.
+6. **Productos e insumos** (Simon): producto con `categoria` (y `minutosPreparacion`, ver punto 8); insumo con `costo` (por unidad), `clave` (se cuenta al cierre), `destino` (`"bota"` o `"proximo"`) y `duraDias` opcional. Función de prueba `devolverPorReceta(producto, cantidad)` para anular ventas **solo cuando el pedido no se entregó** (WhatsApp "No vino"). En "No llegó" (transferencia) el cliente ya se llevó la comida: el stock no vuelve y en el cierre aparece como merma.
 7. **Biblioteca de logos de productos** (Matias; *programada el 14-12-2026 en la rama `caja-biblioteca-dibujos`, falta unirla a `main`*). El dueño crea sus propios productos en Menú, así que la app no puede depender de dibujos hechos a mano para cada uno. La **biblioteca de dibujos** está en `js/pestanas/caja-dibujos.js`: un solo archivo, dibujos SVG hechos en código (sin imágenes descargadas, sin derechos de autor, funcionan sin internet). Elige sola el dibujo, en este orden:
    1. El dibujo propio del producto, si tiene (los precargados: completo, Kem, etc.).
    2. Un dibujo de la biblioteca según **palabras del nombre** (sin tildes ni mayúsculas): "Churros con manjar" → churros, "Helado de piña" → helado.
@@ -110,6 +110,14 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
    - **Para agregar un dibujo o una palabra:** crear la función del dibujo y sumar sus palabras en `PALABRAS_CLAVE`, en un PR chico avisándole a Matias.
    - Caja suma la categoría **"Dulces"** y una sección **"Otros"** para cualquier categoría que no conozca, para que ningún producto del evento desaparezca.
    - **Pregunta para Simon:** ¿la categoría del producto la escribe el dueño libremente o la elige de una lista? Y propuesta opcional: un campo `icono` en el producto para que el dueño elija el dibujo en Menú; si existe, Caja usa ese antes que la elección automática.
+8. **Tiempo de preparación de cada producto** — ⚠️ **SIMON DEBE REVISARLO** (propuesta de Matias del 17-12-2026, pendiente de que Simon acepte).
+   - **Qué se propone:** un campo `minutosPreparacion` en cada producto = minutos que demora en prepararse una unidad (ej.: completo 8, empanada 4, bebida 1). Lo escribe el dueño en **Menú** (Simon), con un valor sugerido por categoría.
+   - **Para qué lo usa Cocina** (Matias, `js/pestanas/cocina-calculos.js`):
+     - **Espera estimada** = pedidos en cola × tiempo promedio de preparación (se muestra en Cocina, en Caja y en el WhatsApp de confirmación).
+     - **Pedidos de WhatsApp con hora de retiro:** entran a la cola a la hora de retiro − preparación − 5 min de margen (CLAUDE.md, "Pedidos").
+     - Un pedido demora lo que demora su producto más lento, porque en la cocina se preparan a la vez.
+   - **Mientras no exista:** Cocina usa un tiempo **simulado** por categoría en `js/pestanas/evento-en-curso.js` (Comida 8, Empanadas 4, Papas 6, Jugos naturales 3, Bebidas 1; 5 si no se sabe). Si Simon acepta, cuando exista el campo en Menú Matias borra los tiempos simulados.
+   - **Preguntas para Simon:** ¿te parece el nombre `minutosPreparacion`? ¿Lo pones en el formulario de cada producto de Menú y en las recetas precargadas?
 
 ### Comandos
 
