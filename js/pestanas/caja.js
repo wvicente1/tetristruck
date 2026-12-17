@@ -9,6 +9,9 @@
 
 import { dibujoProducto, iconoSeCayo } from './caja-dibujos.js';
 import {
+  sonar, vibrar, animar, destello, estaEnSilencio, alternarSilencio, ESTILOS_EFECTOS,
+} from './caja-efectos.js';
+import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
   noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, fechaDeHoy,
   empezarNuevoEvento,
@@ -111,9 +114,11 @@ function medioActual() {
 
 // ---------- Acciones de los botones ----------
 
+// Devuelve false si no alcanza el stock para una más (para el sonido de error).
 function agregar(productoId) {
-  if (!alcanzaParaUnaMas(buscarProducto(productoId))) return;
+  if (!alcanzaParaUnaMas(buscarProducto(productoId))) return false;
   pedido[productoId] = (pedido[productoId] ?? 0) + 1;
+  return true;
 }
 
 function quitar(productoId) {
@@ -285,8 +290,17 @@ function alHacerClic(clic) {
     document.getElementById('caja-pedido').scrollIntoView({ behavior: 'smooth' });
     return;
   }
+  // Cómo estaba todo antes del toque, para saber qué efecto mostrar después.
+  const antes = {
+    agrego: false,
+    ventas: ventas.length,
+    anuladas: ventas.filter((venta) => venta.anulada).length,
+    agotados: Object.keys(agotamientos).length,
+    incidentes: incidentes.length,
+    iniciado: cajaEvento.iniciado,
+  };
   mensaje = '';
-  if (accion === 'agregar') agregar(id);
+  if (accion === 'agregar') antes.agrego = agregar(id);
   if (accion === 'no-atendido') registrarNoAtendido(id);
   if (accion === 'quitar') quitar(id);
   if (accion === 'vaciar') {
@@ -321,8 +335,11 @@ function alHacerClic(clic) {
   if (accion === 'anotar-incidente') anotarIncidente();
   if (accion === 'sencillo-rapido') {
     raiz.querySelector('#caja-sencillo').value = id;  // solo lo escribe; se inicia con el botón
+    sonar('billete');
+    animar(boton, 'efecto-pop');
     return;
   }
+  if (accion === 'silencio') alternarSilencio();
   if (accion === 'billete') recibido += Number(id);
   if (accion === 'justo') recibido = totalPedido();
   if (accion === 'borrar-recibido') recibido = 0;
@@ -336,6 +353,76 @@ function alHacerClic(clic) {
   }
   dibujar();
   mostrarAvisoFlotante();
+  aplicarEfectos(accion, id, antes);
+}
+
+// ---------- Efectos: sonido, vibración y animación según lo que se tocó ----------
+// Se aplican después de redibujar, sobre los elementos nuevos de la pantalla.
+
+function botonDeProducto(productoId) {
+  return raiz.querySelector(`.caja-producto[data-id="${productoId}"]`);
+}
+
+function efectoError(elemento) {
+  sonar('error');
+  vibrar([50, 40, 50]);
+  animar(elemento, 'efecto-sacudir');
+}
+
+function aplicarEfectos(accion, id, antes) {
+  const vendio = ventas.length > antes.ventas;
+
+  if (accion === 'agregar') {
+    if (!antes.agrego) {
+      efectoError(botonDeProducto(id));
+      return;
+    }
+    sonar('agregar');
+    vibrar(12);
+    animar(botonDeProducto(id), 'efecto-pop');
+    animar(botonDeProducto(id)?.querySelector('.caja-contador'), 'efecto-rebote');
+    animar(raiz.querySelector('.caja-barra-texto strong'), 'efecto-rebote');
+  }
+  if (accion === 'no-atendido') efectoError(botonDeProducto(id));
+  if (accion === 'quitar' || accion === 'vaciar') sonar('quitar');
+  if (accion === 'billete' || accion === 'justo') sonar('billete');
+  if (accion === 'iniciar' && !antes.iniciado && cajaEvento.iniciado) sonar('inicio');
+  if (accion === 'verificar') sonar('listo');
+  if ((accion === 'anular' || accion === 'no-vino')
+    && ventas.filter((venta) => venta.anulada).length > antes.anuladas) sonar('quitar');
+  if (accion === 'anotar-incidente') {
+    if (incidentes.length > antes.incidentes) sonar('listo');
+    else efectoError(raiz.querySelector('.caja-incidente-campos'));
+  }
+  if (accion === 'silencio' && !estaEnSilencio()) sonar('listo');
+
+  if (accion === 'cobrar') {
+    if (!vendio) {
+      // Falta el nombre (o el teléfono en WhatsApp): se sacude el campo vacío.
+      const campoVacio = [...raiz.querySelectorAll('input[data-cliente="nombre"], input[data-cliente="telefono"]')]
+        .find((campo) => !campo.value.trim());
+      efectoError(campoVacio);
+      campoVacio?.focus();
+      return;
+    }
+    const venta = ventas[ventas.length - 1];
+    sonar('cobrar');
+    vibrar([30, 40, 80]);
+    destello(formatoPesos(venta.total));
+  }
+  if (accion === 'pagar') {
+    sonar('cobrar');
+    destello(formatoPesos(ventas[Number(id.split(':')[0])].total));
+  }
+
+  // Si con esta venta se agotó algo: bip-bip-bip y la alerta late para que el cajero la vea.
+  if (Object.keys(agotamientos).length > antes.agotados) {
+    setTimeout(() => {
+      sonar('alerta');
+      vibrar([120, 80, 120]);
+    }, vendio ? 650 : 0);
+    animar(raiz.querySelector('.caja-stock-alerta'), 'efecto-latido');
+  }
 }
 
 // ---------- Pantalla ----------
@@ -406,8 +493,8 @@ function dibujarAlertaStock() {
   if (pocos.length === 0 && agotados.length === 0) return '';
   return `
     <section class="caja-stock-alerta" role="status">
-      ${pocos.length ? `<p><strong>⚠️ Quedan pocos:</strong> ${pocos.join(', ')}</p>` : ''}
-      ${agotados.length ? `<p><strong>⛔ Agotados:</strong> ${agotados.join(', ')}</p>` : ''}
+      ${pocos.length ? `<p><span class="efecto-luz efecto-luz-naranja" aria-hidden="true"></span><strong>Quedan pocos:</strong> ${pocos.join(', ')}</p>` : ''}
+      ${agotados.length ? `<p><span class="efecto-luz efecto-luz-roja" aria-hidden="true"></span><strong>Agotados:</strong> ${agotados.join(', ')}</p>` : ''}
     </section>`;
 }
 
@@ -700,6 +787,8 @@ function dibujarEncabezadoEvento() {
     <div class="caja-evento">
       <span>🟢 ${evento.tipo} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
       <span class="caja-evento-botones">
+        <button class="caja-boton-sonido" data-accion="silencio" aria-pressed="${!estaEnSilencio()}"
+          aria-label="${estaEnSilencio() ? 'Activar sonido y vibración' : 'Silenciar sonido y vibración'}">${estaEnSilencio() ? '🔇' : '🔊'}</button>
         <button class="caja-boton-incidente" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">💥 Incidente</button>
         <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
       </span>
@@ -815,7 +904,7 @@ function dibujar() {
 export function mostrar(contenedor) {
   // Se dibuja dentro de un div propio: así el "clic" no queda pegado al <main>
   // cuando se cambia de pestaña.
-  contenedor.innerHTML = `<style>${ESTILOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
   mensaje = '';  // el aviso de la última venta no se repite al volver a la pestaña
   raiz = document.createElement('div');
   raiz.addEventListener('click', alHacerClic);
@@ -920,6 +1009,11 @@ const ESTILOS = `
 
   /* Incidente: botón en el encabezado y panel tipo "parte de accidente" */
   .caja-evento-botones { display: flex; gap: 8px; }
+  .caja-boton-sonido {
+    min-width: 44px; min-height: 40px; border: 2px solid #ced4da; border-radius: var(--radio);
+    background: #fff; font-size: 1.15rem; cursor: pointer;
+  }
+  .caja-boton-sonido[aria-pressed="false"] { background: #f1f3f5; }
   .caja-boton-incidente {
     min-height: 40px; padding: 0 12px; border: 2px solid #f08c00; border-radius: var(--radio);
     background: #fff4e6; color: #a34700; font: inherit; font-weight: 700; cursor: pointer;
