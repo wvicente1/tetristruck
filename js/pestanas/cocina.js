@@ -40,6 +40,7 @@ let reloj = null;           // cada 1 s: actualiza la hora y revisa si algo camb
 let firmaDibujada = '';     // resumen de lo que está dibujado, para no redibujar si nada cambió
 let despachando = false;    // mientras la comanda "sale volando" no se redibuja
 let cantarActivo = localStorage.getItem(CLAVE_CANTAR) === '1';
+let sonidoActivado = false;  // alguien ya tocó la pantalla en Cocina (ver dibujarAvisoSonido)
 const pedidosVistos = new Set();   // números de pedido que ya estaban en la cola (para la campanita)
 const avisadosAtraso = new Set();  // pedidos que ya hicieron sonar el aviso de atraso
 const tachados = new Map();        // número de pedido → índices de productos tachados en la comanda
@@ -477,10 +478,29 @@ function dibujarColaVacia() {
     </div>`;
 }
 
+// Los navegadores no dejan sonar nada (ni campanita ni voz) hasta que alguien toca la página.
+// En la tablet de cocina puede que nadie la toque, así que se pide un toque al entrar.
+// navigator.userActivation dice si ya se tocó la página (p. ej. al llegar desde la barra de pestañas).
+function sonidoBloqueado() {
+  if (estaEnSilencio() || sonidoActivado) return false;
+  return navigator.userActivation ? !navigator.userActivation.hasBeenActive : true;
+}
+
+function dibujarAvisoSonido() {
+  if (!sonidoBloqueado()) return '';
+  return `
+    <button class="cocina-activar-sonido" data-accion="activar-sonido">
+      <span class="cocina-campana" aria-hidden="true">🔔</span>
+      <span><strong>Toca aquí para activar el sonido</strong>
+        <small>Así suena la campanita cuando llega un pedido nuevo.</small></span>
+    </button>`;
+}
+
 function dibujar() {
   firmaDibujada = firmaActual();
   if (!cajaEvento.iniciado || cajaEvento.cerrado) {
     raiz.innerHTML = `
+      ${dibujarAvisoSonido()}
       <section class="cocina-tablero cocina-tablero-apagado">
         <div class="cocina-tablero-cabeza"><h2>🍳 Pase de cocina</h2><span class="cocina-reloj" id="cocina-reloj">${horaConSegundos()}</span></div>
         <p>${cajaEvento.cerrado ? 'El evento ya se cerró. ¡Buen trabajo!' : 'No hay un evento en curso. Cuando la Caja inicie el evento, aquí aparecerán los pedidos.'}</p>
@@ -490,6 +510,7 @@ function dibujar() {
   }
   const cola = pedidosEnCola(ventas, productos);
   raiz.innerHTML = `
+    ${dibujarAvisoSonido()}
     ${dibujarTablero(cola)}
     <div class="cocina-riel" aria-hidden="true"></div>
     ${cola.length === 0 ? dibujarColaVacia() : `<div class="cocina-cola">${cola.map(dibujarComanda).join('')}</div>`}
@@ -502,9 +523,17 @@ function dibujar() {
 // ---------- Toques ----------
 
 function alHacerClic(clic) {
+  // Cualquier toque en Cocina ya deja sonar; el aviso de "activar el sonido" se va.
+  sonidoActivado = true;
+  raiz.querySelector('.cocina-activar-sonido')?.remove();
   const boton = clic.target.closest('button[data-accion]');
   if (!boton) return;
   const { accion, id } = boton.dataset;
+  if (accion === 'activar-sonido') {
+    sonar('pedido');  // prueba: así sonará un pedido nuevo
+    vibrar([60, 60, 60]);
+    cantar('Sonido activado.');
+  }
   if (accion === 'tachar') {
     alternarTachado(boton);
     return;
@@ -841,6 +870,18 @@ const ESTILOS = `
   .cocina-sim-activo { background: #7048e8; border-color: #7048e8; color: #fff; box-shadow: 0 0 14px rgb(112 72 232 / 0.5); }
   .cocina-sim-apagar { border-color: var(--color-borde); color: var(--color-texto); }
   .efecto-luz-verde { background: #40c057; box-shadow: 0 0 8px 2px rgb(64 192 87 / 0.7); }
+
+  /* ---------- Aviso para activar el sonido (la campana se mueve para llamar la atención) ---------- */
+  .cocina-activar-sonido {
+    position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 12px; width: 100%;
+    margin-bottom: 12px; padding: 14px 16px; border: none; border-radius: 16px; cursor: pointer;
+    background: linear-gradient(135deg, #ff922b, #e8590c); color: #fff; font: inherit; text-align: left;
+    box-shadow: 0 8px 22px rgb(232 89 12 / 0.45); animation: efecto-latido 1.2s ease-in-out infinite;
+  }
+  .cocina-activar-sonido strong { display: block; font-size: 1.15rem; }
+  .cocina-activar-sonido small { opacity: 0.92; }
+  .cocina-campana { font-size: 2.2rem; animation: cocina-campana 1.2s ease-in-out infinite; transform-origin: top center; }
+  @keyframes cocina-campana { 0%, 50%, 100% { rotate: 0deg; } 10%, 30% { rotate: 18deg; } 20%, 40% { rotate: -18deg; } }
 
   /* ---------- Celebraciones ---------- */
   .cocina-cartel {
