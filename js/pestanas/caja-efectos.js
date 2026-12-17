@@ -3,6 +3,7 @@
 // - Los sonidos se crean con código (Web Audio): no hay archivos que descargar y funcionan sin internet.
 // - La vibración funciona en celulares Android (en iPhone el navegador no la permite: no pasa nada).
 // - Con el botón 🔊/🔇 de Caja se apagan sonido y vibración; queda guardado en el celular.
+// - Música de ambiente suave solo mientras se está en Caja; el botón 🎵 la apaga sin apagar lo demás.
 // - Si el celular tiene activado "reducir movimiento", las animaciones no se mueven.
 
 const CLAVE_SILENCIO = 'tetristruck-silencio';
@@ -16,6 +17,8 @@ export function estaEnSilencio() {
 export function alternarSilencio() {
   silencio = !silencio;
   localStorage.setItem(CLAVE_SILENCIO, silencio ? '1' : '0');
+  if (silencio) detenerAmbiente();
+  else iniciarAmbiente();
   return silencio;
 }
 
@@ -63,6 +66,96 @@ export function sonar(nombre) {
   } catch {
     // Si el navegador no tiene sonido, la app sigue igual.
   }
+}
+
+// ---------- Música de ambiente (solo en Caja) ----------
+// Acordes suaves y graves que entran y salen despacio, con un filtro que les quita lo chillón.
+// Volumen muy bajo para que los sonidos de venta se escuchen encima. Se apaga con 🎵 o 🔇.
+
+const CLAVE_AMBIENTE = 'tetristruck-ambiente';
+let ambienteActivo = localStorage.getItem(CLAVE_AMBIENTE) !== '0';  // encendida, salvo que se haya apagado
+let ambiente = null;  // { salida, temporizador } mientras suena
+
+const VOLUMEN_AMBIENTE = 0.05;
+const SEGUNDOS_POR_ACORDE = 7;
+// Do, La menor, Fa y Sol (frecuencias en Hz, notas graves).
+const ACORDES = [
+  [130.81, 196.0, 329.63],
+  [110.0, 164.81, 261.63],
+  [87.31, 174.61, 220.0],
+  [98.0, 146.83, 246.94],
+];
+
+export function ambienteEncendido() {
+  return ambienteActivo;
+}
+
+// Un acorde que sube despacio, se queda y baja despacio (se solapa con el siguiente).
+function tocarAcorde(acorde, salida) {
+  const empieza = audio.currentTime;
+  const dura = SEGUNDOS_POR_ACORDE + 2.5;
+  for (const frecuencia of acorde) {
+    const oscilador = audio.createOscillator();
+    const volumen = audio.createGain();
+    oscilador.type = 'sine';
+    oscilador.frequency.value = frecuencia;
+    volumen.gain.setValueAtTime(0, empieza);
+    volumen.gain.linearRampToValueAtTime(0.33, empieza + 2.5);
+    volumen.gain.setValueAtTime(0.33, empieza + dura - 2.5);
+    volumen.gain.linearRampToValueAtTime(0, empieza + dura);
+    oscilador.connect(volumen).connect(salida);
+    oscilador.start(empieza);
+    oscilador.stop(empieza + dura + 0.1);
+  }
+}
+
+export function iniciarAmbiente() {
+  if (!ambienteActivo || silencio) return;
+  try {
+    audio ??= new AudioContext();
+    if (audio.state !== 'running') {
+      // Sin un toque antes, el navegador deja el audio en pausa: se parte solo cuando lo permita,
+      // para que los acordes no se acumulen y suenen todos juntos.
+      audio.resume().then(() => { if (audio.state === 'running') iniciarAmbiente(); }).catch(() => {});
+      return;
+    }
+    if (ambiente) return;  // ya está sonando
+    const salida = audio.createGain();
+    const filtro = audio.createBiquadFilter();
+    filtro.type = 'lowpass';
+    filtro.frequency.value = 800;
+    salida.gain.setValueAtTime(0, audio.currentTime);
+    salida.gain.linearRampToValueAtTime(VOLUMEN_AMBIENTE, audio.currentTime + 3);  // entra suave
+    salida.connect(filtro).connect(audio.destination);
+    let numero = 0;
+    const siguiente = () => {
+      tocarAcorde(ACORDES[numero % ACORDES.length], salida);
+      numero += 1;
+    };
+    siguiente();
+    ambiente = { salida, temporizador: setInterval(siguiente, SEGUNDOS_POR_ACORDE * 1000) };
+  } catch {
+    // Sin sonido en el navegador: la app sigue igual.
+  }
+}
+
+export function detenerAmbiente() {
+  if (!ambiente) return;
+  const { salida, temporizador } = ambiente;
+  ambiente = null;
+  clearInterval(temporizador);
+  salida.gain.cancelScheduledValues(audio.currentTime);
+  salida.gain.setValueAtTime(salida.gain.value, audio.currentTime);
+  salida.gain.linearRampToValueAtTime(0, audio.currentTime + 1);  // se apaga suave
+  setTimeout(() => salida.disconnect(), 1200);
+}
+
+export function alternarAmbiente() {
+  ambienteActivo = !ambienteActivo;
+  localStorage.setItem(CLAVE_AMBIENTE, ambienteActivo ? '1' : '0');
+  if (ambienteActivo) iniciarAmbiente();
+  else detenerAmbiente();
+  return ambienteActivo;
 }
 
 // patron: milisegundos de vibración, o una lista [vibra, pausa, vibra...].

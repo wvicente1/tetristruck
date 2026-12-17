@@ -10,6 +10,7 @@
 import { dibujoProducto, iconoSeCayo } from './caja-dibujos.js';
 import {
   sonar, vibrar, animar, destello, estaEnSilencio, alternarSilencio, ESTILOS_EFECTOS,
+  iniciarAmbiente, detenerAmbiente, alternarAmbiente, ambienteEncendido,
 } from './caja-efectos.js';
 import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
@@ -282,6 +283,8 @@ function mostrarAvisoFlotante() {
 }
 
 function alHacerClic(clic) {
+  // La música de ambiente parte con el primer toque (los navegadores no dejan sonar antes).
+  if (!clic.target.closest('[data-accion="ambiente"], [data-accion="silencio"]')) iniciarAmbiente();
   const boton = clic.target.closest('button[data-accion]');
   if (!boton) return;
 
@@ -340,6 +343,7 @@ function alHacerClic(clic) {
     return;
   }
   if (accion === 'silencio') alternarSilencio();
+  if (accion === 'ambiente') alternarAmbiente();
   if (accion === 'billete') recibido += Number(id);
   if (accion === 'justo') recibido = totalPedido();
   if (accion === 'borrar-recibido') recibido = 0;
@@ -787,6 +791,8 @@ function dibujarEncabezadoEvento() {
     <div class="caja-evento">
       <span>🟢 ${evento.tipo} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
       <span class="caja-evento-botones">
+        <button class="caja-boton-sonido" data-accion="ambiente" aria-pressed="${ambienteEncendido()}"
+          aria-label="${ambienteEncendido() ? 'Apagar música de ambiente' : 'Encender música de ambiente'}">🎵</button>
         <button class="caja-boton-sonido" data-accion="silencio" aria-pressed="${!estaEnSilencio()}"
           aria-label="${estaEnSilencio() ? 'Activar sonido y vibración' : 'Silenciar sonido y vibración'}">${estaEnSilencio() ? '🔇' : '🔊'}</button>
         <button class="caja-boton-incidente" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">💥 Incidente</button>
@@ -924,7 +930,24 @@ export function mostrar(contenedor) {
     raiz.querySelector('#caja-incidente-unidad').textContent = insumo ? insumo.unidad : '';
   });
   contenedor.appendChild(raiz);
+  vigilarSalidaDeCaja();
+  iniciarAmbiente();  // si ya se tocó algo antes en la app, la música vuelve al entrar
   dibujar();
+}
+
+// La música de ambiente suena solo mientras se está en Caja:
+// se apaga al ir a otra pestaña o al minimizar la app, y vuelve al regresar.
+let vigilando = false;
+function vigilarSalidaDeCaja() {
+  if (vigilando) return;
+  vigilando = true;
+  window.addEventListener('hashchange', () => {
+    if (location.hash !== '#caja') detenerAmbiente();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) detenerAmbiente();
+    else if (location.hash === '#caja') iniciarAmbiente();
+  });
 }
 
 // Estilos solo de Caja (para no tocar css/estilos.css, que es compartido).
@@ -1013,7 +1036,7 @@ const ESTILOS = `
     min-width: 44px; min-height: 40px; border: 2px solid #ced4da; border-radius: var(--radio);
     background: #fff; font-size: 1.15rem; cursor: pointer;
   }
-  .caja-boton-sonido[aria-pressed="false"] { background: #f1f3f5; }
+  .caja-boton-sonido[aria-pressed="false"] { background: #f1f3f5; opacity: 0.55; }
   .caja-boton-incidente {
     min-height: 40px; padding: 0 12px; border: 2px solid #f08c00; border-radius: var(--radio);
     background: #fff4e6; color: #a34700; font: inherit; font-weight: 700; cursor: pointer;
