@@ -48,7 +48,7 @@ function tocarNota(frecuencia, inicio, duracion, forma) {
   oscilador.type = forma;
   oscilador.frequency.value = frecuencia;
   // Sube rápido y baja suave, para que no suene a "clic" seco.
-  const fuerte = forma === 'sine' || forma === 'triangle' ? 0.25 : 0.08;
+  const fuerte = forma === 'sine' || forma === 'triangle' ? 0.3 : 0.14;
   volumen.gain.setValueAtTime(0.0001, empieza);
   volumen.gain.exponentialRampToValueAtTime(fuerte, empieza + 0.01);
   volumen.gain.exponentialRampToValueAtTime(0.0001, empieza + duracion);
@@ -63,49 +63,145 @@ export function sonar(nombre) {
     audio ??= new AudioContext();
     if (audio.state === 'suspended') audio.resume();
     for (const [frecuencia, inicio, duracion, forma] of SONIDOS[nombre]) tocarNota(frecuencia, inicio, duracion, forma);
+    bajarMusicaUnMomento();
   } catch {
     // Si el navegador no tiene sonido, la app sigue igual.
   }
 }
 
-// ---------- Música de ambiente (solo en Caja) ----------
-// Acordes suaves y graves que entran y salen despacio, con un filtro que les quita lo chillón.
-// Volumen muy bajo para que los sonidos de venta se escuchen encima. Se apaga con 🎵 o 🔇.
+// ---------- Música de ambiente tipo mall (solo en Caja) ----------
+// Una canción alegre y original, tocada en vivo por el navegador como una caja de ritmos:
+// bombo, palmas y platillo; un bajo saltarín; acordes de piano y una melodía de 8 compases.
+// Va más bajo que los sonidos de venta para que el ¡cha-ching! se escuche encima.
+// Se apaga con 🎵 (solo la música) o 🔇 (todo).
+//
+// Cómo se arma: la canción se divide en "pasos" de semicorchea (16 por compás).
+// Un reloj revisa cada 30 ms qué pasos vienen y los programa un poquito antes, para que el ritmo no se atrase.
 
 const CLAVE_AMBIENTE = 'tetristruck-ambiente';
 let ambienteActivo = localStorage.getItem(CLAVE_AMBIENTE) !== '0';  // encendida, salvo que se haya apagado
 let ambiente = null;  // { salida, temporizador } mientras suena
 
-const VOLUMEN_AMBIENTE = 0.05;
-const SEGUNDOS_POR_ACORDE = 7;
-// Do, La menor, Fa y Sol (frecuencias en Hz, notas graves).
-const ACORDES = [
-  [130.81, 196.0, 329.63],
-  [110.0, 164.81, 261.63],
-  [87.31, 174.61, 220.0],
-  [98.0, 146.83, 246.94],
+const VOLUMEN_AMBIENTE = 0.3;
+const PULSOS_POR_MINUTO = 112;
+const SEMICORCHEA = 60 / PULSOS_POR_MINUTO / 4;  // segundos que dura un paso
+
+// Notas en número MIDI (60 = Do central). Se pasan a Hz con notaAHz.
+function notaAHz(nota) {
+  return 440 * 2 ** ((nota - 69) / 12);
+}
+
+// 4 compases que se repiten: Do maj7, La m7, Re m7 y Sol7 (acordes "de mall").
+const PROGRESION = [
+  { bajo: 48, piano: [60, 64, 67, 71] },
+  { bajo: 45, piano: [57, 60, 64, 67] },
+  { bajo: 50, piano: [60, 62, 65, 69] },
+  { bajo: 43, piano: [59, 62, 65, 67] },
+];
+
+// Bajo: en qué paso del compás suena y cuánto sube desde la nota del acorde (12 = una octava).
+const BAJO = [[0, 0], [3, 0], [6, 12], [8, 0], [10, 7], [14, 12]];
+// Piano: golpes cortos a contratiempo.
+const PIANO = [0, 6, 10];
+
+// Melodía de 8 compases: [paso, nota, duración en pasos].
+const MELODIA = [
+  [[0, 76, 2], [2, 79, 2], [4, 81, 3], [8, 79, 2], [10, 76, 2], [12, 74, 4]],
+  [[0, 72, 2], [2, 76, 2], [4, 74, 6], [12, 72, 2], [14, 69, 2]],
+  [[0, 74, 2], [2, 77, 2], [4, 81, 4], [8, 79, 2], [10, 77, 2], [12, 74, 4]],
+  [[0, 79, 3], [4, 77, 2], [6, 74, 2], [8, 71, 4], [12, 74, 2], [14, 77, 2]],
+  [[0, 76, 6], [8, 79, 2], [10, 81, 2], [12, 84, 4]],
+  [[0, 81, 2], [2, 79, 2], [4, 76, 4], [8, 72, 2], [10, 74, 2], [12, 76, 4]],
+  [[0, 77, 2], [2, 76, 2], [4, 74, 2], [6, 72, 2], [8, 74, 4], [12, 77, 4]],
+  [[0, 79, 4], [4, 77, 2], [6, 74, 2], [8, 71, 8]],
 ];
 
 export function ambienteEncendido() {
   return ambienteActivo;
 }
 
-// Un acorde que sube despacio, se queda y baja despacio (se solapa con el siguiente).
-function tocarAcorde(acorde, salida) {
-  const empieza = audio.currentTime;
-  const dura = SEGUNDOS_POR_ACORDE + 2.5;
-  for (const frecuencia of acorde) {
-    const oscilador = audio.createOscillator();
-    const volumen = audio.createGain();
-    oscilador.type = 'sine';
-    oscilador.frequency.value = frecuencia;
-    volumen.gain.setValueAtTime(0, empieza);
-    volumen.gain.linearRampToValueAtTime(0.33, empieza + 2.5);
-    volumen.gain.setValueAtTime(0.33, empieza + dura - 2.5);
-    volumen.gain.linearRampToValueAtTime(0, empieza + dura);
-    oscilador.connect(volumen).connect(salida);
-    oscilador.start(empieza);
-    oscilador.stop(empieza + dura + 0.1);
+// Como en la radio: cuando suena un efecto (¡cha-ching!), la música baja un momento y vuelve sola.
+function bajarMusicaUnMomento() {
+  if (!ambiente) return;
+  const volumen = ambiente.salida.gain;
+  const ahora = audio.currentTime;
+  volumen.cancelScheduledValues(ahora);
+  volumen.setValueAtTime(volumen.value, ahora);
+  volumen.linearRampToValueAtTime(VOLUMEN_AMBIENTE * 0.3, ahora + 0.05);
+  volumen.setValueAtTime(VOLUMEN_AMBIENTE * 0.3, ahora + 0.5);
+  volumen.linearRampToValueAtTime(VOLUMEN_AMBIENTE, ahora + 1.2);
+}
+
+// Una nota con un golpe al inicio que se apaga sola (como una tecla).
+function nota(frecuencia, cuando, duracion, forma, fuerza, salida) {
+  const oscilador = audio.createOscillator();
+  const volumen = audio.createGain();
+  oscilador.type = forma;
+  oscilador.frequency.value = frecuencia;
+  volumen.gain.setValueAtTime(0.0001, cuando);
+  volumen.gain.exponentialRampToValueAtTime(fuerza, cuando + 0.01);
+  volumen.gain.exponentialRampToValueAtTime(0.0001, cuando + duracion);
+  oscilador.connect(volumen).connect(salida);
+  oscilador.start(cuando);
+  oscilador.stop(cuando + duracion + 0.05);
+}
+
+// Ruido blanco (para palmas y platillo): se crea una vez y se reutiliza.
+let ruido = null;
+function ruidoBlanco() {
+  if (ruido) return ruido;
+  ruido = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  const datos = ruido.getChannelData(0);
+  for (let i = 0; i < datos.length; i += 1) datos[i] = Math.random() * 2 - 1;
+  return ruido;
+}
+
+// Golpe de ruido filtrado: palmas (tono medio) o platillo (agudo y cortito).
+function golpeDeRuido(cuando, duracion, tipoFiltro, frecuencia, fuerza, salida) {
+  const fuente = audio.createBufferSource();
+  fuente.buffer = ruidoBlanco();
+  const filtro = audio.createBiquadFilter();
+  filtro.type = tipoFiltro;
+  filtro.frequency.value = frecuencia;
+  const volumen = audio.createGain();
+  volumen.gain.setValueAtTime(fuerza, cuando);
+  volumen.gain.exponentialRampToValueAtTime(0.0001, cuando + duracion);
+  fuente.connect(filtro).connect(volumen).connect(salida);
+  fuente.start(cuando);
+  fuente.stop(cuando + duracion + 0.02);
+}
+
+// Bombo: un tono que cae rápido de agudo a grave.
+function bombo(cuando, salida) {
+  const oscilador = audio.createOscillator();
+  const volumen = audio.createGain();
+  oscilador.frequency.setValueAtTime(150, cuando);
+  oscilador.frequency.exponentialRampToValueAtTime(50, cuando + 0.12);
+  volumen.gain.setValueAtTime(0.7, cuando);
+  volumen.gain.exponentialRampToValueAtTime(0.0001, cuando + 0.2);
+  oscilador.connect(volumen).connect(salida);
+  oscilador.start(cuando);
+  oscilador.stop(cuando + 0.22);
+}
+
+// Todo lo que suena en un paso de la canción.
+function tocarPaso(numeroPaso, cuando, salida) {
+  const compas = Math.floor(numeroPaso / 16);
+  const paso = numeroPaso % 16;
+  const acorde = PROGRESION[compas % PROGRESION.length];
+
+  if (paso === 0 || paso === 8) bombo(cuando, salida);
+  if (paso === 4 || paso === 12) golpeDeRuido(cuando, 0.12, 'bandpass', 1500, 0.35, salida);      // palmas
+  if (paso % 4 === 2) golpeDeRuido(cuando, 0.04, 'highpass', 7000, 0.12, salida);                 // platillo
+
+  for (const [pasoBajo, sube] of BAJO) {
+    if (pasoBajo === paso) nota(notaAHz(acorde.bajo + sube), cuando, SEMICORCHEA * 1.8, 'triangle', 0.45, salida);
+  }
+  if (PIANO.includes(paso)) {
+    for (const notaPiano of acorde.piano) nota(notaAHz(notaPiano), cuando, 0.3, 'triangle', 0.07, salida);
+  }
+  for (const [pasoMelodia, notaMelodia, largo] of MELODIA[compas % MELODIA.length]) {
+    if (pasoMelodia === paso) nota(notaAHz(notaMelodia), cuando, SEMICORCHEA * largo, 'sine', 0.22, salida);
   }
 }
 
@@ -121,19 +217,23 @@ export function iniciarAmbiente() {
     }
     if (ambiente) return;  // ya está sonando
     const salida = audio.createGain();
-    const filtro = audio.createBiquadFilter();
-    filtro.type = 'lowpass';
-    filtro.frequency.value = 800;
     salida.gain.setValueAtTime(0, audio.currentTime);
-    salida.gain.linearRampToValueAtTime(VOLUMEN_AMBIENTE, audio.currentTime + 3);  // entra suave
-    salida.connect(filtro).connect(audio.destination);
-    let numero = 0;
-    const siguiente = () => {
-      tocarAcorde(ACORDES[numero % ACORDES.length], salida);
-      numero += 1;
+    salida.gain.linearRampToValueAtTime(VOLUMEN_AMBIENTE, audio.currentTime + 2);  // entra suave
+    salida.connect(audio.destination);
+    let numeroPaso = 0;
+    let proximo = audio.currentTime + 0.1;
+    // Programa los pasos que vienen en los próximos 0,15 s.
+    const programar = () => {
+      // Si el celular se trabó, se salta lo atrasado en vez de tocarlo todo de golpe.
+      if (proximo < audio.currentTime - 0.2) proximo = audio.currentTime + 0.05;
+      while (proximo < audio.currentTime + 0.15) {
+        tocarPaso(numeroPaso, proximo, salida);
+        proximo += SEMICORCHEA;
+        numeroPaso += 1;
+      }
     };
-    siguiente();
-    ambiente = { salida, temporizador: setInterval(siguiente, SEGUNDOS_POR_ACORDE * 1000) };
+    programar();
+    ambiente = { salida, temporizador: setInterval(programar, 30) };
   } catch {
     // Sin sonido en el navegador: la app sigue igual.
   }
