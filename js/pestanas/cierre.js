@@ -11,6 +11,7 @@ import {
   empezarNuevoEvento, noAtendidos, agotamientos, incidentes,
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
+import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
 } from '../logica/mermas.js';
@@ -185,6 +186,18 @@ function cerrarEvento() {
   };
   console.log('Cierre guardado (en memoria):', cajaEvento.cierre);
   dibujar();
+  celebrarCierre();
+}
+
+// Al cerrar: la ganancia sube como un marcador y, si se ganó, fanfarria y confeti.
+function celebrarCierre() {
+  const { ganancia } = cajaEvento.cierre;
+  contarHasta(raiz.querySelector('.cierre-heroe strong'), ganancia, formatoPesos);
+  if (ganancia > 0) {
+    sonar('fanfarria');
+    vibrar([40, 60, 40, 60, 120]);
+    confeti();
+  }
 }
 
 // ---------- Pantalla ----------
@@ -445,7 +458,7 @@ function dibujar() {
 }
 
 export function mostrar(contenedor) {
-  contenedor.innerHTML = `<style>${ESTILOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
   raiz = document.createElement('div');
   raiz.addEventListener('click', (clic) => {
     if (clic.target.closest('[data-accion="cerrar"]')) cerrarEvento();
