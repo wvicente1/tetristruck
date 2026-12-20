@@ -496,8 +496,10 @@ const ESTILOS = `
   .cierre-grande { font-size: 1.8rem; font-weight: 700; }
   .cierre-grande small { font-size: 0.9rem; font-weight: 400; }
   .cierre-pendiente { color: #9a3f0b; }
-  .cierre-campo { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
+  /* minmax(0, 1fr) y min-width: 0 evitan que el campo se salga en celulares de 320 px */
+  .cierre-campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 12px 0; font-weight: 600; }
   .cierre-campo input {
+    width: 100%; min-width: 0;
     min-height: 48px; padding: 0 12px; border: 1px solid var(--color-borde); border-radius: var(--radio);
     font: inherit; font-size: 1.2rem;
   }
