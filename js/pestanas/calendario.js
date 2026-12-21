@@ -30,6 +30,7 @@ let eventoAbierto = null;     // el evento cuya sugerencia de carga o lista de c
 let productosTocados = false; // si el dueño ya cambió los productos a mano
 let problemas = [];           // lo que falta para poder guardar
 let mensaje = '';             // aviso arriba de la lista (ej: "Evento guardado")
+let pedido = null;            // vista que pidió otra pestaña (ej.: Inicio) para cuando se abra el Calendario
 
 // ---------- Ayudantes ----------
 
@@ -386,7 +387,30 @@ function alCambiar(evento) {
   }
 }
 
-export function mostrar(contenedor) {
+// Abre el Calendario directo en una vista. Lo usa Inicio para sus botones, por ejemplo:
+//   abrirEnCalendario('compras', evento.id)   → lista de compras de ese evento
+//   abrirEnCalendario('carga', evento.id)     → sugerencia de carga de ese evento
+//   abrirEnCalendario('nuevo')                → formulario para crear un evento
+// Se anota el pedido y se cambia de pestaña; al mostrarse, el Calendario lo atiende.
+export function abrirEnCalendario(vistaPedida, eventoId = null) {
+  pedido = { vista: vistaPedida, eventoId };
+  location.hash = '#calendario';
+}
+
+async function atenderPedido() {
+  const { vista: vistaPedida, eventoId } = pedido;
+  pedido = null;
+  if (vistaPedida === 'nuevo') abrirFormulario();
+  if (vistaPedida === 'carga' || vistaPedida === 'compras') {
+    const evento = await leerEvento(eventoId);
+    if (evento) {
+      vista = vistaPedida;
+      eventoAbierto = evento;
+    }
+  }
+}
+
+export async function mostrar(contenedor) {
   contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_CARGA}${ESTILOS_COMPRAS}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'calendario';
@@ -395,7 +419,8 @@ export function mostrar(contenedor) {
   raiz.addEventListener('change', alCambiar);
   contenedor.appendChild(raiz);
   volverALaLista();
-  dibujar();
+  if (pedido) await atenderPedido();
+  await dibujar();
 }
 
 // Estilos solo del Calendario (para no tocar css/estilos.css, que es compartido).
