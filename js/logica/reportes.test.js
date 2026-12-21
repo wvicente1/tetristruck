@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   eventosDelTipo, resumenDeEventos, productosQueSeAgotan, mermasPorInsumo, factorDesdeMerma,
-  sugerirFactores,
+  sugerirFactores, detalleDeProductos, totalDeCompras,
 } from './reportes.js';
 import { insumos } from '../../datos-simulados/catalogo.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
@@ -102,4 +102,53 @@ test('con los 15 eventos simulados se descubren las mermas que se inventaron', (
   const sugeridos = Object.fromEntries(sugerirFactores(eventosPasados, insumos).map((f) => [f.insumoId, f.sugerido]));
   // Ver MERMA_REAL en datos-simulados/eventos-pasados.js: lechuga 12 %, palta 10 %, tomate 6 %, carne 5 %.
   assert.deepEqual(sugeridos, { lechuga: 1.1, palta: 1.1, tomate: 1.05, carne: 1.05 });
+});
+
+// ---------- Detalle de un evento ----------
+
+test('detalle: llevó, vendió, sobró y a qué hora se agotó cada producto', () => {
+  const registroDetalle = {
+    evento: {
+      productos: [{ productoId: 'completo-italiano' }, { productoId: 'hamburguesa' }, { productoId: 'te' }],
+      carga: { productos: [{ productoId: 'completo-italiano', elegido: 40 }, { productoId: 'hamburguesa', elegido: 20 }] },
+    },
+    ventas: [
+      { items: [{ productoId: 'completo-italiano', cantidad: 2 }, { productoId: 'hamburguesa', cantidad: 20 }] },
+      { items: [{ productoId: 'completo-italiano', cantidad: 30 }] },
+      { anulada: true, items: [{ productoId: 'completo-italiano', cantidad: 5 }] },
+    ],
+    agotamientos: [{ productoId: 'hamburguesa', hora: '2026-10-03T21:00:00.000Z' }],
+    noAtendidos: [{ productoId: 'hamburguesa' }, { productoId: 'hamburguesa' }],
+  };
+  assert.deepEqual(detalleDeProductos(registroDetalle), [
+    { productoId: 'completo-italiano', llevo: 40, vendio: 32, sobro: 8, agotadoA: null, noAtendidos: 0 },
+    { productoId: 'hamburguesa', llevo: 20, vendio: 20, sobro: 0, agotadoA: '2026-10-03T21:00:00.000Z', noAtendidos: 2 },
+    { productoId: 'te', llevo: null, vendio: 0, sobro: null, agotadoA: null, noAtendidos: 0 },
+  ]);
+});
+
+test('detalle de un evento sin cierre: no hay ventas (vendió = null)', () => {
+  const [fila] = detalleDeProductos({
+    evento: { productos: [{ productoId: 'completo-italiano' }], carga: { productos: [{ productoId: 'completo-italiano', elegido: 40 }] } },
+    ventas: null,
+  });
+  assert.deepEqual(fila, { productoId: 'completo-italiano', llevo: 40, vendio: null, sobro: null, agotadoA: null, noAtendidos: 0 });
+});
+
+test('total de compras: cuenta solo lo comprado', () => {
+  const compras = [
+    { comprado: true, costoEstimado: 7500, precio: 7390 },
+    { comprado: true, costoEstimado: 15000, precio: 15950 },
+    { comprado: false, costoEstimado: 4000, precio: null },
+  ];
+  assert.deepEqual(totalDeCompras(compras), { compradas: 2, total: 3, estimado: 22500, pagado: 23340 });
+  assert.deepEqual(totalDeCompras(undefined), { compradas: 0, total: 0, estimado: 0, pagado: 0 });
+});
+
+test('cada evento simulado trae lo que se llevó y lo que se compró', () => {
+  for (const registroSimulado of eventosPasados) {
+    const filas = detalleDeProductos(registroSimulado);
+    assert.ok(filas.every((fila) => fila.llevo !== null && fila.vendio <= fila.llevo), registroSimulado.evento.id);
+    assert.ok(totalDeCompras(registroSimulado.evento.compras).pagado > 0, registroSimulado.evento.id);
+  }
 });

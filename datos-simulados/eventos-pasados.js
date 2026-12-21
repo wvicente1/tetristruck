@@ -20,6 +20,7 @@
 
 import { productos, insumos } from './catalogo.js';
 import { consumoPorVentas, calcularMermas, costoDeLoVendido, gananciaDelEvento } from '../js/logica/mermas.js';
+import { listaDeCompras } from '../js/logica/compras.js';
 
 // ---------- Los 15 eventos ----------
 // Ferias: sábado o domingo de 12:00 a 20:00. Conciertos: viernes o sábado de 19:00 a 23:00.
@@ -224,7 +225,41 @@ function generarCierre(definicion, carga, ventas) {
   return { eventoId: definicion.id, totalVendido, mermas, costoVendido, costoMermas, ganancia };
 }
 
-// Arma un evento cerrado completo: { evento, ventas, noAtendidos, agotamientos, cierre }.
+// ---------- Lo que se llevó y lo que se compró ----------
+// Con el mismo formato que guarda el Calendario (carga y compras del evento), para ver el detalle
+// de cada evento en Reportes. Estos eventos son de antes de la sugerencia de carga: no hay "sugerido".
+
+// El día antes de una fecha ("2026-10-03" → "2026-10-02").
+function diaAnterior(fecha) {
+  const dia = new Date(`${fecha}T12:00:00Z`);
+  dia.setUTCDate(dia.getUTCDate() - 1);
+  return dia.toISOString().slice(0, 10);
+}
+
+function generarCargaYCompras(definicion, carga) {
+  const azar = crearAzar(semillaDeTexto(`${definicion.id}-compras`));
+  const itemsDeLaCarga = Object.entries(carga).map(([productoId, cantidad]) => ({ productoId, cantidad }));
+  const elegida = Object.entries(consumoPorVentas([{ items: itemsDeLaCarga }], productos))
+    .map(([insumoId, cantidad]) => ({ insumoId, cantidad: Math.ceil(cantidad) }));
+  // Todo se compró el día anterior; lo pagado varía hasta un 10 % de lo estimado, en pesos redondos.
+  const compras = listaDeCompras(elegida, insumos, {}).map((compra) => ({
+    ...compra,
+    comprado: true,
+    precio: Math.round((compra.costoEstimado * (0.9 + azar() * 0.2)) / 10) * 10,
+    fecha: diaAnterior(definicion.fecha),
+  }));
+  return {
+    carga: {
+      productos: itemsDeLaCarga.map(({ productoId, cantidad }) => ({ productoId, sugerido: null, elegido: cantidad })),
+      sugerida: null,
+      elegida,
+    },
+    compras,
+  };
+}
+
+// Arma un evento cerrado completo: { evento, ventas, noAtendidos, agotamientos, cierre },
+// con la carga y las compras dentro del evento.
 function generarEvento(definicion) {
   const azar = crearAzar(semillaDeTexto(definicion.id));
   const { recargo, ...datosDelEvento } = definicion;
@@ -232,9 +267,11 @@ function generarEvento(definicion) {
     const producto = productos.find((p) => p.id === productoId);
     return { productoId, precio: precioDelEvento(producto, recargo) };
   });
-  const evento = { ...datosDelEvento, estado: 'cerrado', productos: productosDelEvento };
-
   const carga = cargaDelCamion(definicion, azar);
+  const evento = {
+    ...datosDelEvento, estado: 'cerrado', productos: productosDelEvento, ...generarCargaYCompras(definicion, carga),
+  };
+
   const quedan = { ...carga };
   const ventas = [];
   const noAtendidos = [];
