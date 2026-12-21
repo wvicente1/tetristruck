@@ -6,6 +6,11 @@
 
 export const ASISTENCIAS = ['baja', 'media', 'alta'];
 
+// Un evento puede terminar después de la medianoche (ej.: de 22:00 a 02:00), pero no durar más
+// de esto: así se detecta un error de tipeo (ej.: de 10:00 a 09:00 serían 23 horas).
+export const MAXIMO_HORAS = 16;
+const MINUTOS_POR_DIA = 24 * 60;
+
 // Fecha de hoy como texto "2026-12-21", en la hora del celular (no en UTC).
 export function fechaComoTexto(fecha = new Date()) {
   const dosDigitos = (numero) => String(numero).padStart(2, '0');
@@ -18,9 +23,35 @@ export function aMinutos(hora) {
   return horas * 60 + minutos;
 }
 
+// ¿Termina al día siguiente? Pasa cuando la hora de término es antes que la de inicio (22:00 → 02:00).
+export function terminaAlDiaSiguiente(evento) {
+  return aMinutos(evento.horaFin) < aMinutos(evento.horaInicio);
+}
+
 // Cuántas horas dura el evento. La sugerencia de carga la usa para calcular ventas por hora.
+// De 22:00 a 02:00 son 4 horas (se cruza la medianoche).
 export function duracionEnHoras(evento) {
-  return (aMinutos(evento.horaFin) - aMinutos(evento.horaInicio)) / 60;
+  let minutos = aMinutos(evento.horaFin) - aMinutos(evento.horaInicio);
+  if (minutos < 0) minutos += MINUTOS_POR_DIA;
+  return minutos / 60;
+}
+
+// "2027-01-09" → "2027-01-10"
+export function diaSiguiente(fecha) {
+  const dia = new Date(`${fecha}T00:00:00Z`);
+  dia.setUTCDate(dia.getUTCDate() + 1);
+  return dia.toISOString().slice(0, 10);
+}
+
+// Fecha en que termina el evento: la misma, o la del día siguiente si cruza la medianoche.
+export function fechaDeTermino(evento) {
+  return terminaAlDiaSiguiente(evento) ? diaSiguiente(evento.fecha) : evento.fecha;
+}
+
+// "12:00–20:00" o "22:00–02:00 (termina al día siguiente)"
+export function textoHorario(evento) {
+  const horario = `${evento.horaInicio}–${evento.horaFin}`;
+  return terminaAlDiaSiguiente(evento) ? `${horario} (termina al día siguiente)` : horario;
 }
 
 // Productos que suele vender un tipo de evento: los que tienen rango de ventas en el negocio.
@@ -34,12 +65,15 @@ export function productosDelTipo(nombreTipo, negocio) {
 export function revisarEvento(evento, hoy) {
   const problemas = [];
   if (!evento.tipo) problemas.push('Elige el tipo de evento.');
+  const conHorario = Boolean(evento.horaInicio && evento.horaFin);
   if (!evento.fecha) problemas.push('Elige la fecha.');
-  else if (evento.fecha < hoy) problemas.push('La fecha ya pasó.');
-  if (!evento.horaInicio || !evento.horaFin) {
+  else if ((conHorario ? fechaDeTermino(evento) : evento.fecha) < hoy) problemas.push('La fecha ya pasó.');
+  if (!conHorario) {
     problemas.push('Completa la hora de inicio y de término.');
-  } else if (aMinutos(evento.horaFin) <= aMinutos(evento.horaInicio)) {
-    problemas.push('La hora de término debe ser después de la de inicio.');
+  } else if (evento.horaInicio === evento.horaFin) {
+    problemas.push('La hora de término debe ser distinta de la de inicio.');
+  } else if (duracionEnHoras(evento) > MAXIMO_HORAS) {
+    problemas.push(`El evento dura ${duracionEnHoras(evento)} horas: revisa el horario (máximo ${MAXIMO_HORAS}).`);
   }
   if (!evento.lugar?.trim()) problemas.push('Escribe el lugar.');
   if (!ASISTENCIAS.includes(evento.asistencia)) problemas.push('Elige la asistencia esperada.');
@@ -51,12 +85,12 @@ export function revisarEvento(evento, hoy) {
   return problemas;
 }
 
-// Separa los eventos en próximos (de hoy en adelante, el más cercano primero)
-// y pasados (el más reciente primero).
+// Separa los eventos en próximos (los que todavía no terminan, el más cercano primero)
+// y pasados (el más reciente primero). Un evento de 22:00 a 02:00 sigue en próximos hasta que termina.
 export function separarPorFecha(eventos, hoy) {
   const clave = (evento) => `${evento.fecha} ${evento.horaInicio}`;
-  const proximos = eventos.filter((e) => e.fecha >= hoy).sort((a, b) => clave(a).localeCompare(clave(b)));
-  const pasados = eventos.filter((e) => e.fecha < hoy).sort((a, b) => clave(b).localeCompare(clave(a)));
+  const proximos = eventos.filter((e) => fechaDeTermino(e) >= hoy).sort((a, b) => clave(a).localeCompare(clave(b)));
+  const pasados = eventos.filter((e) => fechaDeTermino(e) < hoy).sort((a, b) => clave(b).localeCompare(clave(a)));
   return { proximos, pasados };
 }
 
