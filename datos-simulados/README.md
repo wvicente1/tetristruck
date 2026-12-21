@@ -1,4 +1,36 @@
 # Datos simulados
 
-Eventos y ventas de ejemplo para pruebas y para la feria (responsable: Persona 2).
+Datos de ejemplo para pruebas y para la feria (responsable: Vicente, Persona 2).
 No usar datos reales de clientes aquí.
+
+| Archivo | Qué tiene |
+| --- | --- |
+| `catalogo.js` | Insumos y productos con su receta. Mismos `id`, recetas y costos que los datos de prueba de Caja (`js/pestanas/evento-en-curso.js`). |
+| `negocio.js` | Tipos de evento (Feria, Concierto, Evento privado) y las ventas mín. y máx. de cada producto según el dueño. |
+| `eventos-pasados.js` | 15 eventos ya cerrados (octubre a diciembre de 2026), con ventas, pedidos no atendidos y agotamientos en el formato de Caja. |
+| `datos-simulados.test.js` | Pruebas que revisan que los datos estén bien armados. |
+
+## Provisorio
+
+`catalogo.js` y `negocio.js` reemplazan a Menú, Inventario y Ajustes (Simon) mientras no existan.
+Vicente propuso dos campos del insumo que necesita la sugerencia de carga; Simon puede cambiarlos:
+
+- `compra`: cómo se compra, p. ej. `{ nombre: 'bolsa de 10', cantidad: 10 }`.
+- `factorRendimiento`: cuánto más llevar por pérdidas normales (1 = nada, 1,10 = +10 %).
+
+## Cómo se inventaron las ventas
+
+Cada producto tiene una **demanda verdadera** por hora, que la app no conoce. Los clientes llegan
+al azar a ese ritmo y el camión lleva una cantidad fija de cada producto. Si se acaba, queda
+**agotado**: no se vende más y a veces el cajero anota el pedido como **no atendido**. Así, lo
+vendido es menor que la demanda real, que es justo lo que la sugerencia de carga debe corregir.
+
+El azar usa una **semilla**: siempre da los mismos números, para poder revisar los resultados.
+
+## Probar
+
+Desde la carpeta del proyecto (necesita Node.js, sin instalar nada más):
+
+```bash
+node --test
+```

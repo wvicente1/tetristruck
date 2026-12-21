@@ -79,7 +79,8 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 ### Comandos
 
 - **Servidor local** (desde la carpeta del proyecto): `python3 -m http.server 8000` y abrir `http://localhost:8000`. También sirve la extensión *Live Server* de VS Code. No abrir `index.html` con doble clic: los módulos JS (`import`/`export`) no cargan desde `file://`.
-- Despliegue y pruebas: **por definir**. Cuando existan, anotarlos aquí.
+- **Pruebas automáticas:** `node --test` desde la carpeta del proyecto. Corre todos los archivos `*.test.js` con el probador que ya trae Node.js (sin instalar nada). Cada archivo de prueba va al lado del código que prueba, p. ej. `datos-simulados/datos-simulados.test.js`.
+- Despliegue: **por definir**. Cuando exista, anotarlo aquí.
 
 ## 3. Prioridades del prototipo
 
