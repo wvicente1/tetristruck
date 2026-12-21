@@ -1,7 +1,8 @@
-// Pestaña Calendario: crear, ver, editar y eliminar eventos.
+// Pestaña Calendario: crear, ver, editar y eliminar eventos, y abrir su sugerencia de carga
+// (la pantalla de la sugerencia está en calendario-carga.js).
 // Responsable: Vicente (Persona 2).
 //
-// Más adelante aquí también irán la sugerencia de carga (newsvendor) y la lista de compras.
+// Más adelante aquí también irá la lista de compras.
 //
 // De dónde vienen los datos:
 // - Eventos creados aquí: se guardan con js/datos.js (hoy en el navegador; después en Firebase).
@@ -16,45 +17,23 @@ import {
 import { productos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
+import { formatoPesos, escaparHtml, partesDeFecha, leerNumero } from './calendario-ayudantes.js';
+import { mostrarCarga, ESTILOS_CARGA } from './calendario-carga.js';
 
 const ORDEN_CATEGORIAS = ['Comida', 'Empanadas', 'Papas', 'Bebidas', 'Jugos naturales'];
 
 let raiz = null;
-let vista = 'lista';          // "lista" o "formulario"
+let vista = 'lista';          // "lista", "formulario" o "carga"
 let borrador = null;          // el evento que se está creando o editando
+let eventoCarga = null;       // el evento cuya sugerencia de carga se está viendo
 let productosTocados = false; // si el dueño ya cambió los productos a mano
 let problemas = [];           // lo que falta para poder guardar
 let mensaje = '';             // aviso arriba de la lista (ej: "Evento guardado")
 
 // ---------- Ayudantes ----------
 
-// 9990 → "$9.990"
-function formatoPesos(monto) {
-  return `$${Math.round(monto).toLocaleString('es-CL')}`;
-}
-
-// Evita que un texto escrito por el usuario (ej: el lugar) se lea como HTML.
-function escaparHtml(texto) {
-  return String(texto ?? '').replace(/[&<>"']/g, (letra) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[letra]));
-}
-
-// "2027-01-09" → { dia: '9', mes: 'ene', semana: 'sáb' }
-function partesDeFecha(fecha) {
-  const dia = new Date(`${fecha}T12:00:00`);
-  const parte = (opciones) => dia.toLocaleDateString('es-CL', opciones).replace('.', '');
-  return { dia: String(dia.getDate()), mes: parte({ month: 'short' }), semana: parte({ weekday: 'short' }) };
-}
-
 function buscarProducto(productoId) {
   return productos.find((producto) => producto.id === productoId);
-}
-
-// "2.800" o "2800" → 2800. Si no hay números, NaN (y revisarEvento avisa).
-function leerPrecio(texto) {
-  const soloNumeros = String(texto).replace(/\D/g, '');
-  return soloNumeros ? Number(soloNumeros) : NaN;
 }
 
 // Horario más usado para un tipo de evento, según el historial (ej: Feria de 12:00 a 20:00).
@@ -83,7 +62,7 @@ function eventoDesdeBorrador() {
   return {
     ...datos,
     lugar: datos.lugar.trim(),
-    productos: Object.entries(precios).map(([productoId, precio]) => ({ productoId, precio: leerPrecio(precio) })),
+    productos: Object.entries(precios).map(([productoId, precio]) => ({ productoId, precio: leerNumero(precio) })),
   };
 }
 
@@ -113,6 +92,7 @@ function abrirFormulario(evento = null) {
 function volverALaLista(texto = '') {
   vista = 'lista';
   borrador = null;
+  eventoCarga = null;
   problemas = [];
   mensaje = texto;
 }
@@ -140,6 +120,7 @@ async function eliminar(id) {
 function dibujarEventoProximo(evento) {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
   const cantidad = evento.productos.length;
+  const textoCarga = evento.carga ? '✓ Carga elegida · ver o cambiar' : 'Sugerencia de carga';
   return `
     <li class="cal-evento">
       <div class="cal-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
@@ -149,6 +130,7 @@ function dibujarEventoProximo(evento) {
         <span class="texto-suave">Asistencia ${evento.asistencia} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
       </div>
       <div class="cal-acciones">
+        <button class="boton cal-boton-carga ${evento.carga ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${evento.id}">${textoCarga}</button>
         <button class="boton boton-secundario" data-accion="editar" data-id="${evento.id}">Editar</button>
         <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${evento.id}">Eliminar</button>
       </div>
@@ -217,7 +199,7 @@ function dibujarAsistencia() {
 
 // Aviso bajo el precio cuando es distinto del precio base.
 function textoPrecioBase(producto, precio) {
-  return leerPrecio(precio) === producto.precioBase ? '' : `base ${formatoPesos(producto.precioBase)}`;
+  return leerNumero(precio) === producto.precioBase ? '' : `base ${formatoPesos(producto.precioBase)}`;
 }
 
 function dibujarProducto(producto) {
@@ -287,11 +269,23 @@ function dibujarFormulario() {
     </div>`;
 }
 
+// ---------- Pantalla: sugerencia de carga ----------
+
+function dibujarCarga() {
+  raiz.innerHTML = '';
+  mostrarCarga(raiz, eventoCarga, () => {
+    volverALaLista();
+    dibujar();
+    document.getElementById('contenido')?.scrollTo(0, 0);
+  });
+}
+
 // ---------- Dibujar y escuchar ----------
 
 async function dibujar() {
   try {
     if (vista === 'formulario') dibujarFormulario();
+    else if (vista === 'carga') dibujarCarga();
     else await dibujarLista();
   } catch (error) {
     console.error('Error en Calendario:', error);
@@ -309,6 +303,10 @@ async function alHacerClic(clic) {
   const { accion, id } = boton.dataset;
   if (accion === 'nuevo') abrirFormulario();
   if (accion === 'editar') abrirFormulario(await leerEvento(id));
+  if (accion === 'carga') {
+    vista = 'carga';
+    eventoCarga = await leerEvento(id);
+  }
   if (accion === 'eliminar') await eliminar(id);
   if (accion === 'cancelar') volverALaLista();
   if (accion === 'guardar') {
@@ -351,7 +349,7 @@ function alCambiar(evento) {
 }
 
 export function mostrar(contenedor) {
-  contenedor.innerHTML = `<style>${ESTILOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_CARGA}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'calendario';
   raiz.addEventListener('click', alHacerClic);
@@ -390,6 +388,8 @@ const ESTILOS = `
   .cal-info { display: grid; min-width: 0; overflow-wrap: anywhere; }
   .cal-acciones { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .cal-acciones .boton { min-height: 44px; padding: 0 12px; }
+  .cal-boton-carga { grid-column: 1 / -1; }
+  .cal-carga-lista { background: #e6f4ea; color: #1e5631; }
   .cal-boton-borrar { background: #fff; color: #b71c1c; border: 1px solid #f1aeb5; }
   .cal-boton-borrar:active { background: #fff5f5; }
 
