@@ -16,7 +16,7 @@ import {
 import { productos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
-import { formatoPesos, escaparHtml, partesDeFecha, leerNumero } from './calendario-ayudantes.js';
+import { formatoPesos, escaparHtml, partesDeFecha, leerNumero, limpiarEntero } from './calendario-ayudantes.js';
 import { mostrarCarga, ESTILOS_CARGA } from './calendario-carga.js';
 import { mostrarCompras, ESTILOS_COMPRAS } from './calendario-compras.js';
 import { resumenCompras } from '../logica/compras.js';
@@ -363,6 +363,8 @@ function alEscribir(evento) {
   }
   if (campo.dataset.precio) {
     const id = campo.dataset.precio;
+    const limpio = limpiarEntero(campo.value);  // solo números: sin "-", letras ni ceros al inicio
+    if (limpio !== campo.value) campo.value = limpio;
     borrador.precios[id] = campo.value;
     raiz.querySelector(`[data-base="${id}"]`).textContent = textoPrecioBase(buscarProducto(id), campo.value);
   }

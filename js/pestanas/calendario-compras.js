@@ -15,7 +15,9 @@ import {
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
 import { insumos } from '../../datos-simulados/catalogo.js';
 import { leerBodega, agregarStock } from './bodega-prueba.js';
-import { formatoPesos, formatoCantidad, escaparHtml, partesDeFecha, leerNumero } from './calendario-ayudantes.js';
+import {
+  formatoPesos, formatoCantidad, escaparHtml, partesDeFecha, leerNumero, limpiarEntero,
+} from './calendario-ayudantes.js';
 
 let zona = null;           // donde se dibuja esta pantalla
 let evento = null;         // el evento con su lista de compras
@@ -141,7 +143,7 @@ function dibujar() {
   });
   const hayCompras = evento.compras.length > 0;
   zona.innerHTML = `
-    ${mensaje ? `<p class="cal-mensaje" role="status">${mensaje}</p>` : ''}
+    ${mensaje ? `<p class="cal-mensaje ${mensaje.startsWith('⚠️') ? 'cal-mensaje-error' : ''}" role="status">${mensaje}</p>` : ''}
     <section class="tarjeta">
       <button class="boton boton-secundario carga-volver" data-compras="volver">← Volver a eventos</button>
       <h2>Lista de compras</h2>
@@ -180,8 +182,12 @@ async function alHacerClic(clic) {
 
 // Al escribir un precio solo se anota (sin redibujar, para no perder el cursor).
 function alEscribir(evento) {
-  const indice = evento.target.dataset.precioCompra;
-  if (indice !== undefined) preciosEscritos[indice] = evento.target.value;
+  const campo = evento.target;
+  const indice = campo.dataset.precioCompra;
+  if (indice === undefined) return;
+  const limpio = limpiarEntero(campo.value);  // solo números: sin "-", letras ni ceros al inicio
+  if (limpio !== campo.value) campo.value = limpio;
+  preciosEscritos[indice] = campo.value;
 }
 
 // Arma la lista de compras de un evento que tiene carga pero todavía no tiene lista

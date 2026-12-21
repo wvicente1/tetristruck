@@ -35,3 +35,9 @@ export function leerNumero(texto) {
   const soloNumeros = String(texto).replace(/\D/g, '');
   return soloNumeros ? Number(soloNumeros) : NaN;
 }
+
+// Deja solo un número entero sin signos mientras se escribe:
+// "-5" → "5", "000222" → "222", "2.800" → "2800", "00" → "0".
+export function limpiarEntero(texto) {
+  return String(texto ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+}

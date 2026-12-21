@@ -16,7 +16,9 @@
 // de verdad (Caja, Matias).
 
 import { guardarEvento } from '../datos.js';
-import { sugerirCarga, insumosNecesarios, listaDeCarga, MINIMO_EVENTOS_PARECIDOS } from '../logica/newsvendor.js';
+import {
+  sugerirCarga, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, MAXIMO_POR_PRODUCTO,
+} from '../logica/newsvendor.js';
 import { listaDeCompras, actualizarCompras } from '../logica/compras.js';
 import { duracionEnHoras, textoHorario } from '../logica/eventos.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
@@ -24,7 +26,7 @@ import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { leerBodega } from './bodega-prueba.js';
 import {
-  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, leerNumero,
+  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero,
 } from './calendario-ayudantes.js';
 
 let zona = null;        // donde se dibuja esta pantalla
@@ -42,12 +44,27 @@ function buscar(lista, id) {
 
 // ---------- Cálculos con lo elegido ----------
 
-// Unidades elegidas de cada producto (lo vacío o inválido cuenta como 0).
+// Revisión de lo escrito en "Llevar" para un producto: { unidades, problema, aviso }.
+function revision(productoId) {
+  const { unidades: sugerido } = sugerencia.productos.find((s) => s.productoId === productoId);
+  return revisarElegido(elegidos[productoId], sugerido);
+}
+
+// Unidades elegidas de cada producto. Mientras una cantidad esté mal escrita, cuenta como 0
+// en la lista de insumos (igual no se deja guardar).
 function unidadesElegidas() {
   return sugerencia.productos.map(({ productoId }) => {
-    const unidades = leerNumero(elegidos[productoId]);
-    return { productoId, unidades: Number.isNaN(unidades) ? 0 : unidades };
+    const { unidades, problema } = revision(productoId);
+    return { productoId, unidades: problema ? 0 : unidades };
   });
+}
+
+// Lo que impide guardar: cantidades mal escritas o no llevar nada.
+function problemasAlGuardar() {
+  const conProblema = sugerencia.productos.filter(({ productoId }) => revision(productoId).problema);
+  if (conProblema.length > 0) return '⚠️ Revisa las cantidades marcadas en rojo antes de guardar.';
+  if (unidadesElegidas().every(({ unidades }) => unidades === 0)) return '⚠️ Elige llevar al menos un producto.';
+  return '';
 }
 
 function listaElegida() {
@@ -60,6 +77,8 @@ function comoCarga(lista) {
 }
 
 async function guardarCarga() {
+  mensaje = problemasAlGuardar();
+  if (mensaje) return;
   const productosCarga = sugerencia.productos.map(({ productoId, unidades }, i) => ({
     productoId, sugerido: unidades, elegido: unidadesElegidas()[i].unidades,
   }));
@@ -116,8 +135,17 @@ function explicacionLarga(s) {
 
 // ---------- Pantalla ----------
 
+// Aviso bajo un producto: en rojo si impide guardar, en naranjo si solo pide revisar.
+function textoRevision(productoId) {
+  const { problema, aviso } = revision(productoId);
+  if (problema) return `<p class="carga-problema">${problema}</p>`;
+  if (aviso) return `<p class="carga-aviso">${aviso}</p>`;
+  return '';
+}
+
 function dibujarProducto(s) {
   const producto = buscar(productos, s.productoId);
+  const conProblema = Boolean(revision(s.productoId).problema);
   return `
     <li class="carga-producto">
       <div class="carga-producto-fila">
@@ -131,10 +159,12 @@ function dibujarProducto(s) {
         </div>
         <label class="carga-numero carga-elegido">
           <small>Llevar</small>
-          <input type="text" inputmode="numeric" data-elegido="${s.productoId}" value="${escaparHtml(elegidos[s.productoId])}"
-            aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar">
+          <input type="text" inputmode="numeric" maxlength="${String(MAXIMO_POR_PRODUCTO).length}"
+            data-elegido="${s.productoId}" value="${escaparHtml(elegidos[s.productoId])}"
+            aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}">
         </label>
       </div>
+      <div data-revision="${s.productoId}">${textoRevision(s.productoId)}</div>
       <details class="carga-porque">
         <summary>¿Por qué ${s.unidades}?</summary>
         ${explicacionLarga(s)}
@@ -171,7 +201,8 @@ function dibujarMensaje() {
   const botonCompras = evento.carga && mensaje.startsWith('✓')
     ? '<button class="boton carga-ir-compras" data-carga="compras">🛒 Ver lista de compras</button>'
     : '';
-  return `<div class="cal-mensaje" role="status"><p>${mensaje}</p>${botonCompras}</div>`;
+  const error = mensaje.startsWith('⚠️') ? 'cal-mensaje-error' : '';
+  return `<div class="cal-mensaje ${error}" role="status"><p>${mensaje}</p>${botonCompras}</div>`;
 }
 
 function dibujar() {
@@ -228,15 +259,27 @@ async function alHacerClic(clic) {
     }
   }
   dibujar();
-  if (accion === 'guardar') document.getElementById('contenido')?.scrollTo(0, 0);
+  if (accion !== 'guardar') return;
+  // Si algo quedó mal escrito, se lleva el cursor al primer campo en rojo.
+  const primeroConProblema = zona.querySelector('input[aria-invalid="true"]');
+  if (primeroConProblema) primeroConProblema.focus();
+  else document.getElementById('contenido')?.scrollTo(0, 0);
+}
+
+// Al escribir en "Llevar" quedan solo números enteros: sin "-", letras ni ceros al inicio.
+function dejarSoloEntero(campo) {
+  const limpio = limpiarEntero(campo.value);
+  if (limpio !== campo.value) campo.value = limpio;
 }
 
 // Al cambiar una cantidad, solo se recalcula la lista de insumos (para no perder el cursor).
 function alEscribir(evento) {
   const id = evento.target.dataset.elegido;
   if (!id) return;
+  dejarSoloEntero(evento.target);
   elegidos[id] = evento.target.value;
-  mensaje = '';
+  evento.target.setAttribute('aria-invalid', String(Boolean(revision(id).problema)));
+  zona.querySelector(`[data-revision="${id}"]`).innerHTML = textoRevision(id);
   zona.querySelector('#carga-insumos').innerHTML = dibujarInsumos();
 }
 
@@ -267,6 +310,11 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
 export const ESTILOS_CARGA = `
   .carga-volver { min-height: 40px; margin-bottom: 12px; padding: 0 14px; }
   .cal-mensaje p { margin: 0; }
+  .cal-mensaje.cal-mensaje-error { background: #fff5f5; color: #8a1c1c; border: 1px solid #f1aeb5; }
+  .carga-elegido input[aria-invalid="true"] { border-color: #b71c1c; background: #fff5f5; }
+  .carga-problema, .carga-aviso { margin: 4px 0 0; font-size: 0.85rem; font-weight: 600; text-align: right; }
+  .carga-problema { color: #b71c1c; }
+  .carga-aviso { color: var(--color-principal-oscuro); }
   .carga-ir-compras { width: 100%; margin-top: 10px; }
   .tarjeta .carga-lista { list-style: none; margin: 0; padding: 0; }
   .carga-producto { padding: 10px 0; border-top: 1px solid var(--color-borde); }
