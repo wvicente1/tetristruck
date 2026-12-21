@@ -90,6 +90,11 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 
 No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el equipo lo pida.
 
+*Plan de Vicente (21-12-2026), **para después**:* **rediseño general** (colores, fondo, animaciones y diseño en general) **cuando la mayoría de las funcionalidades estén listas**. No hacerlo antes: toca archivos de los tres y generaría conflictos en Git mientras se programa en paralelo. Ideas a considerar entonces:
+- **Diseño distinto en PC y en celular** con el mismo HTML, solo con CSS según el ancho de pantalla. Hoy el contenido mide como máximo 640 px y queda centrado en el PC (`--ancho-maximo` en `css/estilos.css`). Ejemplos: lista de eventos y sugerencia de carga lado a lado en el Calendario, o una barra de pestañas al costado **solo en PC** (en celular sigue abajo, según la decisión del 14-12-2026). Acordarlo entre los tres y probar también en un ancho de PC.
+- **Colores en variables:** antes de cambiar colores, pasar a variables de `estilos.css` los que hoy están escritos directo en cada pestaña (ej.: el verde de "✓" y el rojo de los errores).
+- **Animaciones livianas**, que no hagan lenta la Caja ni gasten batería, y que se apaguen si el celular tiene activado "reducir movimiento".
+
 ### Estado del proyecto
 
 - **Fase 0, base común (terminada el 14-12-2026, en `main`):** estructura de carpetas, `index.html` con navegación entre las 8 pestañas (barra de pestañas abajo con botón "Más", íconos SVG minimalistas, naranjo como color principal), estilos comunes (`.tarjeta`, `.boton`, `.boton-secundario`) y esqueletos de todas las pestañas. Cada pestaña exporta `mostrar(contenedor)`; `js/app.js` la llama al navegar. Cierre de evento no tiene botón en la barra: se abre con `#cierre`.
