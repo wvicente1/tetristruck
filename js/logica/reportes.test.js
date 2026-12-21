@@ -1,0 +1,105 @@
+// Pruebas de js/logica/reportes.js. Se corren con: node --test
+// Los ejemplos chicos se pueden calcular a mano.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  eventosDelTipo, resumenDeEventos, productosQueSeAgotan, mermasPorInsumo, factorDesdeMerma,
+  sugerirFactores,
+} from './reportes.js';
+import { insumos } from '../../datos-simulados/catalogo.js';
+import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
+
+// Un evento cerrado inventado, con lo mínimo que usa Reportes.
+function registro({ tipo = 'Feria', fecha, horas = 8, vendido, ganancia, mermas = 0, productos = [], agotados = [], palta }) {
+  return {
+    evento: {
+      tipo, fecha, horaInicio: '12:00', horaFin: `${String(12 + horas).padStart(2, '0')}:00`,
+      productos: productos.map((productoId) => ({ productoId })),
+    },
+    agotamientos: agotados.map((productoId) => ({ productoId })),
+    cierre: {
+      totalVendido: vendido, ganancia, costoMermas: mermas,
+      // palta: [gramos según la receta, merma operacional]
+      mermas: palta ? [{ insumoId: 'palta', vendido: palta[0], operacional: palta[1] }] : [],
+    },
+  };
+}
+
+const feriaA = registro({
+  fecha: '2026-10-03', vendido: 800000, ganancia: 500000, mermas: 20000,
+  productos: ['completo-italiano', 'hamburguesa'], agotados: ['completo-italiano'], palta: [5000, 500],
+});
+const feriaB = registro({
+  fecha: '2026-11-08', vendido: 400000, ganancia: 200000, mermas: 10000,
+  productos: ['completo-italiano', 'hamburguesa'], agotados: ['completo-italiano', 'hamburguesa'], palta: [3000, 270],
+});
+const concierto = registro({
+  tipo: 'Concierto', fecha: '2026-10-09', horas: 4, vendido: 600000, ganancia: 300000,
+  productos: ['completo-italiano'], palta: [4000, 40],
+});
+
+test('eventos de un tipo, del más nuevo al más antiguo', () => {
+  assert.deepEqual(eventosDelTipo([feriaA, concierto, feriaB], 'Feria'), [feriaB, feriaA]);
+  assert.equal(eventosDelTipo([feriaA, concierto, feriaB]).length, 3);
+  assert.equal(eventosDelTipo([feriaA, concierto, feriaB])[0], feriaB);
+});
+
+test('resumen: promedios por evento, venta por hora, margen y merma', () => {
+  const resumen = resumenDeEventos([feriaA, feriaB]);
+  assert.equal(resumen.eventos, 2);
+  assert.equal(resumen.ventaPromedio, 600000);     // (800.000 + 400.000) / 2
+  assert.equal(resumen.ventaPorHora, 75000);       // 1.200.000 / 16 horas
+  assert.equal(resumen.gananciaPromedio, 350000);
+  assert.equal(resumen.margen, 700000 / 1200000);
+  assert.equal(resumen.mermaPromedio, 15000);
+  assert.equal(resumen.mermaSobreVentas, 30000 / 1200000);
+});
+
+test('resumen sin eventos: todo en 0 (sin dividir por 0)', () => {
+  const resumen = resumenDeEventos([]);
+  assert.equal(resumen.eventos, 0);
+  assert.equal(resumen.ventaPromedio, 0);
+  assert.equal(resumen.margen, 0);
+});
+
+test('productos que se agotan: cuántas veces de las que se ofrecieron', () => {
+  assert.deepEqual(productosQueSeAgotan([feriaA, feriaB, concierto]), [
+    { productoId: 'completo-italiano', ofrecido: 3, agotado: 2 },  // 2 de 3 = 67 %: va primero
+    { productoId: 'hamburguesa', ofrecido: 2, agotado: 1 },        // 1 de 2 = 50 %
+  ]);
+});
+
+test('merma de cada insumo como fracción de la receta', () => {
+  assert.deepEqual(mermasPorInsumo([feriaA, feriaB, concierto]), { palta: [0.1, 0.09, 0.01] });
+});
+
+test('factor: redondeado de a 5 %, nunca menos de 1,05', () => {
+  assert.equal(factorDesdeMerma(0.1), 1.1);
+  assert.equal(factorDesdeMerma(0.087), 1.1);
+  assert.equal(factorDesdeMerma(0.06), 1.05);
+  assert.equal(factorDesdeMerma(0.12), 1.1);
+  assert.equal(factorDesdeMerma(0.13), 1.15);
+  assert.equal(factorDesdeMerma(0.031), 1.05);
+});
+
+test('factor: solo se sugiere si la merma se repite en 3 eventos o más', () => {
+  // 2 eventos: muy pocos.
+  assert.deepEqual(sugerirFactores([feriaA, feriaB], insumos), []);
+  // 3 eventos, pero con merma solo en 2 de 3 (el concierto tuvo 1 %): 2/3 alcanza.
+  const [palta] = sugerirFactores([feriaA, feriaB, concierto], insumos);
+  assert.equal(palta.insumoId, 'palta');
+  assert.equal(palta.eventos, 3);
+  assert.equal(palta.conMerma, 2);
+  assert.equal(palta.sugerido, 1.05);  // promedio (10 + 9 + 1) / 3 ≈ 6,7 % → 1,05
+  assert.equal(palta.actual, 1.1);     // la palta ya tiene 1,10 en el catálogo
+  // Con un cuarto evento sin merma ya no se repite (2 de 4).
+  const otroSinMerma = registro({ fecha: '2026-12-01', vendido: 1, ganancia: 1, palta: [1000, 0] });
+  assert.deepEqual(sugerirFactores([feriaA, feriaB, concierto, otroSinMerma], insumos), []);
+});
+
+test('con los 15 eventos simulados se descubren las mermas que se inventaron', () => {
+  const sugeridos = Object.fromEntries(sugerirFactores(eventosPasados, insumos).map((f) => [f.insumoId, f.sugerido]));
+  // Ver MERMA_REAL en datos-simulados/eventos-pasados.js: lechuga 12 %, palta 10 %, tomate 6 %, carne 5 %.
+  assert.deepEqual(sugeridos, { lechuga: 1.1, palta: 1.1, tomate: 1.05, carne: 1.05 });
+});

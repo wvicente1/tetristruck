@@ -1,0 +1,108 @@
+// Cálculos de Reportes: resultados por tipo de evento, productos que se agotan y sugerencia del
+// factor de rendimiento. Solo cálculos, sin pantalla (la pantalla está en js/pestanas/reportes.js).
+// Responsable: Vicente (Persona 2).
+//
+// Cada "registro" es un evento cerrado: { evento, ventas, noAtendidos, agotamientos, cierre },
+// con el cierre en el formato que guarda el Cierre de Matias (totalVendido, mermas, ganancia...).
+
+import { duracionEnHoras } from './eventos.js';
+
+// ---------- Factor de rendimiento: reglas (se pueden ajustar) ----------
+// Un insumo "tuvo merma" en un evento si se gastó al menos un 3 % más de lo que dice la receta.
+export const UMBRAL_MERMA = 0.03;
+// Se sugiere un factor solo si se contó en al menos 3 eventos...
+export const MINIMO_EVENTOS_FACTOR = 3;
+// ...y tuvo merma en al menos 2 de cada 3 de ellos (es decir, la merma se repite).
+export const PROPORCION_QUE_SE_REPITE = 2 / 3;
+// El factor se redondea de a 5 % (1,05 · 1,10 · 1,15...), para que sea fácil de explicar.
+export const PASO_FACTOR = 0.05;
+
+function promedio(numeros) {
+  return numeros.length ? numeros.reduce((suma, n) => suma + n, 0) / numeros.length : 0;
+}
+
+// Solo los eventos de un tipo ("" = todos), del más nuevo al más antiguo.
+export function eventosDelTipo(registros, tipo = '') {
+  return registros
+    .filter(({ evento }) => !tipo || evento.tipo === tipo)
+    .sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha));
+}
+
+// ---------- Resultados ----------
+
+// Promedios por evento: cuánto se vende, se gana y se pierde en mermas.
+export function resumenDeEventos(registros) {
+  const vendido = registros.reduce((suma, { cierre }) => suma + cierre.totalVendido, 0);
+  const ganancia = registros.reduce((suma, { cierre }) => suma + cierre.ganancia, 0);
+  const mermas = registros.reduce((suma, { cierre }) => suma + cierre.costoMermas, 0);
+  const horas = registros.reduce((suma, { evento }) => suma + duracionEnHoras(evento), 0);
+  const cantidad = registros.length;
+  return {
+    eventos: cantidad,
+    ventaPromedio: cantidad ? vendido / cantidad : 0,
+    ventaPorHora: horas ? vendido / horas : 0,
+    gananciaPromedio: cantidad ? ganancia / cantidad : 0,
+    margen: vendido ? ganancia / vendido : 0,          // de cada $100 vendidos, cuánto se gana
+    mermaPromedio: cantidad ? mermas / cantidad : 0,
+    mermaSobreVentas: vendido ? mermas / vendido : 0,  // de cada $100 vendidos, cuánto se pierde
+  };
+}
+
+// Cuántas veces se agotó cada producto: [{ productoId, ofrecido, agotado }],
+// de los que se agotan más seguido a los que menos. Solo los que se agotaron alguna vez.
+export function productosQueSeAgotan(registros) {
+  const cuenta = {};
+  for (const { evento, agotamientos } of registros) {
+    const agotados = new Set(agotamientos.map(({ productoId }) => productoId));
+    for (const { productoId } of evento.productos) {
+      cuenta[productoId] ??= { productoId, ofrecido: 0, agotado: 0 };
+      cuenta[productoId].ofrecido += 1;
+      if (agotados.has(productoId)) cuenta[productoId].agotado += 1;
+    }
+  }
+  return Object.values(cuenta)
+    .filter(({ agotado }) => agotado > 0)
+    .sort((a, b) => b.agotado / b.ofrecido - a.agotado / a.ofrecido || b.agotado - a.agotado);
+}
+
+// ---------- Factor de rendimiento ----------
+
+// Merma de cada insumo en cada evento, como fracción de lo que dice la receta:
+// { insumoId: [0.09, 0.11, ...] }. 0,10 = se gastó un 10 % más de lo que dice la receta.
+export function mermasPorInsumo(registros) {
+  const porInsumo = {};
+  for (const { cierre } of registros) {
+    for (const { insumoId, operacional, vendido } of cierre.mermas) {
+      if (vendido <= 0) continue;  // si no se vendió nada con ese insumo, no hay con qué comparar
+      (porInsumo[insumoId] ??= []).push(operacional / vendido);
+    }
+  }
+  return porInsumo;
+}
+
+// 0,087 → 1,10 (factor redondeado de a 5 %, nunca menos de 1,05)
+export function factorDesdeMerma(merma) {
+  const pasos = Math.max(1, Math.round(merma / PASO_FACTOR));
+  return Math.round((1 + pasos * PASO_FACTOR) * 100) / 100;
+}
+
+// Insumos cuya merma se repite, con el factor sugerido:
+// [{ insumoId, eventos, conMerma, promedio, sugerido, actual }], de mayor a menor merma.
+export function sugerirFactores(registros, insumos) {
+  return Object.entries(mermasPorInsumo(registros))
+    .map(([insumoId, mermas]) => {
+      const conMerma = mermas.filter((merma) => merma >= UMBRAL_MERMA).length;
+      const merma = promedio(mermas);
+      return {
+        insumoId,
+        eventos: mermas.length,
+        conMerma,
+        promedio: merma,
+        sugerido: factorDesdeMerma(merma),
+        actual: insumos.find((insumo) => insumo.id === insumoId)?.factorRendimiento ?? 1,
+      };
+    })
+    .filter(({ eventos, conMerma }) =>
+      eventos >= MINIMO_EVENTOS_FACTOR && conMerma >= eventos * PROPORCION_QUE_SE_REPITE)
+    .sort((a, b) => b.promedio - a.promedio);
+}

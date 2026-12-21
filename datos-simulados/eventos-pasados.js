@@ -12,9 +12,14 @@
 //    Si se acaba, el producto queda AGOTADO: desde ahí no se vende más, y a veces el cajero
 //    anota el pedido como "no atendido" (demanda censurada, CLAUDE.md sección 5, paso 2).
 //
+// 4. Al cerrar, se "cuenta" el sobrante de los insumos clave y se calcula la merma con las mismas
+//    funciones del Cierre de Matias (js/logica/mermas.js). Algunos insumos se pierden más de lo
+//    que dice la receta (MERMA_REAL): Reportes lo descubre y sugiere un factor de rendimiento.
+//
 // El azar usa una "semilla": cada vez que se carga la página da exactamente los mismos números.
 
-import { productos } from './catalogo.js';
+import { productos, insumos } from './catalogo.js';
+import { consumoPorVentas, calcularMermas, costoDeLoVendido, gananciaDelEvento } from '../js/logica/mermas.js';
 
 // ---------- Los 15 eventos ----------
 // Ferias: sábado o domingo de 12:00 a 20:00. Conciertos: viernes o sábado de 19:00 a 23:00.
@@ -65,6 +70,16 @@ const UNIDADES_POR_CLIENTE = 1 + PROBABILIDAD_PEDIR_DOS;  // 1,15 unidades en pr
 // De cada 10 clientes que llegan a pedir algo agotado, el cajero anota unos 5 como "no atendido"
 // (los demás ven el cartel de agotado y piden otra cosa o se van sin decir nada).
 const PROBABILIDAD_ANOTAR_NO_ATENDIDO = 0.5;
+
+// ---------- Merma verdadera (la app no la conoce) ----------
+// Cuánto más de lo que dice la receta se gasta de verdad en cada insumo: 0,10 = un 10 % más
+// (al pelar la palta, hojas de lechuga que se botan, porciones más grandes). En cada evento varía
+// un poco (± 2 %). Los insumos que no están aquí no tienen merma de verdad: solo esa variación.
+const MERMA_REAL = { palta: 0.10, lechuga: 0.12, tomate: 0.06, carne: 0.05 };
+const VARIACION_MERMA = 0.02;
+// El camión lleva un 15 % más de cada insumo de lo que piden las recetas de lo que carga,
+// para que alcance aunque haya merma.
+const MARGEN_DE_INSUMOS = 0.15;
 
 const NOMBRES = [
   'Camila', 'Benjamín', 'Javiera', 'Matías', 'Valentina', 'Vicente', 'Catalina', 'Simón',
@@ -177,7 +192,39 @@ function crearVenta(definicion, llegada, numero, precio, azar) {
   };
 }
 
-// Arma un evento cerrado completo: { evento, ventas, noAtendidos, agotamientos }.
+// ---------- El cierre ----------
+
+const insumosPorId = Object.fromEntries(insumos.map((insumo) => [insumo.id, insumo]));
+
+// Redondea como se cuenta al cierre: gramos de a 10 g; unidades y láminas enteras.
+function comoSeCuenta(cantidad, insumoId) {
+  return insumosPorId[insumoId].unidad === 'g' ? Math.round(cantidad / 10) * 10 : Math.round(cantidad);
+}
+
+// Cierre con el mismo formato que guarda el Cierre de Matias (solo los campos que usa Reportes).
+// Usa su propio azar, para no cambiar las ventas ya inventadas.
+function generarCierre(definicion, carga, ventas) {
+  const azar = crearAzar(semillaDeTexto(`${definicion.id}-cierre`));
+  const deLaCarga = consumoPorVentas([{ items: Object.entries(carga).map(([productoId, cantidad]) => ({ productoId, cantidad })) }], productos);
+  const vendido = consumoPorVentas(ventas, productos);
+  const stockInicial = {};
+  const conteo = {};
+  for (const [insumoId, cantidad] of Object.entries(deLaCarga)) {
+    const insumo = insumosPorId[insumoId];
+    if (!insumo.clave || cantidad === 0) continue;  // al cierre solo se cuentan los insumos clave
+    stockInicial[insumoId] = comoSeCuenta(cantidad * (1 + MARGEN_DE_INSUMOS), insumoId);
+    const merma = (MERMA_REAL[insumoId] ?? 0) + (azar() * 2 - 1) * VARIACION_MERMA;
+    const gastado = (vendido[insumoId] ?? 0) * (1 + merma);
+    conteo[insumoId] = { sobrante: comoSeCuenta(Math.max(0, stockInicial[insumoId] - gastado), insumoId), destino: insumo.destino };
+  }
+  const totalVendido = ventas.reduce((suma, venta) => suma + venta.total, 0);
+  const mermas = calcularMermas(insumosPorId, stockInicial, vendido, conteo);
+  const costoVendido = costoDeLoVendido(vendido, insumosPorId);
+  const { costoMermas, ganancia } = gananciaDelEvento(totalVendido, costoVendido, mermas);
+  return { eventoId: definicion.id, totalVendido, mermas, costoVendido, costoMermas, ganancia };
+}
+
+// Arma un evento cerrado completo: { evento, ventas, noAtendidos, agotamientos, cierre }.
 function generarEvento(definicion) {
   const azar = crearAzar(semillaDeTexto(definicion.id));
   const { recargo, ...datosDelEvento } = definicion;
@@ -187,7 +234,8 @@ function generarEvento(definicion) {
   });
   const evento = { ...datosDelEvento, estado: 'cerrado', productos: productosDelEvento };
 
-  const quedan = cargaDelCamion(definicion, azar);
+  const carga = cargaDelCamion(definicion, azar);
+  const quedan = { ...carga };
   const ventas = [];
   const noAtendidos = [];
   const agotamientos = [];
@@ -204,7 +252,7 @@ function generarEvento(definicion) {
       noAtendidos.push({ eventoId: definicion.id, productoId, hora: horaISO(definicion.fecha, minuto) });
     }
   }
-  return { evento, ventas, noAtendidos, agotamientos };
+  return { evento, ventas, noAtendidos, agotamientos, cierre: generarCierre(definicion, carga, ventas) };
 }
 
 // El historial completo, ya calculado. Siempre da lo mismo.
