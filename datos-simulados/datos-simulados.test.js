@@ -35,12 +35,21 @@ test('no hay id repetidos', () => {
   assert.equal(idsProductos.size, productos.length);
 });
 
-test('los rangos del dueño usan productos que existen y mín ≤ máx', () => {
+test('cada tipo de evento tiene sus productos, sus ventas en pesos y rangos válidos', () => {
   for (const tipo of negocio.tiposEvento) {
+    assert.ok(tipo.productos.length > 0, `${tipo.nombre} sin productos`);
+    for (const productoId of tipo.productos) assert.ok(idsProductos.has(productoId), `${tipo.nombre}: ${productoId} no existe`);
+    assert.ok(tipo.ventasMin > 0 && tipo.ventasMin <= tipo.ventasMax, `${tipo.nombre}: ventas mín. y máx. inválidas`);
     for (const [productoId, { min, max }] of Object.entries(tipo.rangos)) {
-      assert.ok(idsProductos.has(productoId), `${tipo.nombre}: ${productoId} no existe`);
+      assert.ok(tipo.productos.includes(productoId), `${tipo.nombre}: rango de ${productoId}, que no es del tipo`);
       assert.ok(min <= max, `${tipo.nombre}: ${productoId} tiene mín > máx`);
     }
+  }
+});
+
+test('cada producto dice cuánto se vende: mucho, normal o poco', () => {
+  for (const producto of productos) {
+    assert.ok(['mucho', 'normal', 'poco'].includes(producto.popularidad), `${producto.id}: popularidad inválida`);
   }
 });
 

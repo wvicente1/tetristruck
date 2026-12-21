@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   tipoDeDia, franjaHoraria, eventosParecidos, demandaPorHora, costoUnitario, costosNewsvendor,
-  fraccionCritica, cuantilEmpirico, cantidadDesdeRango, sugerirProducto, insumosNecesarios,
+  fraccionCritica, cuantilEmpirico, cantidadDesdeRango, rangoDesdeTotal, rangoDelDueno, sugerirProducto,
+  insumosNecesarios,
   listaDeCarga, sugerirCarga, revisarElegido, MAXIMO_POR_PRODUCTO,
 } from './newsvendor.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
@@ -121,23 +122,63 @@ test('rango del dueño 20 a 60 con fracción 0,75 → 50', () => {
   assert.equal(cantidadDesdeRango({ min: 20, max: 60 }, 0.75), 50);
 });
 
-test('feria de asistencia media: solo 2 parecidas → usa el rango del dueño', () => {
-  const feriaMedia = {
-    tipo: 'Feria', fecha: '2027-01-10', horaInicio: '12:00', horaFin: '20:00', asistencia: 'media',
-  };
+// Una feria con sus 14 productos habituales, a precio base (el completo a $2.800).
+function feriaCon(datos) {
+  const tipo = negocio.tiposEvento.find((t) => t.nombre === 'Feria');
+  const productosDelEvento = tipo.productos.map((productoId) => ({
+    productoId, precio: productoId === 'completo-italiano' ? 2800 : productos.find((p) => p.id === productoId).precioBase,
+  }));
+  return { tipo: 'Feria', horaInicio: '12:00', horaFin: '20:00', productos: productosDelEvento, ...datos };
+}
+
+test('repartir el total: un producto "mucho" vende 3 veces lo que uno "poco"', () => {
+  // Completo (mucho = 3) y empanada napolitana (poco = 1), los dos a $2.500.
+  // Suma de peso × precio = 3·2.500 + 1·2.500 = 10.000.
+  // Con ventas de $200.000 a $500.000: completo 200.000·3/10.000 = 60 a 150; napolitana 20 a 50.
+  const evento = { productos: [{ productoId: 'completo-italiano', precio: 2500 }, { productoId: 'empanada-napolitana', precio: 2500 }] };
+  const total = { ventasMin: 200000, ventasMax: 500000 };
+  assert.deepEqual(rangoDesdeTotal(total, evento, 'completo-italiano', productos), { min: 60, max: 150 });
+  assert.deepEqual(rangoDesdeTotal(total, evento, 'empanada-napolitana', productos), { min: 20, max: 50 });
+  // Comprobación: 60·2.500 + 20·2.500 = 200.000, el total.
+});
+
+test('repartir el total: si falta la popularidad, el producto cuenta como "normal" (2)', () => {
+  const evento = { productos: [{ productoId: 'x', precio: 1000 }, { productoId: 'y', precio: 1000 }] };
+  const sinPopularidad = [{ id: 'x' }, { id: 'y', popularidad: 'mucho' }];
+  // Suma = 2·1.000 + 3·1.000 = 5.000 → x: 100.000·2/5.000 = 40.
+  assert.equal(rangoDesdeTotal({ ventasMin: 100000, ventasMax: 100000 }, evento, 'x', sinPopularidad).min, 40);
+});
+
+test('rango del dueño: el que escribió para el producto gana al repartido', () => {
+  const privado = { tipo: 'Evento privado', productos: [{ productoId: 'cafe', precio: 1200 }, { productoId: 'te', precio: 800 }] };
+  assert.deepEqual(rangoDelDueno({ evento: privado, productoId: 'cafe', productos, negocio }), { min: 10, max: 30, origen: 'producto' });
+  const te = rangoDelDueno({ evento: privado, productoId: 'te', productos, negocio });
+  assert.equal(te.origen, 'total');
+  assert.equal(te.ventasMin, 230000);
+});
+
+test('feria de asistencia media: solo 2 parecidas → reparte lo que el dueño vende en total', () => {
+  const feriaMedia = feriaCon({ fecha: '2027-01-10', asistencia: 'media' });
   const s = sugerirProducto({
     evento: feriaMedia, productoId: 'completo-italiano', precio: 2800,
     historial: eventosPasados, productos, insumos, negocio,
   });
   assert.equal(s.metodo, 'rango');
   assert.equal(s.escenarios.length, 2);
-  assert.equal(s.unidades, Math.ceil(20 + (2016 / 2340) * 40));  // 55
+  assert.equal(s.rango.origen, 'total');
+  // Suma de peso × precio de los 14 productos = 81.300 (el completo pesa 3 y cuesta $2.800).
+  // Completo: 400.000·3/81.300 ≈ 14,8 a 1.100.000·3/81.300 ≈ 40,6 unidades.
+  assert.ok(cerca(s.rango.min, 1200000 / 81300));
+  assert.ok(cerca(s.rango.max, 3300000 / 81300));
+  assert.equal(s.unidades, Math.ceil(s.rango.min + (2016 / 2340) * (s.rango.max - s.rango.min)));  // 38
+  assert.equal(s.unidades, 38);
 });
 
-test('un producto sin historial ni rango queda "sin datos" (0 unidades)', () => {
-  const feria = { tipo: 'Feria', fecha: '2027-01-10', horaInicio: '12:00', horaFin: '20:00', asistencia: 'media' };
+test('sin historial, sin total y sin rango del producto → "sin datos" (0 unidades)', () => {
+  const sinTotales = { tiposEvento: [{ nombre: 'Feria', productos: [], rangos: {} }] };
   const s = sugerirProducto({
-    evento: feria, productoId: 'cafe', precio: 1200, historial: eventosPasados, productos, insumos, negocio,
+    evento: feriaCon({ fecha: '2027-01-10', asistencia: 'media' }), productoId: 'cafe', precio: 1200,
+    historial: eventosPasados, productos, insumos, negocio: sinTotales,
   });
   assert.equal(s.metodo, 'sin datos');
   assert.equal(s.unidades, 0);

@@ -1,12 +1,16 @@
-// Datos de prueba del negocio: tipos de evento y lo que el dueño cree que vende en cada uno.
+// Datos de prueba del negocio: tipos de evento y cuánto cree el dueño que vende en cada uno.
 // Responsable: Vicente (Persona 2).
 //
 // PROVISORIO: esto lo pregunta Ajustes en la configuración inicial (Simon). Mientras no exista,
-// se usa este archivo.
+// se usa este archivo. Campos propuestos por Vicente en el PR #5 (Simon puede cambiar los nombres).
 //
-// rangos: ventas mínimas y máximas de cada producto en UN evento de ese tipo (en unidades),
-// según el dueño. La sugerencia de carga los usa cuando hay menos de 3 eventos parecidos
-// en el historial (CLAUDE.md, sección 5).                     (propuesto por Vicente: por producto)
+// Cada tipo de evento tiene:
+// - productos: los que se suelen vender en ese tipo. El Calendario los marca al crear el evento.
+// - ventasMin y ventasMax: cuánto vende el dueño en total en UN evento de ese tipo, en pesos.
+//   La sugerencia de carga lo reparte entre los productos según su popularidad (catalogo.js)
+//   cuando hay menos de 3 eventos parecidos en el historial (CLAUDE.md, sección 5, paso 5).
+// - rangos: (opcional) ventas mínimas y máximas de UN producto, en unidades, si el dueño las sabe.
+//   Reemplazan a lo que sale de repartir el total.
 
 export const negocio = {
   nombre: 'TetrisTruck de prueba',
@@ -14,54 +18,37 @@ export const negocio = {
   tiposEvento: [
     {
       nombre: 'Feria',
-      rangos: {
-        'completo-italiano': { min: 20, max: 60 },
-        'churrasco-italiano': { min: 10, max: 30 },
-        hamburguesa: { min: 15, max: 45 },
-        chacarero: { min: 10, max: 25 },
-        'empanada-queso': { min: 15, max: 45 },
-        'empanada-mechada-queso': { min: 10, max: 30 },
-        'empanada-napolitana': { min: 10, max: 25 },
-        'papas-medianas': { min: 15, max: 45 },
-        'papas-grandes': { min: 10, max: 25 },
-        'bebida-coca': { min: 20, max: 50 },
-        'bebida-coca-zero': { min: 10, max: 30 },
-        'bebida-sprite': { min: 10, max: 25 },
-        'jugo-frutilla': { min: 10, max: 30 },
-        'jugo-naranja': { min: 10, max: 25 },
-      },
+      ventasMin: 400000,
+      ventasMax: 1100000,
+      productos: [
+        'completo-italiano', 'churrasco-italiano', 'hamburguesa', 'chacarero',
+        'empanada-queso', 'empanada-mechada-queso', 'empanada-napolitana',
+        'papas-medianas', 'papas-grandes', 'bebida-coca', 'bebida-coca-zero', 'bebida-sprite',
+        'jugo-frutilla', 'jugo-naranja',
+      ],
+      rangos: {},
     },
     {
       nombre: 'Concierto',
-      rangos: {
-        'completo-italiano': { min: 20, max: 50 },
-        hamburguesa: { min: 15, max: 45 },
-        'churrasco-italiano': { min: 10, max: 25 },
-        'barros-luco': { min: 5, max: 20 },
-        'papas-medianas': { min: 15, max: 35 },
-        'papas-grandes': { min: 10, max: 25 },
-        'bebida-coca': { min: 15, max: 45 },
-        'bebida-coca-zero': { min: 10, max: 25 },
-        'bebida-red-bull': { min: 5, max: 20 },
-        'bebida-monster': { min: 5, max: 15 },
-        'bebida-agua-sin-gas': { min: 10, max: 25 },
-      },
+      ventasMin: 500000,
+      ventasMax: 950000,
+      productos: [
+        'completo-italiano', 'hamburguesa', 'churrasco-italiano', 'barros-luco',
+        'papas-medianas', 'papas-grandes', 'bebida-coca', 'bebida-coca-zero',
+        'bebida-red-bull', 'bebida-monster', 'bebida-agua-sin-gas',
+      ],
+      rangos: {},
     },
     {
       nombre: 'Evento privado',
-      rangos: {
-        'churrasco-italiano': { min: 10, max: 30 },
-        'barros-jarpa': { min: 10, max: 25 },
-        'barros-luco': { min: 10, max: 25 },
-        'empanada-queso': { min: 10, max: 30 },
-        'empanada-napolitana': { min: 10, max: 25 },
-        'papas-chicas': { min: 10, max: 25 },
-        'bebida-coca': { min: 10, max: 25 },
-        'bebida-agua-sin-gas': { min: 10, max: 25 },
-        cafe: { min: 10, max: 30 },
-        te: { min: 5, max: 15 },
-        'jugo-naranja': { min: 10, max: 25 },
-      },
+      ventasMin: 230000,
+      ventasMax: 380000,
+      productos: [
+        'churrasco-italiano', 'barros-jarpa', 'barros-luco', 'empanada-queso', 'empanada-napolitana',
+        'papas-chicas', 'bebida-coca', 'bebida-agua-sin-gas', 'cafe', 'te', 'jugo-naranja',
+      ],
+      // Ejemplo de rango propio: el dueño sabe que en una oficina vende entre 10 y 30 cafés.
+      rangos: { cafe: { min: 10, max: 30 } },
     },
   ],
 };

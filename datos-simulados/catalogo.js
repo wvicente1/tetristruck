@@ -171,3 +171,13 @@ export const productos = [
   { id: 'jugo-mango', categoria: 'Jugos naturales', nombre: 'Jugo de mango', precioBase: 2500, insumos: recetaJugo('mango') },
   { id: 'jugo-pina', categoria: 'Jugos naturales', nombre: 'Jugo de piña', precioBase: 2500, insumos: recetaJugo('pina') },
 ];
+
+// Cuánto se vende cada producto, según el dueño: "mucho", "normal" o "poco".     (decisión de Vicente,
+// PR #5). La sugerencia de carga lo usa para repartir las ventas totales de un tipo de evento entre
+// sus productos, cuando hay menos de 3 eventos parecidos. Los que no están aquí son "normal".
+const POPULARIDAD = {
+  'completo-italiano': 'mucho', hamburguesa: 'mucho', 'empanada-queso': 'mucho',
+  'papas-medianas': 'mucho', 'bebida-coca': 'mucho',
+  chacarero: 'poco', 'empanada-napolitana': 'poco', 'bebida-sprite': 'poco', 'bebida-monster': 'poco', te: 'poco',
+};
+for (const producto of productos) producto.popularidad = POPULARIDAD[producto.id] ?? 'normal';

@@ -137,6 +137,38 @@ export function cuantilEmpirico(escenarios, fraccion) {
 
 // ---------- Paso 5: rango del dueño ----------
 
+// Cuánto pesa cada producto al repartir las ventas totales, según su popularidad.
+export const PESO_POPULARIDAD = { mucho: 3, normal: 2, poco: 1 };
+
+function pesoDe(producto) {
+  return PESO_POPULARIDAD[producto?.popularidad] ?? PESO_POPULARIDAD.normal;
+}
+
+// Reparte las ventas totales de un tipo de evento (en pesos) entre los productos del evento:
+// un producto "mucho" vende 3 veces lo que uno "poco". Devuelve el rango de un producto en unidades.
+//   unidades = total × peso del producto ÷ suma de (peso × precio del evento) de todos los productos
+// Así, si se venden esas unidades de cada producto, la suma en pesos da justo el total.
+export function rangoDesdeTotal({ ventasMin, ventasMax }, evento, productoId, productos) {
+  const pesoPorPrecio = evento.productos.reduce(
+    (suma, { productoId: id, precio }) => suma + pesoDe(buscar(productos, id)) * precio, 0);
+  if (pesoPorPrecio === 0) return null;
+  const peso = pesoDe(buscar(productos, productoId));
+  return { min: (ventasMin * peso) / pesoPorPrecio, max: (ventasMax * peso) / pesoPorPrecio };
+}
+
+// El rango que dio el dueño para un producto, o null si no hay.
+// Si el dueño escribió el rango de ese producto, se usa ese (origen "producto"). Si no, se reparte
+// lo que vende en total en ese tipo de evento (origen "total").
+export function rangoDelDueno({ evento, productoId, productos, negocio }) {
+  const tipo = negocio.tiposEvento.find((t) => t.nombre === evento.tipo);
+  if (!tipo) return null;
+  const propio = tipo.rangos?.[productoId];
+  if (propio) return { ...propio, origen: 'producto' };
+  if (tipo.ventasMin === undefined || tipo.ventasMax === undefined) return null;
+  const repartido = rangoDesdeTotal(tipo, evento, productoId, productos);
+  return repartido && { ...repartido, origen: 'total', ventasMin: tipo.ventasMin, ventasMax: tipo.ventasMax };
+}
+
 // Si no hay historial suficiente: un punto entre el mínimo y el máximo según la fracción crítica
 // (como si cualquier valor del rango fuera igual de probable).
 export function cantidadDesdeRango({ min, max }, fraccion) {
@@ -163,7 +195,7 @@ export function sugerirProducto({ evento, productoId, precio, historial, product
   if (escenarios.length >= MINIMO_EVENTOS_PARECIDOS) {
     return { ...base, metodo: 'historial', unidades: Math.ceil(cuantilEmpirico(escenarios, fraccion)) };
   }
-  const rango = negocio.tiposEvento.find((t) => t.nombre === evento.tipo)?.rangos[productoId];
+  const rango = rangoDelDueno({ evento, productoId, productos, negocio });
   if (rango) {
     return { ...base, metodo: 'rango', rango, unidades: Math.ceil(cantidadDesdeRango(rango, fraccion)) };
   }
