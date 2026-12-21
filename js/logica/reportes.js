@@ -106,3 +106,42 @@ export function sugerirFactores(registros, insumos) {
       eventos >= MINIMO_EVENTOS_FACTOR && conMerma >= eventos * PROPORCION_QUE_SE_REPITE)
     .sort((a, b) => b.promedio - a.promedio);
 }
+
+// ---------- Detalle de un evento ----------
+
+// Cuánto se llevó, se vendió y sobró de cada producto, y si se agotó (a qué hora).
+// [{ productoId, llevo, vendio, sobro, agotadoA, noAtendidos }]. "llevo" es null si el evento
+// no tiene carga guardada; "vendio" es null si todavía no tiene ventas (sin cierre).
+export function detalleDeProductos(registro) {
+  const { evento, ventas, agotamientos = [], noAtendidos = [] } = registro;
+  const elegidos = Object.fromEntries((evento.carga?.productos ?? []).map(({ productoId, elegido }) => [productoId, elegido]));
+  const vendidos = {};
+  for (const venta of ventas ?? []) {
+    if (venta.anulada) continue;
+    for (const { productoId, cantidad } of venta.items) vendidos[productoId] = (vendidos[productoId] ?? 0) + cantidad;
+  }
+  return evento.productos.map(({ productoId }) => {
+    const llevo = elegidos[productoId] ?? null;
+    const vendio = ventas ? (vendidos[productoId] ?? 0) : null;
+    return {
+      productoId,
+      llevo,
+      vendio,
+      sobro: llevo !== null && vendio !== null ? Math.max(0, llevo - vendio) : null,
+      agotadoA: agotamientos.find((agotamiento) => agotamiento.productoId === productoId)?.hora ?? null,
+      noAtendidos: noAtendidos.filter((pedido) => pedido.productoId === productoId).length,
+    };
+  });
+}
+
+// Totales de las compras de un evento: { compradas, total, estimado, pagado }.
+// "estimado" y "pagado" cuentan solo lo comprado.
+export function totalDeCompras(compras = []) {
+  const compradas = compras.filter((compra) => compra.comprado);
+  return {
+    compradas: compradas.length,
+    total: compras.length,
+    estimado: compradas.reduce((suma, compra) => suma + compra.costoEstimado, 0),
+    pagado: compradas.reduce((suma, compra) => suma + compra.precio, 0),
+  };
+}
