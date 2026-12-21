@@ -93,8 +93,9 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 
 - **Fase 0, base común (terminada el 14-12-2026, en `main`):** estructura de carpetas, `index.html` con navegación entre las 8 pestañas (barra de pestañas abajo con botón "Más", íconos SVG minimalistas, naranjo como color principal), estilos comunes (`.tarjeta`, `.boton`, `.boton-secundario`) y esqueletos de todas las pestañas. Cada pestaña exporta `mostrar(contenedor)`; `js/app.js` la llama al navegar. Cierre de evento no tiene botón en la barra: se abre con `#cierre`.
 - **Probar cada pantalla en celular:** el contenido usa todo el ancho, menos un margen de 12 px por lado en celulares. El espacio útil es de unos **296 px en un celular de 320 px** y **369 px en uno de 393 px**. Probar con esos dos anchos (Chrome: `F12` → `Ctrl+Shift+M`) y que nada se salga por la derecha. El alto disponible es menor porque la barra está abajo (64 px).
-- **Pendiente de la base (Persona 1):** íconos PNG en `manifest.json` para poder instalar la app, activar `sw.js` y conectar Firebase (`js/firebase.js`).
-- **Funcionalidades de prioridad 1:** venta rápida y cierre de evento (Matias) en revisión, PR #6 a #9. Recetas e insumos (Simon), calendario de eventos y sugerencia newsvendor (Vicente) sin empezar.
+- **Pendiente de la base (Simon):** íconos PNG en `manifest.json` para poder instalar la app, activar `sw.js` y conectar Firebase (`js/firebase.js`).
+- **Matias, en `main` desde el 20-12-2026 (PR #14):** venta rápida y cierre de evento (prioridad 1); alerta de agotamiento, pedidos de WhatsApp y Cocina con cola FIFO (prioridad 2). Usa **datos de prueba** en `js/pestanas/evento-en-curso.js` (productos, evento, stock y funciones como `descontarPorReceta`). Se reemplazan por los de Simon y Vicente cuando existan, en PR chicos. Todavía todo vive en memoria: al recargar la página se pierde el evento.
+- **Sin empezar (prioridad 1):** recetas e insumos (Simon); calendario de eventos y sugerencia newsvendor (Vicente).
 
 ## 4. Reglas de dominio
 
