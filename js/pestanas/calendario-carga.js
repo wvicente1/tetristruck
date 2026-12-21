@@ -102,10 +102,35 @@ function lista3(numeros) {
     : String(redondeados[0] ?? '');
 }
 
+// 14.76 → "14,8" (para mostrar los rangos repartidos, que no son enteros)
+function unDecimal(numero) {
+  return numero.toLocaleString('es-CL', { maximumFractionDigits: 1 });
+}
+
 function explicacionCorta(s) {
   if (s.metodo === 'historial') return `Según ${s.escenarios.length} eventos parecidos`;
-  if (s.metodo === 'rango') return `Según tu rango de ${s.rango.min} a ${s.rango.max}`;
+  if (s.metodo === 'rango' && s.rango.origen === 'producto') return `Según tu rango de ${s.rango.min} a ${s.rango.max}`;
+  if (s.metodo === 'rango') return 'Según lo que vendes en total';
   return 'Sin datos: escribe cuánto llevar';
+}
+
+// Explicación cuando se reparte lo que el dueño vende en total en ese tipo de evento.
+function explicacionTotal(s, costos) {
+  const { min, max, ventasMin, ventasMax } = s.rango;
+  const popularidad = buscar(productos, s.productoId).popularidad ?? 'normal';
+  const parecidos = s.escenarios.length === 1 ? 'evento parecido' : 'eventos parecidos';
+  return `
+    <ul>
+      <li>Hay ${s.escenarios.length} ${parecidos}; se necesitan ${MINIMO_EVENTOS_PARECIDOS}. Por eso se usa lo que
+        dijiste que vendes en total en un evento de este tipo: de <strong>${formatoPesos(ventasMin)}</strong> a
+        <strong>${formatoPesos(ventasMax)}</strong>.</li>
+      <li>Ese total se reparte entre los productos del evento según cuánto se vende cada uno
+        (mucho = 3, normal = 2, poco = 1) y su precio. Este se vende "${popularidad}": le tocan de
+        <strong>${unDecimal(min)}</strong> a <strong>${unDecimal(max)}</strong> unidades.</li>
+      ${costos}
+      <li>${unDecimal(min)} + ${formatoPorcentaje(s.fraccion)} × (${unDecimal(max)} − ${unDecimal(min)}),
+        redondeado hacia arriba = <strong>${s.unidades}</strong>.</li>
+    </ul>`;
 }
 
 function explicacionLarga(s) {
@@ -122,6 +147,7 @@ function explicacionLarga(s) {
         <li>Se lleva la cantidad que alcanza en el ${formatoPorcentaje(s.fraccion)} de esos casos: <strong>${s.unidades}</strong>.</li>
       </ul>`;
   }
+  if (s.metodo === 'rango' && s.rango.origen === 'total') return explicacionTotal(s, costos);
   if (s.metodo === 'rango') {
     return `
       <ul>
@@ -130,7 +156,7 @@ function explicacionLarga(s) {
         <li>${s.rango.min} + ${formatoPorcentaje(s.fraccion)} × (${s.rango.max} − ${s.rango.min}) = <strong>${s.unidades}</strong>.</li>
       </ul>`;
   }
-  return '<p>No hay eventos parecidos ni un rango para este producto en este tipo de evento.</p>';
+  return '<p>No hay eventos parecidos ni ventas del dueño para este tipo de evento.</p>';
 }
 
 // ---------- Pantalla ----------

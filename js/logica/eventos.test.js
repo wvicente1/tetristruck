@@ -24,7 +24,7 @@ test('duración: de 12:00 a 20:00 son 8 horas; de 19:00 a 23:30, 4,5', () => {
   assert.equal(duracionEnHoras({ horaInicio: '19:00', horaFin: '23:30' }), 4.5);
 });
 
-test('productos del tipo: los que tienen rango en el negocio', () => {
+test('productos del tipo: los que el dueño anotó para ese tipo de evento', () => {
   const deFeria = productosDelTipo('Feria', negocio);
   assert.ok(deFeria.includes('completo-italiano'));
   assert.ok(!deFeria.includes('cafe'));

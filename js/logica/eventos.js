@@ -54,10 +54,10 @@ export function textoHorario(evento) {
   return terminaAlDiaSiguiente(evento) ? `${horario} (termina al día siguiente)` : horario;
 }
 
-// Productos que suele vender un tipo de evento: los que tienen rango de ventas en el negocio.
+// Productos que suele vender un tipo de evento (los anota el dueño en Ajustes).
 export function productosDelTipo(nombreTipo, negocio) {
   const tipo = negocio.tiposEvento.find((t) => t.nombre === nombreTipo);
-  return tipo ? Object.keys(tipo.rangos) : [];
+  return tipo?.productos ?? [];
 }
 
 // Revisa un evento antes de guardarlo. Devuelve la lista de problemas (vacía si está todo bien).
