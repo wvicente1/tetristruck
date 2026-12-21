@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { insumos, productos } from './catalogo.js';
 import { negocio } from './negocio.js';
 import { eventosPasados } from './eventos-pasados.js';
+import { insumos as listaInsumos } from './catalogo.js';
 
 const idsInsumos = new Set(insumos.map((insumo) => insumo.id));
 const idsProductos = new Set(productos.map((producto) => producto.id));
@@ -94,4 +95,19 @@ test('lo agotado no se vuelve a vender después de agotarse', () => {
 test('siempre da los mismos datos (azar con semilla)', async () => {
   const otraVez = await import(`./eventos-pasados.js?otra-vez=${Date.now()}`);
   assert.deepEqual(otraVez.eventosPasados, eventosPasados);
+});
+
+test('cada evento tiene su cierre: total vendido, sobrantes que no son negativos y solo insumos clave', () => {
+  const clave = new Set(listaInsumos.filter((insumo) => insumo.clave).map((insumo) => insumo.id));
+  for (const { evento, ventas, cierre } of eventosPasados) {
+    assert.equal(cierre.eventoId, evento.id);
+    assert.equal(cierre.totalVendido, ventas.reduce((suma, venta) => suma + venta.total, 0));
+    assert.ok(cierre.mermas.length > 0, `${evento.id} sin conteo de cierre`);
+    for (const merma of cierre.mermas) {
+      assert.ok(clave.has(merma.insumoId), `${evento.id}: ${merma.insumoId} no es insumo clave`);
+      assert.ok(merma.sobrante >= 0, `${evento.id}: sobrante negativo de ${merma.insumoId}`);
+      assert.equal(merma.operacional, merma.inicial - merma.vendido - merma.sobrante);
+    }
+    assert.equal(cierre.ganancia, cierre.totalVendido - cierre.costoVendido - cierre.costoMermas);
+  }
 });

@@ -7,7 +7,7 @@ No usar datos reales de clientes aquí.
 | --- | --- |
 | `catalogo.js` | Insumos y productos con su receta. Mismos `id`, recetas y costos que los datos de prueba de Caja (`js/pestanas/evento-en-curso.js`). |
 | `negocio.js` | Tipos de evento (Feria, Concierto, Evento privado) y las ventas mín. y máx. de cada producto según el dueño. |
-| `eventos-pasados.js` | 15 eventos ya cerrados (octubre a diciembre de 2026), con ventas, pedidos no atendidos y agotamientos en el formato de Caja. |
+| `eventos-pasados.js` | 15 eventos ya cerrados (octubre a diciembre de 2026), con ventas, pedidos no atendidos y agotamientos en el formato de Caja, y su **cierre** (conteo de sobrante, mermas y ganancia) en el formato del Cierre de Matias, calculado con sus funciones de `js/logica/mermas.js`. |
 | `bodega.js` | Stock en bodega al partir (lo que sobró de eventos anteriores). La sugerencia de carga lo resta de lo que hay que comprar. Lo que se marca como comprado se suma en `js/pestanas/bodega-prueba.js`, que guarda la bodega en el navegador. |
 | `datos-simulados.test.js` | Pruebas que revisan que los datos estén bien armados. |
 
@@ -25,6 +25,10 @@ Cada producto tiene una **demanda verdadera** por hora, que la app no conoce. Lo
 al azar a ese ritmo y el camión lleva una cantidad fija de cada producto. Si se acaba, queda
 **agotado**: no se vende más y a veces el cajero anota el pedido como **no atendido**. Así, lo
 vendido es menor que la demanda real, que es justo lo que la sugerencia de carga debe corregir.
+
+Al cierre se cuenta el sobrante de los insumos clave. Algunos se gastan más de lo que dice la receta
+(`MERMA_REAL`: lechuga 12 %, palta 10 %, tomate 6 %, carne 5 %). Reportes debe descubrirlo y
+sugerir su **factor de rendimiento**.
 
 El azar usa una **semilla**: siempre da los mismos números, para poder revisar los resultados.
 
