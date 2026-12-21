@@ -1,0 +1,180 @@
+// Pruebas de la sugerencia de carga (newsvendor). Se corren con: node --test
+// Los ejemplos se pueden calcular a mano: sirven para explicar el modelo en la feria.
+
+// Las horas se calculan como en un celular en Chile (la hora de agotamiento se compara con la de inicio).
+process.env.TZ = 'America/Santiago';
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  tipoDeDia, franjaHoraria, eventosParecidos, demandaPorHora, costoUnitario, costosNewsvendor,
+  fraccionCritica, cuantilEmpirico, cantidadDesdeRango, sugerirProducto, insumosNecesarios,
+  listaDeCarga, sugerirCarga,
+} from './newsvendor.js';
+import { productos, insumos } from '../../datos-simulados/catalogo.js';
+import { negocio } from '../../datos-simulados/negocio.js';
+import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
+import { bodega } from '../../datos-simulados/bodega.js';
+
+const completo = productos.find((p) => p.id === 'completo-italiano');
+const cerca = (a, b) => Math.abs(a - b) < 1e-9;
+
+// Un evento pasado chico, hecho a mano: feria de 12:00 a 20:00 (8 horas).
+function eventoPasado({ vendidos, agotadoA = null, noAtendidos = 0 }) {
+  const evento = {
+    id: 'prueba', tipo: 'Feria', fecha: '2026-10-03', horaInicio: '12:00', horaFin: '20:00',
+    asistencia: 'alta', productos: [{ productoId: 'completo-italiano', precio: 2800 }],
+  };
+  const ventas = [{ items: [{ productoId: 'completo-italiano', cantidad: vendidos, precio: 2800 }], total: 0 }];
+  return {
+    evento,
+    ventas,
+    noAtendidos: Array.from({ length: noAtendidos }, () => ({ productoId: 'completo-italiano' })),
+    agotamientos: agotadoA ? [{ productoId: 'completo-italiano', hora: `2026-10-03T${agotadoA}:00-03:00` }] : [],
+  };
+}
+
+// ---------- Paso 1 ----------
+
+test('tipo de día: sábado y domingo son fin de semana; viernes no', () => {
+  assert.equal(tipoDeDia('2026-10-03'), 'fin de semana');  // sábado
+  assert.equal(tipoDeDia('2026-10-11'), 'fin de semana');  // domingo
+  assert.equal(tipoDeDia('2026-10-09'), 'semana');          // viernes
+});
+
+test('franja: antes de las 17:00 es día; desde las 17:00, noche', () => {
+  assert.equal(franjaHoraria('12:00'), 'día');
+  assert.equal(franjaHoraria('19:00'), 'noche');
+});
+
+test('eventos parecidos: feria de asistencia alta en fin de semana → hay 3 en el historial', () => {
+  const nueva = { tipo: 'Feria', fecha: '2027-01-09', horaInicio: '12:00', horaFin: '20:00', asistencia: 'alta' };
+  const parecidos = eventosParecidos(nueva, eventosPasados).map((r) => r.evento.id);
+  assert.deepEqual(parecidos, ['feria-2026-10-03', 'feria-2026-10-24', 'feria-2026-11-21']);
+});
+
+// ---------- Paso 2 ----------
+
+test('demanda sin agotarse: 40 vendidos en 8 horas = 5 por hora', () => {
+  assert.equal(demandaPorHora(eventoPasado({ vendidos: 40 }), 'completo-italiano'), 5);
+});
+
+test('demanda agotada: 30 vendidos en 4 horas → faltaron 30 más → 60 en 8 h = 7,5 por hora', () => {
+  const registro = eventoPasado({ vendidos: 30, agotadoA: '16:00', noAtendidos: 5 });
+  assert.equal(demandaPorHora(registro, 'completo-italiano'), 7.5);
+});
+
+test('si los no atendidos son más que lo estimado por ritmo, se usan los no atendidos', () => {
+  // Por ritmo faltan 30; el cajero anotó 40 → 30 + 40 = 70 en 8 h.
+  const registro = eventoPasado({ vendidos: 30, agotadoA: '16:00', noAtendidos: 40 });
+  assert.equal(demandaPorHora(registro, 'completo-italiano'), 70 / 8);
+});
+
+test('un producto que no se ofreció en ese evento no cuenta como escenario', () => {
+  assert.equal(demandaPorHora(eventoPasado({ vendidos: 10 }), 'cafe'), null);
+});
+
+// ---------- Paso 3 ----------
+
+test('costo de un completo: pan 150 + vienesa 250 + palta 264 + tomate 60 + mayo 60 = $784', () => {
+  // Palta: 40 g × 1,10 (factor de rendimiento) × $6 = $264.
+  assert.ok(cerca(costoUnitario(completo, insumos), 784));
+});
+
+test('completo a $2.800: Cu = $2.016; Co = palta + tomate (se botan) = $324', () => {
+  const { cu, co } = costosNewsvendor(completo, 2800, insumos);
+  assert.ok(cerca(cu, 2016));
+  assert.ok(cerca(co, 324));
+});
+
+test('una bebida en lata no se pierde si sobra: Co = 0 → fracción crítica 1 (llevar el máximo)', () => {
+  const coca = productos.find((p) => p.id === 'bebida-coca');
+  const { cu, co } = costosNewsvendor(coca, 1200, insumos);
+  assert.equal(co, 0);
+  assert.equal(fraccionCritica(cu, co), 1);
+});
+
+// ---------- Paso 4 ----------
+
+test('fracción crítica del completo: 2.016 / (2.016 + 324) ≈ 0,86', () => {
+  assert.ok(cerca(fraccionCritica(2016, 324), 2016 / 2340));
+});
+
+test('cuantil empírico con 3 escenarios', () => {
+  assert.equal(cuantilEmpirico([30, 10, 20], 0.2), 10);   // alcanza en 1 de 3
+  assert.equal(cuantilEmpirico([30, 10, 20], 0.5), 20);   // alcanza en 2 de 3
+  assert.equal(cuantilEmpirico([30, 10, 20], 0.86), 30);  // alcanza en 3 de 3
+  assert.equal(cuantilEmpirico([30, 10, 20], 1), 30);
+});
+
+// ---------- Paso 5 ----------
+
+test('rango del dueño 20 a 60 con fracción 0,75 → 50', () => {
+  assert.equal(cantidadDesdeRango({ min: 20, max: 60 }, 0.75), 50);
+});
+
+test('feria de asistencia media: solo 2 parecidas → usa el rango del dueño', () => {
+  const feriaMedia = {
+    tipo: 'Feria', fecha: '2027-01-10', horaInicio: '12:00', horaFin: '20:00', asistencia: 'media',
+  };
+  const s = sugerirProducto({
+    evento: feriaMedia, productoId: 'completo-italiano', precio: 2800,
+    historial: eventosPasados, productos, insumos, negocio,
+  });
+  assert.equal(s.metodo, 'rango');
+  assert.equal(s.escenarios.length, 2);
+  assert.equal(s.unidades, Math.ceil(20 + (2016 / 2340) * 40));  // 55
+});
+
+test('un producto sin historial ni rango queda "sin datos" (0 unidades)', () => {
+  const feria = { tipo: 'Feria', fecha: '2027-01-10', horaInicio: '12:00', horaFin: '20:00', asistencia: 'media' };
+  const s = sugerirProducto({
+    evento: feria, productoId: 'cafe', precio: 1200, historial: eventosPasados, productos, insumos, negocio,
+  });
+  assert.equal(s.metodo, 'sin datos');
+  assert.equal(s.unidades, 0);
+});
+
+// ---------- Paso 6 ----------
+
+test('insumos compartidos se suman: 10 completos + 10 churrascos usan 40·1,1·10 + 50·1,1·10 g de palta', () => {
+  const necesarios = insumosNecesarios(
+    [{ productoId: 'completo-italiano', unidades: 10 }, { productoId: 'churrasco-italiano', unidades: 10 }],
+    productos, insumos,
+  );
+  assert.ok(cerca(necesarios.palta, 990));
+  assert.equal(necesarios.tomate, 700);
+});
+
+test('comprar: se resta la bodega y se redondea a la unidad de compra', () => {
+  // Pan de completo: necesito 23, tengo 5 → faltan 18 → 2 bolsas de 10 = 20.
+  // Papas: necesito 1.800 g, tengo 2.000 → no compro.
+  const lista = listaDeCarga({ panCompleto: 23, papas: 1800, oregano: 0 }, insumos, { panCompleto: 5, papas: 2000 });
+  assert.deepEqual(lista, [
+    { insumoId: 'panCompleto', necesitas: 23, tienes: 5, unidadesDeCompra: 2, comprar: 20 },
+    { insumoId: 'papas', necesitas: 1800, tienes: 2000, unidadesDeCompra: 0, comprar: 0 },
+  ]);
+});
+
+// ---------- Todo junto, con los datos simulados ----------
+
+test('feria alta de fin de semana: usa el historial y sugiere más de lo que se vendía (corrige agotados)', () => {
+  const feria = {
+    tipo: 'Feria', fecha: '2027-01-09', horaInicio: '12:00', horaFin: '20:00', asistencia: 'alta',
+    productos: [{ productoId: 'completo-italiano', precio: 2800 }, { productoId: 'bebida-coca', precio: 1200 }],
+  };
+  const resultado = sugerirCarga({ evento: feria, historial: eventosPasados, productos, insumos, negocio, bodega });
+  const [sCompleto, sCoca] = resultado.productos;
+  assert.equal(sCompleto.metodo, 'historial');
+  assert.equal(sCompleto.escenarios.length, 3);
+  // Se sugiere al menos el promedio de la demanda real, que ya es mayor que lo vendido.
+  const promedio = sCompleto.escenarios.reduce((a, b) => a + b, 0) / 3;
+  assert.ok(sCompleto.unidades >= promedio);
+  // La coca no se pierde si sobra → se lleva el escenario más alto.
+  assert.equal(sCoca.unidades, Math.ceil(Math.max(...sCoca.escenarios)));
+  // Lista de insumos: el pan de completo se compra en bolsas de 10.
+  const pan = resultado.insumos.find((i) => i.insumoId === 'panCompleto');
+  assert.equal(pan.necesitas, sCompleto.unidades);
+  assert.equal(pan.comprar % 10, 0);
+  assert.ok(pan.comprar >= pan.necesitas);
+});
