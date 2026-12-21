@@ -8,11 +8,12 @@ No usar datos reales de clientes aquí.
 | `catalogo.js` | Insumos y productos con su receta. Mismos `id`, recetas y costos que los datos de prueba de Caja (`js/pestanas/evento-en-curso.js`). |
 | `negocio.js` | Tipos de evento (Feria, Concierto, Evento privado) y las ventas mín. y máx. de cada producto según el dueño. |
 | `eventos-pasados.js` | 15 eventos ya cerrados (octubre a diciembre de 2026), con ventas, pedidos no atendidos y agotamientos en el formato de Caja. |
+| `bodega.js` | Stock en bodega (lo que sobró de eventos anteriores). La sugerencia de carga lo resta de lo que hay que comprar. |
 | `datos-simulados.test.js` | Pruebas que revisan que los datos estén bien armados. |
 
 ## Provisorio
 
-`catalogo.js` y `negocio.js` reemplazan a Menú, Inventario y Ajustes (Simon) mientras no existan.
+`catalogo.js`, `negocio.js` y `bodega.js` reemplazan a Menú, Inventario y Ajustes (Simon) mientras no existan.
 Vicente propuso dos campos del insumo que necesita la sugerencia de carga; Simon puede cambiarlos:
 
 - `compra`: cómo se compra, p. ej. `{ nombre: 'bolsa de 10', cantidad: 10 }`.

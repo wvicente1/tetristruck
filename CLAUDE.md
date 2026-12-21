@@ -96,7 +96,7 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 - **Probar cada pantalla en celular:** el contenido usa todo el ancho, menos un margen de 12 px por lado en celulares. El espacio útil es de unos **296 px en un celular de 320 px** y **369 px en uno de 393 px**. Probar con esos dos anchos (Chrome: `F12` → `Ctrl+Shift+M`) y que nada se salga por la derecha. El alto disponible es menor porque la barra está abajo (64 px).
 - **Pendiente de la base (Simon):** íconos PNG en `manifest.json` para poder instalar la app, activar `sw.js` y conectar Firebase (`js/firebase.js`).
 - **Matias, en `main` desde el 20-12-2026 (PR #14):** venta rápida y cierre de evento (prioridad 1); alerta de agotamiento, pedidos de WhatsApp y Cocina con cola FIFO (prioridad 2). Usa **datos de prueba** en `js/pestanas/evento-en-curso.js` (productos, evento, stock y funciones como `descontarPorReceta`). Se reemplazan por los de Simon y Vicente cuando existan, en PR chicos. Todavía todo vive en memoria: al recargar la página se pierde el evento.
-- **Vicente:** datos simulados (`datos-simulados/`: catálogo y tipos de evento **provisorios** hasta que existan Menú, Inventario y Ajustes, y 15 eventos pasados con ventas); `js/datos.js` guarda los eventos en el navegador mientras no haya Firebase; Calendario crea, edita y elimina eventos (cálculos en `js/logica/eventos.js`). Falta: sugerencia de carga (newsvendor) y lista de compras.
+- **Vicente:** datos simulados (`datos-simulados/`: catálogo y tipos de evento **provisorios** hasta que existan Menú, Inventario y Ajustes, y 15 eventos pasados con ventas); `js/datos.js` guarda los eventos en el navegador mientras no haya Firebase; Calendario crea, edita y elimina eventos (cálculos en `js/logica/eventos.js`); cálculo de la sugerencia de carga en `js/logica/newsvendor.js` con bodega de prueba (`datos-simulados/bodega.js`). Falta: pantalla de la sugerencia de carga y lista de compras.
 - **Sin empezar (prioridad 1):** recetas e insumos (Simon).
 
 ## 4. Reglas de dominio
@@ -162,6 +162,13 @@ Por cada producto del evento:
 6. Convertir a insumos con la receta (× factor de rendimiento), sumar insumos compartidos, **redondear hacia arriba a la unidad de compra** y **restar lo que hay en bodega**.
 
 Mantener este cálculo en funciones puras y separadas de la interfaz, para poder probarlas y explicarlas en la feria.
+
+*Aclaraciones de Vicente (21-12-2026), programadas en `js/logica/newsvendor.js`:*
+- **Paso 1, eventos parecidos:** mismo tipo y asistencia, mismo tipo de día (semana o fin de semana) y misma franja (día si parte antes de las 17:00; si no, noche).
+- **Paso 2, demanda real:** vendido + **el mayor** entre los pedidos no atendidos y la estimación por ritmo. No se suman, porque los dos miden a los mismos clientes (los que llegaron después de que se agotó).
+- **Paso 3:** el costo de cada insumo se multiplica por su factor de rendimiento. Co cuenta solo los insumos que se botan; si nada se bota (Co = 0), la fracción crítica es 1 y se sugiere el escenario más alto. *Mejora posible:* contar como pérdida los insumos que "sirven para el próximo evento" pero duran pocos días (ej.: pan, 2 días).
+- **Paso 5, rango del dueño:** se toma el punto del rango que corresponde a la fracción crítica: mín. + fracción × (máx. − mín.).
+- **Paso 6:** primero se resta lo que hay en bodega y **después** se redondea hacia arriba a la unidad de compra, para comprar siempre unidades enteras (bolsas, kilos).
 
 ## 6. Cómo trabajar con nosotros
 
