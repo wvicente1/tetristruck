@@ -13,6 +13,7 @@
 import { leerEventos, leerEvento, guardarEvento, eliminarEvento } from '../datos.js';
 import {
   ASISTENCIAS, fechaComoTexto, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
+  terminaAlDiaSiguiente, textoHorario,
 } from '../logica/eventos.js';
 import { productos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
@@ -126,7 +127,7 @@ function dibujarEventoProximo(evento) {
       <div class="cal-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
       <div class="cal-info">
         <strong>${escaparHtml(evento.tipo)}</strong>
-        <span>${evento.horaInicio}–${evento.horaFin} · ${escaparHtml(evento.lugar)}</span>
+        <span>${textoHorario(evento)} · ${escaparHtml(evento.lugar)}</span>
         <span class="texto-suave">Asistencia ${evento.asistencia} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
       </div>
       <div class="cal-acciones">
@@ -229,6 +230,12 @@ function dibujarProductos() {
   }).join('');
 }
 
+// Aviso bajo el horario cuando el evento termina después de la medianoche.
+function notaHorario() {
+  if (!borrador.horaInicio || !borrador.horaFin || !terminaAlDiaSiguiente(borrador)) return '';
+  return '🌙 Termina al día siguiente, después de la medianoche.';
+}
+
 function dibujarFormulario() {
   const hoy = fechaComoTexto();
   const opcionesTipo = negocio.tiposEvento.map(({ nombre }) =>
@@ -249,6 +256,7 @@ function dibujarFormulario() {
         <label class="cal-campo">Desde <input type="time" data-campo="horaInicio" value="${borrador.horaInicio}"></label>
         <label class="cal-campo">Hasta <input type="time" data-campo="horaFin" value="${borrador.horaFin}"></label>
       </div>
+      <p class="cal-nota" id="cal-nota-horario">${notaHorario()}</p>
       <label class="cal-campo">Lugar
         <input type="text" data-campo="lugar" maxlength="80" placeholder="Ej: Plaza Ñuñoa" value="${escaparHtml(borrador.lugar)}">
       </label>
@@ -325,6 +333,9 @@ async function alHacerClic(clic) {
 function alEscribir(evento) {
   const campo = evento.target;
   if (campo.dataset.campo && campo.dataset.campo !== 'tipo') borrador[campo.dataset.campo] = campo.value;
+  if (campo.dataset.campo === 'horaInicio' || campo.dataset.campo === 'horaFin') {
+    raiz.querySelector('#cal-nota-horario').textContent = notaHorario();
+  }
   if (campo.dataset.precio) {
     const id = campo.dataset.precio;
     borrador.precios[id] = campo.value;
@@ -418,6 +429,8 @@ const ESTILOS = `
     outline: 2px solid var(--color-principal); outline-offset: 1px;
   }
   .cal-horario { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .cal-nota { margin: -4px 0 12px; color: var(--color-principal-oscuro); font-size: 0.9rem; font-weight: 600; }
+  .cal-nota:empty { display: none; }
   .cal-asistencia { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: none; }
   .cal-asistencia legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
   .cal-opcion { position: relative; }

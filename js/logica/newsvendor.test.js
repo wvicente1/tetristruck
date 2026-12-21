@@ -70,6 +70,14 @@ test('si los no atendidos son más que lo estimado por ritmo, se usan los no ate
   assert.equal(demandaPorHora(registro, 'completo-italiano'), 70 / 8);
 });
 
+test('evento que cruza la medianoche: de 22:00 a 02:00, 20 vendidos y agotado a las 00:00 → 10 por hora', () => {
+  // Con stock 2 horas (22:00 a 00:00) a 10 por hora → en las 2 horas siguientes faltaron 20 → 40 en 4 h.
+  const registro = eventoPasado({ vendidos: 20 });
+  registro.evento = { ...registro.evento, horaInicio: '22:00', horaFin: '02:00' };
+  registro.agotamientos = [{ productoId: 'completo-italiano', hora: '2026-10-04T00:00:00-03:00' }];
+  assert.equal(demandaPorHora(registro, 'completo-italiano'), 10);
+});
+
 test('un producto que no se ofreció en ese evento no cuenta como escenario', () => {
   assert.equal(demandaPorHora(eventoPasado({ vendidos: 10 }), 'cafe'), null);
 });

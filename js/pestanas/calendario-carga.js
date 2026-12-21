@@ -15,7 +15,7 @@
 
 import { guardarEvento } from '../datos.js';
 import { sugerirCarga, insumosNecesarios, listaDeCarga, MINIMO_EVENTOS_PARECIDOS } from '../logica/newsvendor.js';
-import { duracionEnHoras } from '../logica/eventos.js';
+import { duracionEnHoras, textoHorario } from '../logica/eventos.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
@@ -166,7 +166,7 @@ function dibujar() {
     <section class="tarjeta">
       <button class="boton boton-secundario carga-volver" data-carga="volver">← Volver a eventos</button>
       <h2>Sugerencia de carga</h2>
-      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${evento.horaInicio}–${evento.horaFin}
+      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${textoHorario(evento)}
         · asistencia ${evento.asistencia}</p>
       <p class="texto-suave">Cuánto llevar de cada producto para no quedarte corto ni botar de más.
         Puedes cambiar la cantidad en "Llevar".</p>
