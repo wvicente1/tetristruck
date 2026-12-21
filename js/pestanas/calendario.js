@@ -1,14 +1,450 @@
-// Pestaña Calendario.
-// Responsable: Persona 2.
-// Aquí irá: crear y ver eventos (tipo, fecha y horario, lugar, asistencia esperada,
-// productos y precios del evento), la sugerencia de carga (newsvendor)
-// y la lista de compras para marcar lo comprado y su precio.
+// Pestaña Calendario: crear, ver, editar y eliminar eventos.
+// Responsable: Vicente (Persona 2).
+//
+// Más adelante aquí también irán la sugerencia de carga (newsvendor) y la lista de compras.
+//
+// De dónde vienen los datos:
+// - Eventos creados aquí: se guardan con js/datos.js (hoy en el navegador; después en Firebase).
+// - Productos, precios base y tipos de evento: datos-simulados/ (PROVISORIO, hasta que existan
+//   Menú y Ajustes de Simon).
+// - Eventos pasados: datos-simulados/eventos-pasados.js (15 eventos inventados, solo para ver).
 
-export function mostrar(contenedor) {
-  contenedor.innerHTML = `
+import { leerEventos, leerEvento, guardarEvento, eliminarEvento } from '../datos.js';
+import {
+  ASISTENCIAS, fechaComoTexto, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
+} from '../logica/eventos.js';
+import { productos } from '../../datos-simulados/catalogo.js';
+import { negocio } from '../../datos-simulados/negocio.js';
+import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
+
+const ORDEN_CATEGORIAS = ['Comida', 'Empanadas', 'Papas', 'Bebidas', 'Jugos naturales'];
+
+let raiz = null;
+let vista = 'lista';          // "lista" o "formulario"
+let borrador = null;          // el evento que se está creando o editando
+let productosTocados = false; // si el dueño ya cambió los productos a mano
+let problemas = [];           // lo que falta para poder guardar
+let mensaje = '';             // aviso arriba de la lista (ej: "Evento guardado")
+
+// ---------- Ayudantes ----------
+
+// 9990 → "$9.990"
+function formatoPesos(monto) {
+  return `$${Math.round(monto).toLocaleString('es-CL')}`;
+}
+
+// Evita que un texto escrito por el usuario (ej: el lugar) se lea como HTML.
+function escaparHtml(texto) {
+  return String(texto ?? '').replace(/[&<>"']/g, (letra) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[letra]));
+}
+
+// "2027-01-09" → { dia: '9', mes: 'ene', semana: 'sáb' }
+function partesDeFecha(fecha) {
+  const dia = new Date(`${fecha}T12:00:00`);
+  const parte = (opciones) => dia.toLocaleDateString('es-CL', opciones).replace('.', '');
+  return { dia: String(dia.getDate()), mes: parte({ month: 'short' }), semana: parte({ weekday: 'short' }) };
+}
+
+function buscarProducto(productoId) {
+  return productos.find((producto) => producto.id === productoId);
+}
+
+// "2.800" o "2800" → 2800. Si no hay números, NaN (y revisarEvento avisa).
+function leerPrecio(texto) {
+  const soloNumeros = String(texto).replace(/\D/g, '');
+  return soloNumeros ? Number(soloNumeros) : NaN;
+}
+
+// Horario más usado para un tipo de evento, según el historial (ej: Feria de 12:00 a 20:00).
+function horarioHabitual(nombreTipo) {
+  const anterior = eventosPasados.find(({ evento }) => evento.tipo === nombreTipo);
+  return anterior ? { horaInicio: anterior.evento.horaInicio, horaFin: anterior.evento.horaFin } : null;
+}
+
+// ---------- Borrador del formulario ----------
+
+function borradorNuevo() {
+  return {
+    tipo: '', fecha: '', horaInicio: '', horaFin: '', lugar: '', asistencia: 'media',
+    estado: 'planificado', precios: {},  // precios: { productoId: precio } de los productos elegidos
+  };
+}
+
+function borradorDesdeEvento(evento) {
+  const precios = Object.fromEntries(evento.productos.map(({ productoId, precio }) => [productoId, precio]));
+  return { ...evento, precios };
+}
+
+// Convierte el borrador en el evento que se guarda (formato acordado en el PR #5).
+function eventoDesdeBorrador() {
+  const { precios, ...datos } = borrador;
+  return {
+    ...datos,
+    lugar: datos.lugar.trim(),
+    productos: Object.entries(precios).map(([productoId, precio]) => ({ productoId, precio: leerPrecio(precio) })),
+  };
+}
+
+// Al elegir el tipo: se marcan sus productos habituales (si el dueño no los cambió a mano)
+// y se propone su horario habitual (si todavía no hay horario).
+function alElegirTipo(nombreTipo) {
+  borrador.tipo = nombreTipo;
+  if (!productosTocados) {
+    borrador.precios = Object.fromEntries(
+      productosDelTipo(nombreTipo, negocio).map((id) => [id, buscarProducto(id).precioBase]),
+    );
+  }
+  const horario = horarioHabitual(nombreTipo);
+  if (horario && !borrador.horaInicio && !borrador.horaFin) Object.assign(borrador, horario);
+}
+
+// ---------- Acciones ----------
+
+function abrirFormulario(evento = null) {
+  vista = 'formulario';
+  borrador = evento ? borradorDesdeEvento(evento) : borradorNuevo();
+  productosTocados = Boolean(evento);
+  problemas = [];
+  mensaje = '';
+}
+
+function volverALaLista(texto = '') {
+  vista = 'lista';
+  borrador = null;
+  problemas = [];
+  mensaje = texto;
+}
+
+async function guardar() {
+  const evento = eventoDesdeBorrador();
+  problemas = revisarEvento(evento, fechaComoTexto());
+  if (problemas.length > 0) return;
+  const nuevo = !evento.id;
+  await guardarEvento(evento);
+  volverALaLista(nuevo ? '✓ Evento creado.' : '✓ Cambios guardados.');
+}
+
+async function eliminar(id) {
+  const evento = await leerEvento(id);
+  if (!evento) return;
+  const { dia, mes } = partesDeFecha(evento.fecha);
+  if (!confirm(`¿Eliminar el evento "${evento.tipo}" del ${dia} de ${mes}? No se puede deshacer.`)) return;
+  await eliminarEvento(id);
+  mensaje = '🗑️ Evento eliminado.';
+}
+
+// ---------- Pantalla: lista ----------
+
+function dibujarEventoProximo(evento) {
+  const { dia, mes, semana } = partesDeFecha(evento.fecha);
+  const cantidad = evento.productos.length;
+  return `
+    <li class="cal-evento">
+      <div class="cal-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
+      <div class="cal-info">
+        <strong>${escaparHtml(evento.tipo)}</strong>
+        <span>${evento.horaInicio}–${evento.horaFin} · ${escaparHtml(evento.lugar)}</span>
+        <span class="texto-suave">Asistencia ${evento.asistencia} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
+      </div>
+      <div class="cal-acciones">
+        <button class="boton boton-secundario" data-accion="editar" data-id="${evento.id}">Editar</button>
+        <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${evento.id}">Eliminar</button>
+      </div>
+    </li>`;
+}
+
+function dibujarEventoPasado({ evento, ventas }) {
+  const { dia, mes } = partesDeFecha(evento.fecha);
+  const vendido = ventas ? formatoPesos(totalVendido(ventas)) : 'sin ventas';
+  return `
+    <li class="cal-pasado">
+      <span class="cal-pasado-fecha">${dia} ${mes}</span>
+      <span class="cal-pasado-info"><strong>${escaparHtml(evento.tipo)}</strong> · ${escaparHtml(evento.lugar)}
+        <small class="texto-suave">Asistencia ${evento.asistencia}</small></span>
+      <span class="cal-pasado-total">${vendido}</span>
+    </li>`;
+}
+
+async function dibujarLista() {
+  const hoy = fechaComoTexto();
+  const guardados = separarPorFecha(await leerEventos(), hoy);
+  // Pasados: los 15 simulados (con ventas) y los creados aquí cuya fecha ya pasó (sin ventas todavía).
+  const pasados = [
+    ...eventosPasados,
+    ...guardados.pasados.map((evento) => ({ evento, ventas: null })),
+  ].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha));
+
+  const proximos = guardados.proximos.length
+    ? `<ul class="cal-lista">${guardados.proximos.map(dibujarEventoProximo).join('')}</ul>`
+    : '<p class="texto-suave">No hay eventos planificados. Crea el próximo para preparar la carga.</p>';
+
+  raiz.innerHTML = `
+    ${mensaje ? `<p class="cal-mensaje" role="status">${mensaje}</p>` : ''}
     <section class="tarjeta">
-      <h2>Eventos</h2>
-      <p class="texto-suave">Crear eventos, sugerencia de carga y lista de compras.</p>
-      <span class="en-construccion">En construcción · Persona 2</span>
+      <div class="cal-cabeza">
+        <h2>Próximos eventos</h2>
+        <button class="boton" data-accion="nuevo">＋ Crear evento</button>
+      </div>
+      ${proximos}
+    </section>
+    <section class="tarjeta">
+      <h2>Eventos pasados</h2>
+      <p class="texto-suave">Los de octubre a diciembre son simulados, para probar la sugerencia de carga.</p>
+      <ul class="cal-lista">${pasados.map(dibujarEventoPasado).join('')}</ul>
     </section>`;
 }
+
+// ---------- Pantalla: formulario ----------
+
+function dibujarProblemas() {
+  if (problemas.length === 0) return '';
+  return `
+    <div class="cal-problemas" role="alert">
+      <strong>Falta completar:</strong>
+      <ul>${problemas.map((problema) => `<li>${problema}</li>`).join('')}</ul>
+    </div>`;
+}
+
+function dibujarAsistencia() {
+  return ASISTENCIAS.map((nivel) => `
+    <label class="cal-opcion">
+      <input type="radio" name="cal-asistencia" data-campo="asistencia" value="${nivel}" ${borrador.asistencia === nivel ? 'checked' : ''}>
+      <span>${nivel[0].toUpperCase()}${nivel.slice(1)}</span>
+    </label>`).join('');
+}
+
+// Aviso bajo el precio cuando es distinto del precio base.
+function textoPrecioBase(producto, precio) {
+  return leerPrecio(precio) === producto.precioBase ? '' : `base ${formatoPesos(producto.precioBase)}`;
+}
+
+function dibujarProducto(producto) {
+  const elegido = producto.id in borrador.precios;
+  const precio = elegido ? borrador.precios[producto.id] : producto.precioBase;
+  return `
+    <li class="cal-producto ${elegido ? 'cal-producto-elegido' : ''}">
+      <label class="cal-producto-nombre">
+        <input type="checkbox" data-producto="${producto.id}" ${elegido ? 'checked' : ''}>
+        <span>${escaparHtml(producto.nombre)}</span>
+      </label>
+      <label class="cal-precio">
+        <span aria-hidden="true">$</span>
+        <input type="text" inputmode="numeric" data-precio="${producto.id}" value="${escaparHtml(precio)}"
+          aria-label="Precio de ${escaparHtml(producto.nombre)} en este evento" ${elegido ? '' : 'disabled'}>
+      </label>
+      <small class="cal-base" data-base="${producto.id}">${elegido ? textoPrecioBase(producto, precio) : ''}</small>
+    </li>`;
+}
+
+function dibujarProductos() {
+  return ORDEN_CATEGORIAS.map((categoria) => {
+    const deLaCategoria = productos.filter((producto) => producto.categoria === categoria);
+    return `
+      <h3 class="cal-categoria">${categoria}</h3>
+      <ul class="cal-productos">${deLaCategoria.map(dibujarProducto).join('')}</ul>`;
+  }).join('');
+}
+
+function dibujarFormulario() {
+  const hoy = fechaComoTexto();
+  const opcionesTipo = negocio.tiposEvento.map(({ nombre }) =>
+    `<option value="${escaparHtml(nombre)}" ${borrador.tipo === nombre ? 'selected' : ''}>${escaparHtml(nombre)}</option>`).join('');
+  const elegidos = Object.keys(borrador.precios).length;
+
+  raiz.innerHTML = `
+    <section class="tarjeta">
+      <h2>${borrador.id ? 'Editar evento' : 'Nuevo evento'}</h2>
+      ${dibujarProblemas()}
+      <label class="cal-campo">Tipo de evento
+        <select data-campo="tipo"><option value="">Elige un tipo…</option>${opcionesTipo}</select>
+      </label>
+      <label class="cal-campo">Fecha
+        <input type="date" data-campo="fecha" min="${hoy}" value="${borrador.fecha}">
+      </label>
+      <div class="cal-horario">
+        <label class="cal-campo">Desde <input type="time" data-campo="horaInicio" value="${borrador.horaInicio}"></label>
+        <label class="cal-campo">Hasta <input type="time" data-campo="horaFin" value="${borrador.horaFin}"></label>
+      </div>
+      <label class="cal-campo">Lugar
+        <input type="text" data-campo="lugar" maxlength="80" placeholder="Ej: Plaza Ñuñoa" value="${escaparHtml(borrador.lugar)}">
+      </label>
+      <fieldset class="cal-asistencia">
+        <legend>Asistencia esperada</legend>
+        ${dibujarAsistencia()}
+      </fieldset>
+    </section>
+    <section class="tarjeta">
+      <h2>Productos y precios</h2>
+      <p class="texto-suave">El precio parte del precio base. Cambiarlo afecta solo a este evento.</p>
+      <p class="cal-contador"><strong>${elegidos}</strong> ${elegidos === 1 ? 'producto elegido' : 'productos elegidos'}</p>
+      ${dibujarProductos()}
+    </section>
+    <div class="cal-botones">
+      <button class="boton" data-accion="guardar">Guardar evento</button>
+      <button class="boton boton-secundario" data-accion="cancelar">Cancelar</button>
+    </div>`;
+}
+
+// ---------- Dibujar y escuchar ----------
+
+async function dibujar() {
+  try {
+    if (vista === 'formulario') dibujarFormulario();
+    else await dibujarLista();
+  } catch (error) {
+    console.error('Error en Calendario:', error);
+    raiz.innerHTML = `
+      <section class="tarjeta error-pantalla">
+        <h2>El Calendario tuvo un problema</h2>
+        <p>Revisa la consola del navegador (F12) para ver el detalle.</p>
+      </section>`;
+  }
+}
+
+async function alHacerClic(clic) {
+  const boton = clic.target.closest('button[data-accion]');
+  if (!boton) return;
+  const { accion, id } = boton.dataset;
+  if (accion === 'nuevo') abrirFormulario();
+  if (accion === 'editar') abrirFormulario(await leerEvento(id));
+  if (accion === 'eliminar') await eliminar(id);
+  if (accion === 'cancelar') volverALaLista();
+  if (accion === 'guardar') {
+    try {
+      await guardar();
+    } catch (error) {
+      console.error('No se pudo guardar el evento:', error);
+      problemas = ['No se pudo guardar en este navegador. Revisa que no esté en modo incógnito.'];
+    }
+  }
+  await dibujar();
+  if (accion !== 'eliminar') document.getElementById('contenido')?.scrollTo(0, 0);
+}
+
+// Al escribir: se guarda en el borrador sin redibujar, para no perder el cursor.
+function alEscribir(evento) {
+  const campo = evento.target;
+  if (campo.dataset.campo && campo.dataset.campo !== 'tipo') borrador[campo.dataset.campo] = campo.value;
+  if (campo.dataset.precio) {
+    const id = campo.dataset.precio;
+    borrador.precios[id] = campo.value;
+    raiz.querySelector(`[data-base="${id}"]`).textContent = textoPrecioBase(buscarProducto(id), campo.value);
+  }
+}
+
+// Al cambiar el tipo o marcar un producto sí se redibuja (cambian otras partes del formulario).
+function alCambiar(evento) {
+  const campo = evento.target;
+  if (campo.dataset.campo === 'tipo') {
+    alElegirTipo(campo.value);
+    dibujar();
+  }
+  if (campo.dataset.producto) {
+    const id = campo.dataset.producto;
+    productosTocados = true;
+    if (campo.checked) borrador.precios[id] = buscarProducto(id).precioBase;
+    else delete borrador.precios[id];
+    dibujar();
+  }
+}
+
+export function mostrar(contenedor) {
+  contenedor.innerHTML = `<style>${ESTILOS}</style>`;
+  raiz = document.createElement('div');
+  raiz.className = 'calendario';
+  raiz.addEventListener('click', alHacerClic);
+  raiz.addEventListener('input', alEscribir);
+  raiz.addEventListener('change', alCambiar);
+  contenedor.appendChild(raiz);
+  volverALaLista();
+  dibujar();
+}
+
+// Estilos solo del Calendario (para no tocar css/estilos.css, que es compartido).
+// Todo usa minmax(0, 1fr) y min-width: 0 para que nada se salga en celulares de 320 px.
+const ESTILOS = `
+  .calendario h3 { margin: 16px 0 4px; font-size: 0.95rem; }
+  .cal-mensaje {
+    margin: 0 0 var(--espacio); padding: 10px 14px; border-radius: var(--radio);
+    background: #e6f4ea; color: #1e5631; font-weight: 600;
+  }
+  .cal-cabeza { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .cal-cabeza h2 { margin: 0; }
+  /* ".tarjeta .cal-lista" para ganarle a ".tarjeta ul" de estilos.css, que agrega sangría */
+  .tarjeta .cal-lista, .tarjeta .cal-productos { list-style: none; margin: 0; padding: 0; }
+
+  /* Próximos eventos */
+  .cal-evento {
+    display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px 12px;
+    padding: 12px 0; border-top: 1px solid var(--color-borde);
+  }
+  .cal-fecha {
+    display: grid; justify-items: center; align-content: center; padding: 6px 0;
+    border-radius: var(--radio); background: var(--color-principal-suave); color: var(--color-principal-oscuro);
+    line-height: 1.1;
+  }
+  .cal-fecha strong { font-size: 1.4rem; }
+  .cal-fecha small { font-size: 0.75rem; text-transform: uppercase; }
+  .cal-info { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .cal-acciones { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .cal-acciones .boton { min-height: 44px; padding: 0 12px; }
+  .cal-boton-borrar { background: #fff; color: #b71c1c; border: 1px solid #f1aeb5; }
+  .cal-boton-borrar:active { background: #fff5f5; }
+
+  /* Eventos pasados */
+  .cal-pasado {
+    display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
+    padding: 8px 0; border-top: 1px solid var(--color-borde); font-size: 0.9rem;
+  }
+  .cal-pasado-fecha { color: var(--color-texto-suave); }
+  .cal-pasado-info { min-width: 0; overflow-wrap: anywhere; }
+  .cal-pasado-info small { display: block; }
+  .cal-pasado-total { font-weight: 700; }
+
+  /* Formulario */
+  .cal-problemas {
+    margin-bottom: 12px; padding: 10px 14px; border-radius: var(--radio);
+    background: #fff5f5; border: 1px solid #f1aeb5; color: #8a1c1c;
+  }
+  .cal-problemas ul { margin: 4px 0 0; padding-left: 1.2rem; }
+  .cal-campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 12px; font-weight: 600; }
+  .cal-campo input, .cal-campo select, .cal-precio input {
+    width: 100%; min-width: 0; min-height: 44px; padding: 0 10px;
+    border: 1px solid var(--color-borde); border-radius: var(--radio); background: #fff; font: inherit; font-weight: 400;
+  }
+  .cal-campo input:focus, .cal-campo select:focus, .cal-precio input:focus {
+    outline: 2px solid var(--color-principal); outline-offset: 1px;
+  }
+  .cal-horario { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .cal-asistencia { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: none; }
+  .cal-asistencia legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
+  .cal-opcion { position: relative; }
+  .cal-opcion input { position: absolute; opacity: 0; }
+  .cal-opcion span {
+    display: grid; place-items: center; min-height: 44px; border-radius: var(--radio);
+    border: 1px solid var(--color-borde); background: #fff; font-weight: 600; cursor: pointer;
+  }
+  .cal-opcion input:checked + span { background: var(--color-principal); border-color: var(--color-principal); color: #fff; }
+  .cal-opcion input:focus-visible + span { outline: 2px solid var(--color-principal); outline-offset: 2px; }
+
+  /* Productos y precios */
+  .cal-contador { margin: 8px 0 0; }
+  .cal-categoria { color: var(--color-texto-suave); text-transform: uppercase; letter-spacing: 0.03em; }
+  .cal-producto {
+    display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 0 8px; align-items: center;
+    padding: 6px 0; border-top: 1px solid var(--color-borde);
+  }
+  .cal-producto-nombre { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; cursor: pointer; }
+  .cal-producto-nombre input { width: 22px; height: 22px; flex: none; accent-color: var(--color-principal); }
+  .cal-producto-nombre span { overflow-wrap: anywhere; }
+  .cal-producto:not(.cal-producto-elegido) .cal-producto-nombre span { color: var(--color-texto-suave); }
+  .cal-precio { display: flex; align-items: center; gap: 4px; }
+  .cal-precio input { text-align: right; padding: 0 8px; }
+  .cal-precio input:disabled { background: var(--color-fondo); color: var(--color-texto-suave); }
+  .cal-base { grid-column: 2; text-align: right; color: var(--color-principal-oscuro); font-size: 0.8rem; }
+  .cal-base:empty { display: none; }
+
+  .cal-botones { display: grid; gap: 10px; margin-bottom: var(--espacio); }
+`;

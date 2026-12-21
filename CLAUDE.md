@@ -96,7 +96,8 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 - **Probar cada pantalla en celular:** el contenido usa todo el ancho, menos un margen de 12 px por lado en celulares. El espacio útil es de unos **296 px en un celular de 320 px** y **369 px en uno de 393 px**. Probar con esos dos anchos (Chrome: `F12` → `Ctrl+Shift+M`) y que nada se salga por la derecha. El alto disponible es menor porque la barra está abajo (64 px).
 - **Pendiente de la base (Simon):** íconos PNG en `manifest.json` para poder instalar la app, activar `sw.js` y conectar Firebase (`js/firebase.js`).
 - **Matias, en `main` desde el 20-12-2026 (PR #14):** venta rápida y cierre de evento (prioridad 1); alerta de agotamiento, pedidos de WhatsApp y Cocina con cola FIFO (prioridad 2). Usa **datos de prueba** en `js/pestanas/evento-en-curso.js` (productos, evento, stock y funciones como `descontarPorReceta`). Se reemplazan por los de Simon y Vicente cuando existan, en PR chicos. Todavía todo vive en memoria: al recargar la página se pierde el evento.
-- **Sin empezar (prioridad 1):** recetas e insumos (Simon); calendario de eventos y sugerencia newsvendor (Vicente).
+- **Vicente:** datos simulados (`datos-simulados/`: catálogo y tipos de evento **provisorios** hasta que existan Menú, Inventario y Ajustes, y 15 eventos pasados con ventas); `js/datos.js` guarda los eventos en el navegador mientras no haya Firebase; Calendario crea, edita y elimina eventos (cálculos en `js/logica/eventos.js`). Falta: sugerencia de carga (newsvendor) y lista de compras.
+- **Sin empezar (prioridad 1):** recetas e insumos (Simon).
 
 ## 4. Reglas de dominio
 
