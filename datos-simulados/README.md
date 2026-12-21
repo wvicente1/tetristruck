@@ -8,7 +8,7 @@ No usar datos reales de clientes aquí.
 | `catalogo.js` | Insumos y productos con su receta. Mismos `id`, recetas y costos que los datos de prueba de Caja (`js/pestanas/evento-en-curso.js`). |
 | `negocio.js` | Tipos de evento (Feria, Concierto, Evento privado) y las ventas mín. y máx. de cada producto según el dueño. |
 | `eventos-pasados.js` | 15 eventos ya cerrados (octubre a diciembre de 2026), con ventas, pedidos no atendidos y agotamientos en el formato de Caja. |
-| `bodega.js` | Stock en bodega (lo que sobró de eventos anteriores). La sugerencia de carga lo resta de lo que hay que comprar. |
+| `bodega.js` | Stock en bodega al partir (lo que sobró de eventos anteriores). La sugerencia de carga lo resta de lo que hay que comprar. Lo que se marca como comprado se suma en `js/pestanas/bodega-prueba.js`, que guarda la bodega en el navegador. |
 | `datos-simulados.test.js` | Pruebas que revisan que los datos estén bien armados. |
 
 ## Provisorio

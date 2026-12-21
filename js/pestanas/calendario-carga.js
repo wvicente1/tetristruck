@@ -9,17 +9,20 @@
 //     sugerida:  [{ insumoId, cantidad }],   // insumos para lo sugerido
 //     elegida:   [{ insumoId, cantidad }],   // insumos para lo elegido (de aquí parte "confirmar carga")
 //   }
+// y también su lista de compras (evento.compras, ver js/logica/compras.js).
 //
-// Datos PROVISORIOS de datos-simulados/ (catálogo, tipos de evento, bodega e historial), hasta que
-// existan Menú, Inventario y Ajustes (Simon) y los eventos cerrados de verdad (Caja, Matias).
+// Datos PROVISORIOS de datos-simulados/ (catálogo, tipos de evento e historial) y bodega de prueba
+// (bodega-prueba.js), hasta que existan Menú, Inventario y Ajustes (Simon) y los eventos cerrados
+// de verdad (Caja, Matias).
 
 import { guardarEvento } from '../datos.js';
 import { sugerirCarga, insumosNecesarios, listaDeCarga, MINIMO_EVENTOS_PARECIDOS } from '../logica/newsvendor.js';
+import { listaDeCompras, actualizarCompras } from '../logica/compras.js';
 import { duracionEnHoras, textoHorario } from '../logica/eventos.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
-import { bodega } from '../../datos-simulados/bodega.js';
+import { leerBodega } from './bodega-prueba.js';
 import {
   formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, leerNumero,
 } from './calendario-ayudantes.js';
@@ -28,8 +31,10 @@ let zona = null;        // donde se dibuja esta pantalla
 let evento = null;      // el evento planificado
 let sugerencia = null;  // resultado de sugerirCarga
 let elegidos = {};      // { productoId: texto escrito por el dueño }
+let bodega = {};        // { insumoId: cantidad } que hay en bodega
 let mensaje = '';
 let volver = () => {};
+let irACompras = () => {};
 
 function buscar(lista, id) {
   return lista.find((elemento) => elemento.id === id);
@@ -63,8 +68,10 @@ async function guardarCarga() {
     sugerida: comoCarga(sugerencia.insumos),
     elegida: comoCarga(listaElegida()),
   };
-  evento = await guardarEvento({ ...evento, carga });
-  mensaje = '✓ Carga guardada. La lista de insumos queda lista para comprar.';
+  // Lo que ya se compró se conserva; lo pendiente se vuelve a calcular con lo elegido ahora.
+  const compras = actualizarCompras(evento.compras, listaDeCompras(carga.elegida, insumos, bodega));
+  evento = await guardarEvento({ ...evento, carga, compras });
+  mensaje = '✓ Carga guardada. La lista de compras quedó lista.';
 }
 
 // ---------- Explicación de cada número ----------
@@ -159,10 +166,18 @@ function dibujarInsumos() {
     <ul class="carga-lista">${filas}</ul>`;
 }
 
+function dibujarMensaje() {
+  if (!mensaje) return '';
+  const botonCompras = evento.carga && mensaje.startsWith('✓')
+    ? '<button class="boton carga-ir-compras" data-carga="compras">🛒 Ver lista de compras</button>'
+    : '';
+  return `<div class="cal-mensaje" role="status"><p>${mensaje}</p>${botonCompras}</div>`;
+}
+
 function dibujar() {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
   zona.innerHTML = `
-    ${mensaje ? `<p class="cal-mensaje" role="status">${mensaje}</p>` : ''}
+    ${dibujarMensaje()}
     <section class="tarjeta">
       <button class="boton boton-secundario carga-volver" data-carga="volver">← Volver a eventos</button>
       <h2>Sugerencia de carga</h2>
@@ -196,6 +211,10 @@ async function alHacerClic(clic) {
     volver();
     return;
   }
+  if (accion === 'compras') {
+    irACompras(evento);
+    return;
+  }
   if (accion === 'restaurar') {
     elegidos = Object.fromEntries(sugerencia.productos.map(({ productoId, unidades }) => [productoId, String(unidades)]));
     mensaje = '';
@@ -222,11 +241,14 @@ function alEscribir(evento) {
 }
 
 // Muestra la sugerencia de carga de un evento dentro de "contenedor".
-// "alVolver" se llama cuando el dueño toca "Volver a eventos".
-export function mostrarCarga(contenedor, eventoPlanificado, alVolver) {
+// "alVolver" se llama cuando el dueño toca "Volver a eventos" y "alIrACompras(evento)" cuando toca
+// "Ver lista de compras" después de guardar.
+export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIrACompras) {
   evento = eventoPlanificado;
   volver = alVolver;
+  irACompras = alIrACompras;
   mensaje = '';
+  bodega = await leerBodega();
   sugerencia = sugerirCarga({ evento, historial: eventosPasados, productos, insumos, negocio, bodega });
   // Si ya se había guardado una carga, se parte de lo elegido esa vez; si no, de lo sugerido.
   const guardados = Object.fromEntries((evento.carga?.productos ?? []).map((p) => [p.productoId, p.elegido]));
@@ -244,6 +266,8 @@ export function mostrarCarga(contenedor, eventoPlanificado, alVolver) {
 // Estilos de esta pantalla (los usa calendario.js dentro de su <style>).
 export const ESTILOS_CARGA = `
   .carga-volver { min-height: 40px; margin-bottom: 12px; padding: 0 14px; }
+  .cal-mensaje p { margin: 0; }
+  .carga-ir-compras { width: 100%; margin-top: 10px; }
   .tarjeta .carga-lista { list-style: none; margin: 0; padding: 0; }
   .carga-producto { padding: 10px 0; border-top: 1px solid var(--color-borde); }
   .carga-producto-fila {

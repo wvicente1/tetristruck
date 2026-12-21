@@ -1,8 +1,6 @@
 // Pestaña Calendario: crear, ver, editar y eliminar eventos, y abrir su sugerencia de carga
-// (la pantalla de la sugerencia está en calendario-carga.js).
+// (calendario-carga.js) y su lista de compras (calendario-compras.js).
 // Responsable: Vicente (Persona 2).
-//
-// Más adelante aquí también irá la lista de compras.
 //
 // De dónde vienen los datos:
 // - Eventos creados aquí: se guardan con js/datos.js (hoy en el navegador; después en Firebase).
@@ -20,13 +18,15 @@ import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, partesDeFecha, leerNumero } from './calendario-ayudantes.js';
 import { mostrarCarga, ESTILOS_CARGA } from './calendario-carga.js';
+import { mostrarCompras, ESTILOS_COMPRAS } from './calendario-compras.js';
+import { resumenCompras } from '../logica/compras.js';
 
 const ORDEN_CATEGORIAS = ['Comida', 'Empanadas', 'Papas', 'Bebidas', 'Jugos naturales'];
 
 let raiz = null;
-let vista = 'lista';          // "lista", "formulario" o "carga"
+let vista = 'lista';          // "lista", "formulario", "carga" o "compras"
 let borrador = null;          // el evento que se está creando o editando
-let eventoCarga = null;       // el evento cuya sugerencia de carga se está viendo
+let eventoAbierto = null;     // el evento cuya sugerencia de carga o lista de compras se está viendo
 let productosTocados = false; // si el dueño ya cambió los productos a mano
 let problemas = [];           // lo que falta para poder guardar
 let mensaje = '';             // aviso arriba de la lista (ej: "Evento guardado")
@@ -93,7 +93,7 @@ function abrirFormulario(evento = null) {
 function volverALaLista(texto = '') {
   vista = 'lista';
   borrador = null;
-  eventoCarga = null;
+  eventoAbierto = null;
   problemas = [];
   mensaje = texto;
 }
@@ -118,6 +118,15 @@ async function eliminar(id) {
 
 // ---------- Pantalla: lista ----------
 
+// Botón de la lista de compras: solo aparece cuando ya se eligió la carga.
+function botonCompras(evento) {
+  if (!evento.carga) return '';
+  const { total, comprados } = resumenCompras(evento.compras);
+  const listo = evento.compras && comprados === total;
+  const texto = listo ? '✓ Todo comprado · ver compras' : `🛒 Lista de compras${evento.compras ? ` · ${comprados} de ${total}` : ''}`;
+  return `<button class="boton cal-boton-ancho ${listo ? 'cal-carga-lista' : ''}" data-accion="compras" data-id="${evento.id}">${texto}</button>`;
+}
+
 function dibujarEventoProximo(evento) {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
   const cantidad = evento.productos.length;
@@ -131,7 +140,8 @@ function dibujarEventoProximo(evento) {
         <span class="texto-suave">Asistencia ${evento.asistencia} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
       </div>
       <div class="cal-acciones">
-        <button class="boton cal-boton-carga ${evento.carga ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${evento.id}">${textoCarga}</button>
+        <button class="boton cal-boton-ancho ${evento.carga ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${evento.id}">${textoCarga}</button>
+        ${botonCompras(evento)}
         <button class="boton boton-secundario" data-accion="editar" data-id="${evento.id}">Editar</button>
         <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${evento.id}">Eliminar</button>
       </div>
@@ -277,15 +287,29 @@ function dibujarFormulario() {
     </div>`;
 }
 
-// ---------- Pantalla: sugerencia de carga ----------
+// ---------- Pantallas: sugerencia de carga y lista de compras ----------
 
-function dibujarCarga() {
+function volverDesdeOtraPantalla() {
+  volverALaLista();
+  dibujar();
+  document.getElementById('contenido')?.scrollTo(0, 0);
+}
+
+function abrirCompras(evento) {
+  vista = 'compras';
+  eventoAbierto = evento;
+  dibujar();
+  document.getElementById('contenido')?.scrollTo(0, 0);
+}
+
+async function dibujarCarga() {
   raiz.innerHTML = '';
-  mostrarCarga(raiz, eventoCarga, () => {
-    volverALaLista();
-    dibujar();
-    document.getElementById('contenido')?.scrollTo(0, 0);
-  });
+  await mostrarCarga(raiz, eventoAbierto, volverDesdeOtraPantalla, abrirCompras);
+}
+
+async function dibujarCompras() {
+  raiz.innerHTML = '';
+  await mostrarCompras(raiz, eventoAbierto, volverDesdeOtraPantalla);
 }
 
 // ---------- Dibujar y escuchar ----------
@@ -293,7 +317,8 @@ function dibujarCarga() {
 async function dibujar() {
   try {
     if (vista === 'formulario') dibujarFormulario();
-    else if (vista === 'carga') dibujarCarga();
+    else if (vista === 'carga') await dibujarCarga();
+    else if (vista === 'compras') await dibujarCompras();
     else await dibujarLista();
   } catch (error) {
     console.error('Error en Calendario:', error);
@@ -311,9 +336,9 @@ async function alHacerClic(clic) {
   const { accion, id } = boton.dataset;
   if (accion === 'nuevo') abrirFormulario();
   if (accion === 'editar') abrirFormulario(await leerEvento(id));
-  if (accion === 'carga') {
-    vista = 'carga';
-    eventoCarga = await leerEvento(id);
+  if (accion === 'carga' || accion === 'compras') {
+    vista = accion;
+    eventoAbierto = await leerEvento(id);
   }
   if (accion === 'eliminar') await eliminar(id);
   if (accion === 'cancelar') volverALaLista();
@@ -360,7 +385,7 @@ function alCambiar(evento) {
 }
 
 export function mostrar(contenedor) {
-  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_CARGA}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_CARGA}${ESTILOS_COMPRAS}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'calendario';
   raiz.addEventListener('click', alHacerClic);
@@ -399,7 +424,7 @@ const ESTILOS = `
   .cal-info { display: grid; min-width: 0; overflow-wrap: anywhere; }
   .cal-acciones { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .cal-acciones .boton { min-height: 44px; padding: 0 12px; }
-  .cal-boton-carga { grid-column: 1 / -1; }
+  .cal-boton-ancho { grid-column: 1 / -1; }
   .cal-carga-lista { background: #e6f4ea; color: #1e5631; }
   .cal-boton-borrar { background: #fff; color: #b71c1c; border: 1px solid #f1aeb5; }
   .cal-boton-borrar:active { background: #fff5f5; }
