@@ -214,3 +214,25 @@ export function sugerirCarga({ evento, historial, productos, insumos, negocio, b
   const necesarios = insumosNecesarios(porProducto, productos, insumos);
   return { productos: porProducto, insumos: listaDeCarga(necesarios, insumos, bodega) };
 }
+
+// ---------- Lo que el dueño elige llevar ----------
+
+// Tope de unidades por producto: un food truck no vende más en un evento. Evita errores de tipeo
+// (ej.: 5000 en vez de 50). Se puede cambiar si el equipo lo decide.
+export const MAXIMO_POR_PRODUCTO = 500;
+
+// Revisa lo escrito en "Llevar". Devuelve:
+// { unidades, problema, aviso }: "problema" impide guardar; "aviso" solo pide revisar.
+export function revisarElegido(texto, sugerido) {
+  const limpio = String(texto ?? '').trim();
+  if (limpio === '') return { unidades: null, problema: 'Escribe cuántas llevar (0 si no llevas).', aviso: '' };
+  if (!/^\d+$/.test(limpio)) return { unidades: null, problema: 'Solo números enteros, sin signos.', aviso: '' };
+  const unidades = Number(limpio);
+  if (unidades > MAXIMO_POR_PRODUCTO) {
+    return { unidades, problema: `Máximo ${MAXIMO_POR_PRODUCTO} por producto.`, aviso: '' };
+  }
+  const aviso = sugerido > 0 && unidades > 2 * sugerido
+    ? `Es más del doble de lo sugerido (${sugerido}). Revisa que esté bien.`
+    : '';
+  return { unidades, problema: '', aviso };
+}

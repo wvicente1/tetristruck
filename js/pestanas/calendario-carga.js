@@ -9,27 +9,34 @@
 //     sugerida:  [{ insumoId, cantidad }],   // insumos para lo sugerido
 //     elegida:   [{ insumoId, cantidad }],   // insumos para lo elegido (de aquí parte "confirmar carga")
 //   }
+// y también su lista de compras (evento.compras, ver js/logica/compras.js).
 //
-// Datos PROVISORIOS de datos-simulados/ (catálogo, tipos de evento, bodega e historial), hasta que
-// existan Menú, Inventario y Ajustes (Simon) y los eventos cerrados de verdad (Caja, Matias).
+// Datos PROVISORIOS de datos-simulados/ (catálogo, tipos de evento e historial) y bodega de prueba
+// (bodega-prueba.js), hasta que existan Menú, Inventario y Ajustes (Simon) y los eventos cerrados
+// de verdad (Caja, Matias).
 
 import { guardarEvento } from '../datos.js';
-import { sugerirCarga, insumosNecesarios, listaDeCarga, MINIMO_EVENTOS_PARECIDOS } from '../logica/newsvendor.js';
+import {
+  sugerirCarga, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, MAXIMO_POR_PRODUCTO,
+} from '../logica/newsvendor.js';
+import { listaDeCompras, actualizarCompras } from '../logica/compras.js';
 import { duracionEnHoras, textoHorario } from '../logica/eventos.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
-import { bodega } from '../../datos-simulados/bodega.js';
+import { leerBodega } from './bodega-prueba.js';
 import {
-  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, leerNumero,
+  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero,
 } from './calendario-ayudantes.js';
 
 let zona = null;        // donde se dibuja esta pantalla
 let evento = null;      // el evento planificado
 let sugerencia = null;  // resultado de sugerirCarga
 let elegidos = {};      // { productoId: texto escrito por el dueño }
+let bodega = {};        // { insumoId: cantidad } que hay en bodega
 let mensaje = '';
 let volver = () => {};
+let irACompras = () => {};
 
 function buscar(lista, id) {
   return lista.find((elemento) => elemento.id === id);
@@ -37,12 +44,27 @@ function buscar(lista, id) {
 
 // ---------- Cálculos con lo elegido ----------
 
-// Unidades elegidas de cada producto (lo vacío o inválido cuenta como 0).
+// Revisión de lo escrito en "Llevar" para un producto: { unidades, problema, aviso }.
+function revision(productoId) {
+  const { unidades: sugerido } = sugerencia.productos.find((s) => s.productoId === productoId);
+  return revisarElegido(elegidos[productoId], sugerido);
+}
+
+// Unidades elegidas de cada producto. Mientras una cantidad esté mal escrita, cuenta como 0
+// en la lista de insumos (igual no se deja guardar).
 function unidadesElegidas() {
   return sugerencia.productos.map(({ productoId }) => {
-    const unidades = leerNumero(elegidos[productoId]);
-    return { productoId, unidades: Number.isNaN(unidades) ? 0 : unidades };
+    const { unidades, problema } = revision(productoId);
+    return { productoId, unidades: problema ? 0 : unidades };
   });
+}
+
+// Lo que impide guardar: cantidades mal escritas o no llevar nada.
+function problemasAlGuardar() {
+  const conProblema = sugerencia.productos.filter(({ productoId }) => revision(productoId).problema);
+  if (conProblema.length > 0) return '⚠️ Revisa las cantidades marcadas en rojo antes de guardar.';
+  if (unidadesElegidas().every(({ unidades }) => unidades === 0)) return '⚠️ Elige llevar al menos un producto.';
+  return '';
 }
 
 function listaElegida() {
@@ -55,6 +77,8 @@ function comoCarga(lista) {
 }
 
 async function guardarCarga() {
+  mensaje = problemasAlGuardar();
+  if (mensaje) return;
   const productosCarga = sugerencia.productos.map(({ productoId, unidades }, i) => ({
     productoId, sugerido: unidades, elegido: unidadesElegidas()[i].unidades,
   }));
@@ -63,8 +87,10 @@ async function guardarCarga() {
     sugerida: comoCarga(sugerencia.insumos),
     elegida: comoCarga(listaElegida()),
   };
-  evento = await guardarEvento({ ...evento, carga });
-  mensaje = '✓ Carga guardada. La lista de insumos queda lista para comprar.';
+  // Lo que ya se compró se conserva; lo pendiente se vuelve a calcular con lo elegido ahora.
+  const compras = actualizarCompras(evento.compras, listaDeCompras(carga.elegida, insumos, bodega));
+  evento = await guardarEvento({ ...evento, carga, compras });
+  mensaje = '✓ Carga guardada. La lista de compras quedó lista.';
 }
 
 // ---------- Explicación de cada número ----------
@@ -109,8 +135,17 @@ function explicacionLarga(s) {
 
 // ---------- Pantalla ----------
 
+// Aviso bajo un producto: en rojo si impide guardar, en naranjo si solo pide revisar.
+function textoRevision(productoId) {
+  const { problema, aviso } = revision(productoId);
+  if (problema) return `<p class="carga-problema">${problema}</p>`;
+  if (aviso) return `<p class="carga-aviso">${aviso}</p>`;
+  return '';
+}
+
 function dibujarProducto(s) {
   const producto = buscar(productos, s.productoId);
+  const conProblema = Boolean(revision(s.productoId).problema);
   return `
     <li class="carga-producto">
       <div class="carga-producto-fila">
@@ -124,10 +159,12 @@ function dibujarProducto(s) {
         </div>
         <label class="carga-numero carga-elegido">
           <small>Llevar</small>
-          <input type="text" inputmode="numeric" data-elegido="${s.productoId}" value="${escaparHtml(elegidos[s.productoId])}"
-            aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar">
+          <input type="text" inputmode="numeric" maxlength="${String(MAXIMO_POR_PRODUCTO).length}"
+            data-elegido="${s.productoId}" value="${escaparHtml(elegidos[s.productoId])}"
+            aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}">
         </label>
       </div>
+      <div data-revision="${s.productoId}">${textoRevision(s.productoId)}</div>
       <details class="carga-porque">
         <summary>¿Por qué ${s.unidades}?</summary>
         ${explicacionLarga(s)}
@@ -159,10 +196,19 @@ function dibujarInsumos() {
     <ul class="carga-lista">${filas}</ul>`;
 }
 
+function dibujarMensaje() {
+  if (!mensaje) return '';
+  const botonCompras = evento.carga && mensaje.startsWith('✓')
+    ? '<button class="boton carga-ir-compras" data-carga="compras">🛒 Ver lista de compras</button>'
+    : '';
+  const error = mensaje.startsWith('⚠️') ? 'cal-mensaje-error' : '';
+  return `<div class="cal-mensaje ${error}" role="status"><p>${mensaje}</p>${botonCompras}</div>`;
+}
+
 function dibujar() {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
   zona.innerHTML = `
-    ${mensaje ? `<p class="cal-mensaje" role="status">${mensaje}</p>` : ''}
+    ${dibujarMensaje()}
     <section class="tarjeta">
       <button class="boton boton-secundario carga-volver" data-carga="volver">← Volver a eventos</button>
       <h2>Sugerencia de carga</h2>
@@ -196,6 +242,10 @@ async function alHacerClic(clic) {
     volver();
     return;
   }
+  if (accion === 'compras') {
+    irACompras(evento);
+    return;
+  }
   if (accion === 'restaurar') {
     elegidos = Object.fromEntries(sugerencia.productos.map(({ productoId, unidades }) => [productoId, String(unidades)]));
     mensaje = '';
@@ -209,24 +259,39 @@ async function alHacerClic(clic) {
     }
   }
   dibujar();
-  if (accion === 'guardar') document.getElementById('contenido')?.scrollTo(0, 0);
+  if (accion !== 'guardar') return;
+  // Si algo quedó mal escrito, se lleva el cursor al primer campo en rojo.
+  const primeroConProblema = zona.querySelector('input[aria-invalid="true"]');
+  if (primeroConProblema) primeroConProblema.focus();
+  else document.getElementById('contenido')?.scrollTo(0, 0);
+}
+
+// Al escribir en "Llevar" quedan solo números enteros: sin "-", letras ni ceros al inicio.
+function dejarSoloEntero(campo) {
+  const limpio = limpiarEntero(campo.value);
+  if (limpio !== campo.value) campo.value = limpio;
 }
 
 // Al cambiar una cantidad, solo se recalcula la lista de insumos (para no perder el cursor).
 function alEscribir(evento) {
   const id = evento.target.dataset.elegido;
   if (!id) return;
+  dejarSoloEntero(evento.target);
   elegidos[id] = evento.target.value;
-  mensaje = '';
+  evento.target.setAttribute('aria-invalid', String(Boolean(revision(id).problema)));
+  zona.querySelector(`[data-revision="${id}"]`).innerHTML = textoRevision(id);
   zona.querySelector('#carga-insumos').innerHTML = dibujarInsumos();
 }
 
 // Muestra la sugerencia de carga de un evento dentro de "contenedor".
-// "alVolver" se llama cuando el dueño toca "Volver a eventos".
-export function mostrarCarga(contenedor, eventoPlanificado, alVolver) {
+// "alVolver" se llama cuando el dueño toca "Volver a eventos" y "alIrACompras(evento)" cuando toca
+// "Ver lista de compras" después de guardar.
+export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIrACompras) {
   evento = eventoPlanificado;
   volver = alVolver;
+  irACompras = alIrACompras;
   mensaje = '';
+  bodega = await leerBodega();
   sugerencia = sugerirCarga({ evento, historial: eventosPasados, productos, insumos, negocio, bodega });
   // Si ya se había guardado una carga, se parte de lo elegido esa vez; si no, de lo sugerido.
   const guardados = Object.fromEntries((evento.carga?.productos ?? []).map((p) => [p.productoId, p.elegido]));
@@ -244,6 +309,13 @@ export function mostrarCarga(contenedor, eventoPlanificado, alVolver) {
 // Estilos de esta pantalla (los usa calendario.js dentro de su <style>).
 export const ESTILOS_CARGA = `
   .carga-volver { min-height: 40px; margin-bottom: 12px; padding: 0 14px; }
+  .cal-mensaje p { margin: 0; }
+  .cal-mensaje.cal-mensaje-error { background: #fff5f5; color: #8a1c1c; border: 1px solid #f1aeb5; }
+  .carga-elegido input[aria-invalid="true"] { border-color: #b71c1c; background: #fff5f5; }
+  .carga-problema, .carga-aviso { margin: 4px 0 0; font-size: 0.85rem; font-weight: 600; text-align: right; }
+  .carga-problema { color: #b71c1c; }
+  .carga-aviso { color: var(--color-principal-oscuro); }
+  .carga-ir-compras { width: 100%; margin-top: 10px; }
   .tarjeta .carga-lista { list-style: none; margin: 0; padding: 0; }
   .carga-producto { padding: 10px 0; border-top: 1px solid var(--color-borde); }
   .carga-producto-fila {

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {
   tipoDeDia, franjaHoraria, eventosParecidos, demandaPorHora, costoUnitario, costosNewsvendor,
   fraccionCritica, cuantilEmpirico, cantidadDesdeRango, sugerirProducto, insumosNecesarios,
-  listaDeCarga, sugerirCarga,
+  listaDeCarga, sugerirCarga, revisarElegido, MAXIMO_POR_PRODUCTO,
 } from './newsvendor.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
@@ -185,4 +185,28 @@ test('feria alta de fin de semana: usa el historial y sugiere más de lo que se 
   assert.equal(pan.necesitas, sCompleto.unidades);
   assert.equal(pan.comprar % 10, 0);
   assert.ok(pan.comprar >= pan.necesitas);
+});
+
+// ---------- Lo que el dueño elige llevar ----------
+
+test('llevar: un número entre 0 y el máximo está bien', () => {
+  assert.deepEqual(revisarElegido('68', 68), { unidades: 68, problema: '', aviso: '' });
+  assert.deepEqual(revisarElegido('0', 68), { unidades: 0, problema: '', aviso: '' });
+  assert.equal(revisarElegido(String(MAXIMO_POR_PRODUCTO), 400).problema, '');
+});
+
+test('llevar: en blanco, con signos o sobre el máximo no se puede guardar', () => {
+  assert.notEqual(revisarElegido('', 68).problema, '');
+  assert.notEqual(revisarElegido('   ', 68).problema, '');
+  assert.notEqual(revisarElegido('-5', 68).problema, '');
+  assert.notEqual(revisarElegido('2,5', 68).problema, '');
+  assert.notEqual(revisarElegido(String(MAXIMO_POR_PRODUCTO + 1), 68).problema, '');
+});
+
+test('llevar: más del doble de lo sugerido solo avisa', () => {
+  const resultado = revisarElegido('140', 68);
+  assert.equal(resultado.problema, '');
+  assert.match(resultado.aviso, /doble/);
+  assert.equal(revisarElegido('136', 68).aviso, '');
+  assert.equal(revisarElegido('20', 0).aviso, '');  // sin sugerencia no hay con qué comparar
 });
