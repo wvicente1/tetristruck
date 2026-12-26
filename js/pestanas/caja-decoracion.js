@@ -8,7 +8,9 @@
 // - Sin eventos: el camión duerme. Cierre sin nada que contar: una hielera con latas.
 //
 // Aquí solo se arma HTML. Todo lo que se puede tocar por gusto usa data-accion="deco" y pasa por jugar():
-// no cambia ventas ni datos. Con "reducir movimiento" activado, nada se mueve.
+// no cambia ventas ni datos.
+// Movimiento solo donde aporta: las escenas de antes de vender se mueven solas; mientras se vende,
+// las cosas se mueven únicamente al tocarlas o cuando avanza la hora, para no distraer al cajero. Con "reducir movimiento" activado, nada se mueve.
 
 import { dibujoProducto } from './caja-dibujos.js';
 import { animar, sonar, vibrar } from './caja-efectos.js';
@@ -347,7 +349,6 @@ export const ESTILOS_DECORACION = `
   .deco-pista { position: relative; grid-column: 1 / -1; height: 52px; border-radius: 10px; overflow: hidden; background: linear-gradient(#a5d8ff 0 25px, #69db7c 25px 31px, #495057 31px); }
   .deco-pista::before { content: ''; position: absolute; inset: 41px 0 auto; height: 3px; background: repeating-linear-gradient(90deg, #ffd43b 0 14px, transparent 14px 26px); }
   .deco-viajero { position: absolute; bottom: 4px; left: calc(var(--avance) * (100% - 72px)); width: 72px; min-height: 44px; transition: left 1s; }
-  .deco-viajero .deco-rueda { transform-box: fill-box; transform-origin: center; animation: deco-vuelta 1.2s linear infinite; }
 
   /* ---------- Persiana ---------- */
   .deco-persiana { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; pointer-events: none; border-bottom: 14px solid #495057; background: repeating-linear-gradient(#dee2e6 0 22px, #adb5bd 22px 26px); animation: deco-persiana 1.1s 0.3s cubic-bezier(0.6, 0, 0.8, 0.4) forwards; }
