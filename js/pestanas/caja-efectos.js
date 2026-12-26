@@ -3,7 +3,8 @@
 // - Los sonidos se crean con código (Web Audio): no hay archivos que descargar y funcionan sin internet.
 // - La vibración funciona en celulares Android (en iPhone el navegador no la permite: no pasa nada).
 // - Con el botón 🔊/🔇 de Caja se apagan sonido y vibración; queda guardado en el celular.
-// - Música de ambiente suave solo mientras se está en Caja; el botón 🎵 la apaga sin apagar lo demás.
+// - Música de ambiente suave solo mientras se está en Caja. Parte apagada: se enciende con el botón 🎵
+//   y queda guardado en el celular.
 // - Si el celular tiene activado "reducir movimiento", las animaciones no se mueven.
 
 const CLAVE_SILENCIO = 'tetristruck-silencio';
@@ -88,13 +89,13 @@ export function sonar(nombre) {
 // Una canción alegre y original, tocada en vivo por el navegador como una caja de ritmos:
 // bombo, palmas y platillo; un bajo saltarín; acordes de piano y una melodía de 8 compases.
 // Va más bajo que los sonidos de venta para que el ¡cha-ching! se escuche encima.
-// Se apaga con 🎵 (solo la música) o 🔇 (todo).
+// Parte apagada. Se enciende y se apaga con 🎵 (solo la música); 🔇 apaga todo.
 //
 // Cómo se arma: la canción se divide en "pasos" de semicorchea (16 por compás).
 // Un reloj revisa cada 30 ms qué pasos vienen y los programa un poquito antes, para que el ritmo no se atrase.
 
 const CLAVE_AMBIENTE = 'tetristruck-ambiente';
-let ambienteActivo = localStorage.getItem(CLAVE_AMBIENTE) !== '0';  // encendida, salvo que se haya apagado
+let ambienteActivo = localStorage.getItem(CLAVE_AMBIENTE) === '1';  // apagada, salvo que se haya encendido
 let ambiente = null;  // { salida, temporizador } mientras suena
 
 const VOLUMEN_AMBIENTE = 0.3;

@@ -13,6 +13,7 @@
 const MINUTOS_DE_MARGEN = 5;       // para que esté listo un poco antes de que llegue el cliente
 const MINUTOS_SI_NO_SE_SABE = 5;   // si un producto no tiene tiempo de preparación
 const UN_MINUTO = 60 * 1000;
+const MEDIO_DIA = 12 * 60 * UN_MINUTO;
 
 // Lo que demora un pedido: el producto más lento, porque en la cocina se preparan a la vez
 // (unas papas y un completo salen juntos, no uno después del otro).
@@ -24,6 +25,19 @@ export function minutosPreparacionPedido(venta, productos) {
   return Math.max(0, ...minutos);
 }
 
+// Día y hora del retiro. El pedido solo guarda la hora ("00:15"), así que hay que deducir el día:
+// es el mismo día en que se registró, salvo que esa hora haya quedado más de 12 horas atrás.
+// - Registrado 23:30, retira 00:15 → es pasada la medianoche: día siguiente.
+// - Registrado 13:30, retira 13:20 → la hora recién pasó: mismo día (hay que prepararlo ya).
+export function fechaDeRetiro(venta) {
+  const registrado = new Date(venta.hora);
+  const [horas, minutos] = venta.retiro.split(':').map(Number);
+  const retiro = new Date(registrado);
+  retiro.setHours(horas, minutos, 0, 0);
+  if (registrado - retiro > MEDIO_DIA) retiro.setDate(retiro.getDate() + 1);
+  return retiro;
+}
+
 // Hora a la que el pedido entra a la cola de Cocina.
 // - Ventanilla o WhatsApp "lo antes posible": al tiro, a la hora en que se registró.
 // - WhatsApp con hora de retiro (ej: "13:30"): retiro − preparación − margen.
@@ -31,9 +45,7 @@ export function minutosPreparacionPedido(venta, productos) {
 export function horaEntradaCola(venta, productos) {
   const registrado = new Date(venta.hora);
   if (!venta.retiro) return registrado;
-  const [horas, minutos] = venta.retiro.split(':').map(Number);
-  const retiro = new Date(registrado);
-  retiro.setHours(horas, minutos, 0, 0);
+  const retiro = fechaDeRetiro(venta);
   const anticipacion = minutosPreparacionPedido(venta, productos) + MINUTOS_DE_MARGEN;
   const entrada = new Date(retiro.getTime() - anticipacion * UN_MINUTO);
   return entrada > registrado ? entrada : registrado;
