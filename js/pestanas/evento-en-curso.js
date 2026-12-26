@@ -1,10 +1,12 @@
-// Evento en curso: datos de prueba y lo que pasa durante el evento.
+// Evento en curso: el evento del Calendario que se está atendiendo y lo que pasa durante él.
 // Responsable: Persona 3 (Matias). Lo usan Caja, Cocina y Cierre.
 //
 // Firebase todavía no está conectado: todo vive en memoria y se pierde al recargar.
-// Cuando exista js/datos.js, los datos de prueba se reemplazan por lo que venga de Firestore.
+// El evento (productos y precios) ya viene del Calendario; ver usarEvento().
+// Los productos con su receta y el stock del camión todavía son de prueba: se reemplazan por
+// los de Simon (Menú e Inventario) cuando estén en main.
 
-// ---------- Datos de prueba (después vendrán de Firestore) ----------
+// ---------- Datos de prueba (después vendrán de Menú e Inventario) ----------
 
 // Insumos cargados al camión para el evento (stock inicial).
 export const stock = {
@@ -210,44 +212,34 @@ for (const producto of productos) {
   producto.minutosPreparacion ??= MINUTOS_PREPARACION_PRUEBA[producto.categoria] ?? 5;
 }
 
-// Evento en curso. Caja cobra el precio del evento, no el precio base.
-// La fecha y el horario los pondrá Vicente desde el Calendario (campos fecha, horaInicio, horaFin).
-// En los datos de prueba el evento es hoy, para poder iniciarlo sin aviso.
-export function fechaDeHoy() {
-  const hoy = new Date();
-  const dosDigitos = (numero) => String(numero).padStart(2, '0');
-  return `${hoy.getFullYear()}-${dosDigitos(hoy.getMonth() + 1)}-${dosDigitos(hoy.getDate())}`;
+// Producto por su id. Si ya no existe (ej: se borró del menú después de crear el evento) se devuelve
+// uno sin receta: se puede vender igual al precio del evento, pero no descuenta insumos.
+export function buscarProducto(productoId) {
+  return productos.find((producto) => producto.id === productoId)
+    ?? { id: productoId, nombre: 'Producto sin datos', categoria: 'Otros', insumos: [] };
 }
 
-export const evento = {
-  id: 'evento-prueba',
-  tipo: 'Feria',
-  fecha: fechaDeHoy(),
-  horaInicio: '12:00',
-  horaFin: '18:00',
-  productos: [
-    { productoId: 'completo-italiano', precio: 2800 },
-    { productoId: 'churrasco-italiano', precio: 5900 },
-    { productoId: 'hamburguesa', precio: 4900 },
-    { productoId: 'barros-jarpa', precio: 4400 },
-    { productoId: 'barros-luco', precio: 5400 },
-    { productoId: 'chacarero', precio: 5900 },
-    { productoId: 'empanada-queso', precio: 2200 },
-    { productoId: 'empanada-mechada-queso', precio: 3000 },
-    { productoId: 'empanada-napolitana', precio: 2800 },
-    { productoId: 'papas-chicas', precio: 1500 },
-    { productoId: 'papas-medianas', precio: 2000 },
-    { productoId: 'papas-grandes', precio: 3000 },
-    ...BEBIDAS_ENVASADAS.map((bebida) => ({ productoId: `bebida-${bebida.id}`, precio: bebida.precio })),
-    { productoId: 'te', precio: 1000 },
-    { productoId: 'cafe', precio: 1500 },
-    { productoId: 'jugo-frambuesa', precio: 2800 },
-    { productoId: 'jugo-frutilla', precio: 2800 },
-    { productoId: 'jugo-naranja', precio: 2800 },
-    { productoId: 'jugo-mango', precio: 2800 },
-    { productoId: 'jugo-pina', precio: 2800 },
-  ],
-};
+// ---------- Evento en curso (lo crea Vicente en el Calendario) ----------
+
+// Caja cobra el precio del evento, no el precio base. Parte vacío: Caja lo elige al entrar.
+const EVENTO_VACIO = { id: null, tipo: '', productos: [] };
+export const evento = { ...EVENTO_VACIO };
+
+// Deja este evento como el que se va a atender (null = ninguno). Se guarda una copia, así un cambio
+// en el Calendario no altera los precios de un evento que ya partió.
+export function usarEvento(datos) {
+  for (const campo of Object.keys(evento)) delete evento[campo];
+  Object.assign(evento, structuredClone(datos ?? EVENTO_VACIO));
+}
+
+// Insumos que usan los productos del evento, para no mostrar (ni contar al cierre) palta
+// en un evento donde solo se venden bebidas.
+export function insumosDelEvento() {
+  const ids = new Set(evento.productos.flatMap(({ productoId }) => (
+    buscarProducto(productoId).insumos.map((insumo) => insumo.insumoId)
+  )));
+  return [...ids].filter((insumoId) => stock[insumoId]);
+}
 
 // Stock inicial del evento (la "carga confirmada" que hará Simon en Inventario).
 // Se copia antes de vender: la merma operacional parte de este número.
@@ -265,6 +257,7 @@ export const bodega = {};
 export function descontarPorReceta(producto, cantidad) {
   for (const insumo of producto.insumos) {
     const enStock = stock[insumo.insumoId];
+    if (!enStock) continue;  // insumo que no está en el camión: no se controla
     enStock.cantidad = Math.max(0, enStock.cantidad - insumo.cantidad * cantidad);
   }
 }
@@ -273,7 +266,7 @@ export function descontarPorReceta(producto, cantidad) {
 // (WhatsApp "No vino"). No se usa en "No llegó": ahí el cliente ya se llevó la comida.
 export function devolverPorReceta(producto, cantidad) {
   for (const insumo of producto.insumos) {
-    stock[insumo.insumoId].cantidad += insumo.cantidad * cantidad;
+    if (stock[insumo.insumoId]) stock[insumo.insumoId].cantidad += insumo.cantidad * cantidad;
   }
 }
 
@@ -326,8 +319,13 @@ export function registrarIncidente(eventoId, insumoId, cantidad, motivo) {
 
 // Cuántas unidades se pueden hacer de un producto con lo que queda en el camión.
 // Manda el insumo que alcanza para menos (si no hay palta, no hay completo).
-export function unidadesQueAlcanzan(producto) {
-  return Math.min(...producto.insumos.map((insumo) => Math.floor(stock[insumo.insumoId].cantidad / insumo.cantidad)));
+// "ocupado" es lo que ya se apartó de cada insumo (ej: el pedido que se está armando).
+// Un insumo que no está en el camión no limita la venta (sin ninguno, alcanza para infinitas).
+export function unidadesQueAlcanzan(producto, ocupado = {}) {
+  const controlados = producto.insumos.filter((insumo) => stock[insumo.insumoId]);
+  return Math.min(...controlados.map((insumo) => (
+    Math.floor((stock[insumo.insumoId].cantidad - (ocupado[insumo.insumoId] ?? 0)) / insumo.cantidad)
+  )));
 }
 
 // Después de cada venta: anota la hora en que se agotó cada producto (solo la primera vez).
@@ -335,8 +333,7 @@ export function unidadesQueAlcanzan(producto) {
 export function registrarAgotamientos() {
   const ahora = new Date().toISOString();
   for (const { productoId } of evento.productos) {
-    const producto = productos.find((p) => p.id === productoId);
-    if (!agotamientos[productoId] && unidadesQueAlcanzan(producto) <= 0) {
+    if (!agotamientos[productoId] && unidadesQueAlcanzan(buscarProducto(productoId)) <= 0) {
       agotamientos[productoId] = ahora;
     }
   }
@@ -367,7 +364,7 @@ export const cierres = [];
 
 // Deja todo listo para un evento nuevo: guarda el cierre en el historial, borra las
 // ventas y la caja, y vuelve a cargar el stock de prueba.
-// En la app real, el evento nuevo vendrá del Calendario y la carga de Inventario.
+// El evento nuevo lo elige Caja entre los del Calendario. La carga vendrá de Inventario.
 export function empezarNuevoEvento() {
   if (cajaEvento.cierre) cierres.push(cajaEvento.cierre);
   ventas.length = 0;
@@ -378,7 +375,7 @@ export function empezarNuevoEvento() {
   for (const [insumoId, cantidad] of Object.entries(stockInicial)) {
     stock[insumoId].cantidad = cantidad;
   }
-  evento.id = `evento-prueba-${cierres.length + 1}`;
+  usarEvento(null);
 }
 
 // 9990 → "$9.990"

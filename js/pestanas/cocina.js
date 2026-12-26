@@ -21,7 +21,7 @@ import { dibujoProducto } from './caja-dibujos.js';
 import {
   sonar, vibrar, animar, destello, confeti, estaEnSilencio, alternarSilencio, detenerAmbiente, ESTILOS_EFECTOS,
 } from './caja-efectos.js';
-import { ventas, productos, cajaEvento, escaparHtml, linkAvisarListo } from './evento-en-curso.js';
+import { ventas, productos, evento, cajaEvento, escaparHtml, linkAvisarListo, buscarProducto } from './evento-en-curso.js';
 import {
   pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho,
 } from './cocina-calculos.js';
@@ -44,12 +44,9 @@ let sonidoActivado = false;  // alguien ya tocó la pantalla en Cocina (ver dibu
 const pedidosVistos = new Set();   // números de pedido que ya estaban en la cola (para la campanita)
 const avisadosAtraso = new Set();  // pedidos que ya hicieron sonar el aviso de atraso
 const tachados = new Map();        // número de pedido → índices de productos tachados en la comanda
+let eventoVisto = null;            // evento al que corresponden las tres listas de arriba
 
 // ---------- Cálculos ----------
-
-function buscarProducto(productoId) {
-  return productos.find((producto) => producto.id === productoId);
-}
 
 // Los últimos pedidos terminados, el más reciente primero (por si se marcó uno por error).
 function pedidosListos() {
@@ -504,8 +501,7 @@ function dibujar() {
       <section class="cocina-tablero cocina-tablero-apagado">
         <div class="cocina-tablero-cabeza"><h2>🍳 Pase de cocina</h2><span class="cocina-reloj" id="cocina-reloj">${horaConSegundos()}</span></div>
         <p>${cajaEvento.cerrado ? 'El evento ya se cerró. ¡Buen trabajo!' : 'No hay un evento en curso. Cuando la Caja inicie el evento, aquí aparecerán los pedidos.'}</p>
-      </section>
-      ${cajaEvento.cerrado ? '' : dibujarSimulador()}`;
+      </section>`;
     return;
   }
   const cola = pedidosEnCola(ventas, productos);
@@ -614,12 +610,22 @@ function alPasarUnSegundo() {
   }
 }
 
+// Los pedidos de cada evento parten del #1: sin esto, el #1 de hoy heredaría lo tachado del anterior.
+function olvidarEventoAnterior() {
+  if (evento.id === eventoVisto) return;
+  eventoVisto = evento.id;
+  pedidosVistos.clear();
+  avisadosAtraso.clear();
+  tachados.clear();
+}
+
 export function mostrar(contenedor) {
   contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'cocina';
   raiz.addEventListener('click', alHacerClic);
   contenedor.appendChild(raiz);
+  olvidarEventoAnterior();
   marcarColaComoVista();  // lo que llegó mientras no se miraba Cocina no suena al entrar
   // Los atrasos que ya existían al entrar no vuelven a sonar.
   for (const { venta, entrada } of pedidosEnCola(ventas, productos)) {
