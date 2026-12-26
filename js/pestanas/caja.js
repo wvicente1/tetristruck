@@ -5,6 +5,8 @@
 // en el medio de pago. Al cobrar se descuentan los insumos según la receta.
 //
 // Antes de vender se inicia el evento con el sencillo (dinero para dar vuelto).
+// El evento viene del Calendario: solo se muestran sus productos, con el precio de ese evento
+// (qué evento se abre: caja-evento.js).
 // Los datos del evento, el stock y las ventas están en evento-en-curso.js (los comparte con Cierre).
 
 import { dibujoProducto, iconoSeCayo } from './caja-dibujos.js';
@@ -14,9 +16,13 @@ import {
 } from './caja-efectos.js';
 import {
   stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
-  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, fechaDeHoy,
-  empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
+  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, buscarProducto, usarEvento,
+  empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo, insumosDelEvento,
+  unidadesQueAlcanzan, cierres,
 } from './evento-en-curso.js';
+import { agruparPorCategoria, esParaHoy, eventosParaCaja, yaTermino } from './caja-evento.js';
+import { textoHorario } from '../logica/eventos.js';
+import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
 
 // ---------- Estado de la pantalla ----------
@@ -34,13 +40,10 @@ let canal = 'ventanilla';          // "ventanilla" o "whatsapp" (los de WhatsApp
 let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo antes posible
 let cocinaAbierta = false;         // lista "En cocina" desplegada (para marcar listos desde la caja)
 let mensajeCocina = '';            // aviso del último pedido marcado listo desde la caja
+let eventosDisponibles = [];       // eventos del Calendario que se pueden abrir
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
 // ---------- Cálculos ----------
-
-function buscarProducto(productoId) {
-  return productos.find((p) => p.id === productoId);
-}
 
 function precioEvento(productoId) {
   return evento.productos.find((p) => p.productoId === productoId).precio;
@@ -69,11 +72,7 @@ function consumoDelPedido() {
 // Manda el insumo que alcanza para menos (si no hay palta, no hay completo).
 // Con descontarPedido = true, también resta lo que ya está en el pedido actual.
 function unidadesPosibles(producto, descontarPedido = true) {
-  const consumo = descontarPedido ? consumoDelPedido() : {};
-  return Math.min(...producto.insumos.map((insumo) => {
-    const queda = stock[insumo.insumoId].cantidad - (consumo[insumo.insumoId] ?? 0);
-    return Math.floor(queda / insumo.cantidad);
-  }));
+  return unidadesQueAlcanzan(producto, descontarPedido ? consumoDelPedido() : {});
 }
 
 // ¿Alcanza el stock para agregar una unidad más de este producto al pedido?
@@ -218,12 +217,44 @@ function pagarPedido(indice, medio) {
   mensaje = `✅ Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
 }
 
+// Busca en el Calendario los eventos que se pueden abrir y propone el que corresponde ahora.
+// Si el cajero ya había elegido otro, se respeta (con sus datos al día).
+async function prepararInicio() {
+  const eventos = await leerEventos();
+  if (cajaEvento.iniciado) return;  // se inició mientras se leía
+  eventosDisponibles = eventosParaCaja(eventos, cierres.map((cierre) => cierre.eventoId));
+  usarEvento(eventosDisponibles.find((e) => e.id === evento.id) ?? eventosDisponibles[0] ?? null);
+}
+
+// Cambiar de evento no debe borrar el sencillo que ya se escribió.
+function cambiarEvento(eventoId) {
+  const sencillo = raiz.querySelector('#caja-sencillo').value;
+  usarEvento(eventosDisponibles.find((e) => e.id === eventoId));
+  dibujar();
+  raiz.querySelector('#caja-sencillo').value = sencillo;
+}
+
+// Deja la pantalla sin nada del evento anterior.
+function limpiarPedido() {
+  pedido = {};
+  recibido = 0;
+  medioElegido = null;
+  canal = 'ventanilla';
+  cliente = { nombre: '', telefono: '', retiro: '' };
+  panelIncidente = false;
+  mensajeIncidente = '';
+  mensajeCocina = '';
+  for (const medio of Object.keys(usosMedioPago)) usosMedioPago[medio] = 0;
+}
+
 // El sencillo se escribe en pesos; si queda vacío se parte con $0.
 function iniciarEvento() {
-  if (eventoEsDeOtroDia()
+  if (!evento.id) return;
+  if (!esParaHoy(evento)
     && !confirm(`Este evento es para el ${textoFecha(fechaDelEvento())}, no para hoy. ¿Iniciarlo igual?`)) {
     return;
   }
+  limpiarPedido();
   const campo = raiz.querySelector('#caja-sencillo');
   cajaEvento.sencilloInicial = Math.max(0, Math.round(Number(campo.value) || 0));
   cajaEvento.iniciado = true;
@@ -360,8 +391,8 @@ function alHacerClic(clic) {
   }
   if (accion === 'nuevo-evento') {
     empezarNuevoEvento();
-    pedido = {};
-    mensajeCocina = '';
+    abrirCaja();
+    return;
   }
   dibujar();
   mostrarAvisoFlotante();
@@ -450,18 +481,17 @@ const CATEGORIAS = [
 ];
 
 // Si el dueño inventa una categoría que Caja no conoce (ej: "Ensaladas"), sus productos
-// salen en esta sección, para que nunca desaparezca un producto del evento.
-const CATEGORIA_OTROS = { nombre: 'Otros', emoji: '✨' };
+// salen en una sección con ese nombre y este emoji, después de las conocidas.
+const EMOJI_OTRA_CATEGORIA = '✨';
 
-function esCategoriaConocida(nombreCategoria) {
-  return CATEGORIAS.some((c) => c.nombre === nombreCategoria);
+function emojiDeCategoria(nombre) {
+  return CATEGORIAS.find((c) => c.nombre === nombre)?.emoji ?? EMOJI_OTRA_CATEGORIA;
 }
 
 // Imagen del producto: la elige caja-dibujos.js (dibujo propio, biblioteca por nombre o
 // genérico de la categoría). Si nada calza, el emoji de la categoría.
 function imagenDe(producto) {
-  const categoria = CATEGORIAS.find((c) => c.nombre === producto.categoria);
-  return dibujoProducto(producto) ?? categoria?.emoji ?? CATEGORIA_OTROS.emoji;
+  return dibujoProducto(producto) ?? emojiDeCategoria(producto.categoria);
 }
 
 // Un producto agotado se puede tocar igual: así se anota el pedido no atendido.
@@ -485,7 +515,7 @@ function dibujarBotonProducto({ productoId, precio }) {
     <button class="caja-producto ${agotado ? 'caja-agotado' : ''}" data-accion="${agotado ? 'no-atendido' : 'agregar'}"
       data-id="${productoId}">
       <span class="caja-emoji" aria-hidden="true">${imagenDe(producto)}</span>
-      <span class="caja-nombre">${producto.nombre}</span>
+      <span class="caja-nombre">${escaparHtml(producto.nombre)}</span>
       <strong class="caja-precio">${agotado ? 'Agotado' : formatoPesos(precio)}</strong>
       ${etiqueta}
       ${enPedido ? `<span class="caja-contador">${enPedido}</span>` : ''}
@@ -499,8 +529,8 @@ function dibujarAlertaStock() {
   for (const { productoId } of evento.productos) {
     const producto = buscarProducto(productoId);
     const quedan = unidadesPosibles(producto, false);
-    if (quedan <= 0) agotados.push(`${producto.nombre}${agotamientos[productoId] ? ` (${horaCorta(agotamientos[productoId])})` : ''}`);
-    else if (quedan <= AVISO_QUEDAN_POCOS) pocos.push(`${producto.nombre} (${quedan})`);
+    if (quedan <= 0) agotados.push(`${escaparHtml(producto.nombre)}${agotamientos[productoId] ? ` (${horaCorta(agotamientos[productoId])})` : ''}`);
+    else if (quedan <= AVISO_QUEDAN_POCOS) pocos.push(`${escaparHtml(producto.nombre)} (${quedan})`);
   }
   if (pocos.length === 0 && agotados.length === 0) return '';
   return `
@@ -510,18 +540,18 @@ function dibujarAlertaStock() {
     </section>`;
 }
 
-// Las categorías sin productos en el evento no se muestran.
+// Solo lo que se vende en este evento: las categorías sin productos no se muestran.
+function dibujarCategorias() {
+  const orden = CATEGORIAS.map((categoria) => categoria.nombre);
+  return agruparPorCategoria(evento.productos, buscarProducto, orden).map(dibujarCategoria).join('');
+}
+
 function dibujarCategoria(categoria) {
-  const esOtros = categoria === CATEGORIA_OTROS;
-  const delEvento = evento.productos.filter((p) => {
-    const categoriaProducto = buscarProducto(p.productoId).categoria;
-    return esOtros ? !esCategoriaConocida(categoriaProducto) : categoriaProducto === categoria.nombre;
-  });
-  if (delEvento.length === 0) return '';
+  const nombre = escaparHtml(categoria.nombre);
   return `
-    <section class="tarjeta caja-seccion" data-categoria="${categoria.nombre}">
-      <h2 class="caja-categoria"><span aria-hidden="true">${categoria.emoji}</span> ${categoria.nombre}</h2>
-      <div class="caja-productos">${delEvento.map(dibujarBotonProducto).join('')}</div>
+    <section class="tarjeta caja-seccion" data-categoria="${nombre}">
+      <h2 class="caja-categoria"><span aria-hidden="true">${emojiDeCategoria(categoria.nombre)}</span> ${nombre}</h2>
+      <div class="caja-productos">${categoria.productos.map(dibujarBotonProducto).join('')}</div>
     </section>`;
 }
 
@@ -543,7 +573,7 @@ function dibujarLineaPedido([productoId, cantidad]) {
   const producto = buscarProducto(productoId);
   return `
     <li class="caja-linea">
-      <span>${producto.nombre}</span>
+      <span>${escaparHtml(producto.nombre)}</span>
       <button class="boton boton-secundario caja-mini" data-accion="quitar" data-id="${productoId}" aria-label="Quitar uno">−</button>
       <span>${cantidad}</span>
       <button class="boton boton-secundario caja-mini" data-accion="agregar" data-id="${productoId}" aria-label="Agregar uno"
@@ -720,8 +750,9 @@ function dibujarEnCocina() {
 }
 
 function dibujarStock() {
-  const filas = Object.values(stock)
-    .map((insumo) => `<li>${insumo.nombre}: ${insumo.cantidad} ${insumo.unidad}</li>`)
+  const filas = insumosDelEvento()
+    .map((insumoId) => stock[insumoId])
+    .map((insumo) => `<li>${escaparHtml(insumo.nombre)}: ${insumo.cantidad} ${escaparHtml(insumo.unidad)}</li>`)
     .join('');
   return `
     <details class="tarjeta">
@@ -738,7 +769,6 @@ const SENCILLOS_RAPIDOS = [20000, 30000, 50000];
 
 // "2026-12-20" → fecha local (sin el desfase de zona horaria que da new Date("2026-12-20")).
 function fechaDelEvento() {
-  if (!evento.fecha) return new Date();  // mientras el evento no tenga fecha, se muestra hoy
   const [anio, mes, dia] = evento.fecha.split('-').map(Number);
   return new Date(anio, mes - 1, dia);
 }
@@ -747,20 +777,48 @@ function textoFecha(fecha) {
   return fecha.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
-function eventoEsDeOtroDia() {
-  return Boolean(evento.fecha) && evento.fecha !== fechaDeHoy();
+// Ej: "Feria · lunes, 14 de diciembre · 12:00–18:00"
+function textoCuandoEsElEvento() {
+  return `${escaparHtml(evento.tipo)} · ${textoFecha(fechaDelEvento())} · ${textoHorario(evento)}`;
 }
 
-// Ej: "Feria · lunes, 14 de diciembre · 12:00 a 18:00"
-function textoCuandoEsElEvento() {
-  const horario = evento.horaInicio ? ` · ${evento.horaInicio}${evento.horaFin ? ` a ${evento.horaFin}` : ''}` : '';
-  return `${evento.tipo} · ${textoFecha(fechaDelEvento())}${horario}`;
+function avisoDeFecha() {
+  if (!esParaHoy(evento)) {
+    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento es para el <strong>${textoFecha(fechaDelEvento())}</strong>, no para hoy.</p>`;
+  }
+  if (yaTermino(evento)) {
+    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento terminaba a las <strong>${evento.horaFin}</strong>.</p>`;
+  }
+  return '';
+}
+
+// Si hay más de un evento en el Calendario, se puede cambiar el que propone la app.
+function dibujarSelectorEvento() {
+  if (eventosDisponibles.length < 2) return '';
+  const opciones = eventosDisponibles.map((e) => {
+    const [, mes, dia] = e.fecha.split('-');
+    return `<option value="${escaparHtml(e.id)}" ${e.id === evento.id ? 'selected' : ''}>${dia}/${mes} ${e.horaInicio} · ${escaparHtml(e.tipo)} · ${escaparHtml(e.lugar ?? '')}</option>`;
+  }).join('');
+  return `
+    <label class="caja-inicio-campo caja-inicio-selector">📅 ¿Qué evento vas a atender?
+      <select id="caja-evento-elegido">${opciones}</select>
+    </label>`;
+}
+
+// Sin eventos en el Calendario no hay qué vender. En modo operación no se puede entrar al Calendario.
+function dibujarSinEventos() {
+  const enOperacion = document.body.classList.contains('modo-operacion');
+  return `
+    <section class="tarjeta">
+      <h2>📅 No hay un evento para atender</h2>
+      <p class="texto-suave">La Caja muestra los productos y precios del evento creado en el Calendario.</p>
+      ${enOperacion ? '<p>Pídele al dueño que cree el evento.</p>' : '<a class="boton" href="#calendario">Crear evento en el Calendario</a>'}
+    </section>`;
 }
 
 // Antes de vender: el food truck "abre la ventanilla" con un toldo, el camión y el sencillo.
 function dibujarInicio() {
-  const avisoOtroDia = eventoEsDeOtroDia() ? `
-    <p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento es para el <strong>${textoFecha(fechaDelEvento())}</strong>, no para hoy.</p>` : '';
+  const cuantos = evento.productos.length;
   const rapidos = SENCILLOS_RAPIDOS.map((monto) => `
     <button class="caja-inicio-rapido" data-accion="sencillo-rapido" data-id="${monto}">${formatoPesos(monto)}</button>`).join('');
   return `
@@ -770,9 +828,11 @@ function dibujarInicio() {
         <div class="caja-inicio-camion" aria-hidden="true">${ICONO_VENTANILLA}</div>
         <h2>¡A abrir la ventanilla!</h2>
         <p>${textoCuandoEsElEvento()}</p>
+        <p>${evento.lugar ? `📍 ${escaparHtml(evento.lugar)} · ` : ''}${cuantos} ${cuantos === 1 ? 'producto' : 'productos'}</p>
       </div>
       <div class="caja-inicio-caja">
-        ${avisoOtroDia}
+        ${dibujarSelectorEvento()}
+        ${avisoDeFecha()}
         <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
           <span class="texto-suave">Es el dinero para dar vuelto.</span>
           <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
@@ -818,7 +878,7 @@ function dibujarTransferenciasPendientes() {
 function dibujarEncabezadoEvento() {
   return `
     <div class="caja-evento">
-      <span>🟢 ${evento.tipo} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
+      <span>🟢 ${escaparHtml(evento.tipo)} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
       <span class="caja-evento-botones">
         <button class="caja-boton-sonido" data-accion="ambiente" aria-pressed="${ambienteEncendido()}"
           aria-label="${ambienteEncendido() ? 'Apagar música de ambiente' : 'Encender música de ambiente'}">🎵</button>
@@ -853,22 +913,23 @@ function anotarIncidente() {
   const incidente = registrarIncidente(evento.id, insumoId, cantidad, motivoIncidente);
   const insumo = stock[insumoId];
   registrarAgotamientos();  // si por el incidente se acabó algo, queda la hora
-  mensajeIncidente = `Anotado: ${incidente.cantidad} ${insumo.unidad} de ${insumo.nombre} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
+  mensajeIncidente = `Anotado: ${incidente.cantidad} ${escaparHtml(insumo.unidad)} de ${escaparHtml(insumo.nombre)} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
   motivoIncidente = 'se-cayo';
 }
 
 // Panel tipo "parte de accidente": qué insumo, cuánto y por qué.
 function dibujarPanelIncidente() {
   if (!panelIncidente) return '';
-  const opciones = Object.entries(stock)
+  const opciones = insumosDelEvento()
+    .map((id) => [id, stock[id]])
     .filter(([, insumo]) => insumo.cantidad > 0)
-    .map(([id, insumo]) => `<option value="${id}">${insumo.nombre} · quedan ${insumo.cantidad} ${insumo.unidad}</option>`)
+    .map(([id, insumo]) => `<option value="${id}">${escaparHtml(insumo.nombre)} · quedan ${insumo.cantidad} ${escaparHtml(insumo.unidad)}</option>`)
     .join('');
   const motivos = MOTIVOS_INCIDENTE.map(({ id, emoji, texto }) => `
     <button class="caja-motivo ${motivoIncidente === id ? 'caja-motivo-activo' : ''}" data-accion="motivo-incidente"
       data-id="${id}" aria-pressed="${motivoIncidente === id}"><span aria-hidden="true">${emoji}</span>${texto}</button>`).join('');
   const anotados = incidentes.filter((i) => i.eventoId === evento.id).map((i) => `
-    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${i.cantidad} ${stock[i.insumoId].unidad} de ${stock[i.insumoId].nombre}
+    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${i.cantidad} ${escaparHtml(stock[i.insumoId].unidad)} de ${escaparHtml(stock[i.insumoId].nombre)}
       <small class="texto-suave">· ${horaCorta(i.hora)}</small></li>`).join('');
   return `
     <section class="caja-incidente">
@@ -900,7 +961,7 @@ function dibujar() {
     return;
   }
   if (!cajaEvento.iniciado) {
-    raiz.innerHTML = avisoMensaje + dibujarInicio();
+    raiz.innerHTML = avisoMensaje + (evento.id ? dibujarInicio() : dibujarSinEventos());
     return;
   }
 
@@ -915,7 +976,7 @@ function dibujar() {
     ${dibujarTransferenciasPendientes()}
     ${dibujarEnCocina()}
     ${dibujarAlertaStock()}
-    ${[...CATEGORIAS, CATEGORIA_OTROS].map(dibujarCategoria).join('')}
+    ${dibujarCategorias()}
     ${dibujarBarraTotal()}
     <section class="tarjeta caja-pedido" id="caja-pedido">
       <h2>🧾 Pedido actual</h2>
@@ -959,6 +1020,7 @@ export function mostrar(contenedor) {
   }, true);
   // Al elegir el insumo del incidente se muestra su unidad (g, unid., etc.).
   raiz.addEventListener('change', (evento) => {
+    if (evento.target.id === 'caja-evento-elegido') cambiarEvento(evento.target.value);
     if (evento.target.id !== 'caja-incidente-insumo') return;
     const insumo = stock[evento.target.value];
     raiz.querySelector('#caja-incidente-unidad').textContent = insumo ? insumo.unidad : '';
@@ -966,7 +1028,19 @@ export function mostrar(contenedor) {
   contenedor.appendChild(raiz);
   vigilarSalidaDeCaja();
   iniciarAmbiente();  // si ya se tocó algo antes en la app, la música vuelve al entrar
-  dibujar();
+  abrirCaja();
+}
+
+// Con el evento ya iniciado se dibuja de inmediato. Si no, primero se lee el Calendario
+// (leer es asíncrono, así que un error aquí no lo alcanza a atrapar app.js).
+async function abrirCaja() {
+  try {
+    if (!cajaEvento.iniciado) await prepararInicio();
+    dibujar();
+  } catch (error) {
+    console.error('Error al abrir la Caja:', error);
+    raiz.innerHTML = '<section class="tarjeta"><h2>No se pudo abrir el evento</h2><p>Vuelve a entrar a Caja para intentarlo de nuevo.</p></section>';
+  }
 }
 
 // La música de ambiente suena solo mientras se está en Caja:
@@ -987,13 +1061,13 @@ function vigilarSalidaDeCaja() {
 // Estilos solo de Caja (para no tocar css/estilos.css, que es compartido).
 const ESTILOS = `
   /* Colores de cada categoría: fondo suave, borde y texto del título */
+  .caja-seccion { --cat-fondo: #eef6f4; --cat-borde: #a9d6cb; --cat-texto: #1f6b5a; }  /* las que invente el dueño */
   .caja-seccion[data-categoria="Comida"] { --cat-fondo: #fff1e6; --cat-borde: #f6c39b; --cat-texto: #9a3f0b; }
   .caja-seccion[data-categoria="Empanadas"] { --cat-fondo: #f8ecdd; --cat-borde: #d9b48a; --cat-texto: #7a4a1d; }
   .caja-seccion[data-categoria="Papas"] { --cat-fondo: #fff8d6; --cat-borde: #ecd06a; --cat-texto: #7a5a00; }
   .caja-seccion[data-categoria="Bebidas"] { --cat-fondo: #e7f2ff; --cat-borde: #a9cbf2; --cat-texto: #1d4f8a; }
   .caja-seccion[data-categoria="Jugos naturales"] { --cat-fondo: #ffecf1; --cat-borde: #f2b0c2; --cat-texto: #9b2348; }
   .caja-seccion[data-categoria="Dulces"] { --cat-fondo: #f6ecff; --cat-borde: #d4b3f0; --cat-texto: #6a2c91; }
-  .caja-seccion[data-categoria="Otros"] { --cat-fondo: #eef6f4; --cat-borde: #a9d6cb; --cat-texto: #1f6b5a; }
 
   .caja-seccion { border-top: 4px solid var(--cat-borde); }
   .tarjeta .caja-categoria { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--cat-texto); }
@@ -1161,6 +1235,11 @@ const ESTILOS = `
   .caja-inicio-campo input {
     width: 100%; min-width: 0; min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
     background: #fff; font: inherit; font-size: 1.4rem; font-weight: 700;
+  }
+  .caja-inicio-selector { margin-bottom: 14px; }
+  .caja-inicio-selector select {
+    width: 100%; min-width: 0; min-height: 48px; padding: 8px; font: inherit; font-weight: 400;
+    border: 1px solid var(--color-borde, #ccc); border-radius: var(--radio); background: #fff; color: var(--color-texto);
   }
   .caja-inicio-campo input:focus { outline: none; border-color: var(--color-principal); }
   .caja-inicio-rapidos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }

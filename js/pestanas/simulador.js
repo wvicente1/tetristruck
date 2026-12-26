@@ -6,7 +6,7 @@
 // anota agotamientos y, si el producto elegido está agotado, lo anota como no atendido.
 
 import {
-  productos, evento, ventas, cajaEvento, noAtendidos, MEDIOS_PAGO,
+  buscarProducto, evento, ventas, cajaEvento, noAtendidos, MEDIOS_PAGO,
   descontarPorReceta, registrarAgotamientos, unidadesQueAlcanzan,
 } from './evento-en-curso.js';
 
@@ -47,7 +47,7 @@ function probabilidad(porcentaje) {
 function productoAlAzar() {
   const bolsa = [];
   for (const { productoId } of evento.productos) {
-    const producto = productos.find((p) => p.id === productoId);
+    const producto = buscarProducto(productoId);
     for (let i = 0; i < (PESO_CATEGORIA[producto.categoria] ?? 1); i += 1) bolsa.push(producto);
   }
   return alAzar(bolsa);
