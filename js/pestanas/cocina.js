@@ -26,7 +26,7 @@ import {
   pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho,
 } from './cocina-calculos.js';
 import {
-  VELOCIDADES, prenderSimulador, apagarSimulador, simuladorPrendido, velocidadSimulador,
+  VELOCIDADES, simuladorDisponible, prenderSimulador, apagarSimulador, simuladorPrendido, velocidadSimulador,
 } from './simulador.js';
 
 const MINUTOS_ATRASADO = 10;      // desde aquí la comanda se pone naranja
@@ -442,7 +442,9 @@ function dibujarMostrador() {
 }
 
 // Panel de prueba: hace llegar clientes falsos para ver la cola funcionando.
+// Solo aparece si la app se abre con ?simulador (ver simulador.js).
 function dibujarSimulador() {
+  if (!simuladorDisponible()) return '';
   const prendido = simuladorPrendido();
   const botones = Object.entries(VELOCIDADES).map(([id, { texto }]) => {
     const activo = prendido && velocidadSimulador() === id;
