@@ -38,6 +38,11 @@ export function fechaDeRetiro(venta) {
   return retiro;
 }
 
+// ¿Se retira después de la medianoche del día en que se pidió? (Cocina lo muestra con una luna)
+export function retiraManana(venta) {
+  return Boolean(venta.retiro) && fechaDeRetiro(venta).toDateString() !== new Date(venta.hora).toDateString();
+}
+
 // Hora a la que el pedido entra a la cola de Cocina.
 // - Ventanilla o WhatsApp "lo antes posible": al tiro, a la hora en que se registró.
 // - WhatsApp con hora de retiro (ej: "13:30"): retiro − preparación − margen.

@@ -216,7 +216,7 @@ for (const producto of productos) {
 // uno sin receta: se puede vender igual al precio del evento, pero no descuenta insumos.
 export function buscarProducto(productoId) {
   return productos.find((producto) => producto.id === productoId)
-    ?? { id: productoId, nombre: 'Producto sin datos', categoria: 'Otros', insumos: [] };
+    ?? { id: productoId, nombre: 'Producto sin datos', categoria: 'Otros', insumos: [], sinDatos: true };
 }
 
 // ---------- Evento en curso (lo crea Vicente en el Calendario) ----------

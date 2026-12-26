@@ -18,12 +18,13 @@
 // Un pedido está listo cuando tiene "listo" con la hora en que se terminó.
 
 import { dibujoProducto } from './caja-dibujos.js';
+import { dibujoMisterioso, relojDeRetiro, ESTILOS_DECORACION } from './caja-decoracion.js';
 import {
   sonar, vibrar, animar, destello, confeti, estaEnSilencio, alternarSilencio, detenerAmbiente, ESTILOS_EFECTOS,
 } from './caja-efectos.js';
 import { ventas, productos, evento, cajaEvento, escaparHtml, linkAvisarListo, buscarProducto } from './evento-en-curso.js';
 import {
-  pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho,
+  pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho, retiraManana,
 } from './cocina-calculos.js';
 import {
   VELOCIDADES, simuladorDisponible, prenderSimulador, apagarSimulador, simuladorPrendido, velocidadSimulador,
@@ -307,7 +308,7 @@ function dibujarItem({ productoId, cantidad }, posicion, numero) {
       <button class="cocina-item ${tachado ? 'cocina-item-tachado' : ''}" data-accion="tachar" data-id="${numero}:${posicion}"
         aria-pressed="${tachado}">
         <span class="cocina-item-check" aria-hidden="true">✓</span>
-        <span class="cocina-item-dibujo" aria-hidden="true">${dibujoProducto(producto) ?? '🍽️'}</span>
+        <span class="cocina-item-dibujo" aria-hidden="true">${producto.sinDatos ? dibujoMisterioso() : dibujoProducto(producto) ?? '🍽️'}</span>
         <strong class="cocina-item-cantidad">${cantidad}×</strong>
         <span class="cocina-item-nombre">${escaparHtml(producto.nombre)}</span>
       </button>
@@ -399,11 +400,13 @@ function dibujarProgramados() {
   const filas = programados.map(({ venta, entrada }) => {
     const faltan = Math.max(1, Math.ceil((entrada - Date.now()) / 60000));
     const avance = Math.max(5, 100 - (faltan / 45) * 100);
+    const manana = retiraManana(venta);
     return `
-      <li class="cocina-programado">
+      <li class="cocina-programado ${manana ? 'cocina-programado-noche' : ''}">
+        ${relojDeRetiro(venta.retiro, manana)}
         <span class="cocina-programado-numero">#${venta.numero}</span>
         <span class="cocina-programado-datos">
-          <strong>${escaparHtml(venta.nombre)}</strong> · retira <strong>${venta.retiro}</strong>
+          <strong>${escaparHtml(venta.nombre)}</strong> · retira <strong>${venta.retiro}</strong>${manana ? ' <span class="cocina-luna">🌙 pasada la medianoche</span>' : ''}
           <span class="cocina-barra cocina-barra-azul"><i style="width: ${avance}%"></i></span>
         </span>
         <span class="cocina-programado-faltan">entra en<br><strong>${faltan} min</strong></span>
@@ -622,7 +625,7 @@ function olvidarEventoAnterior() {
 }
 
 export function mostrar(contenedor) {
-  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}${ESTILOS_DECORACION}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'cocina';
   raiz.addEventListener('click', alHacerClic);
@@ -845,6 +848,14 @@ const ESTILOS = `
 
   .cocina-programados { background: linear-gradient(180deg, #e7f5ff, #fff 60%); }
   .cocina-programado { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #d0ebff; }
+  .cocina-programado .deco-reloj { flex: none; }
+  /* Retiro pasada la medianoche: fila de cielo nocturno con estrellas */
+  .cocina-programado-noche {
+    color: #fff; box-shadow: none;
+    background: radial-gradient(#fff 1px, transparent 2px) 0 0 / 44px 30px, linear-gradient(120deg, #1e1b4b, #4c3fa8);
+  }
+  .cocina-programado-noche .cocina-programado-numero, .cocina-programado-noche .cocina-programado-faltan { color: #ffe066; }
+  .cocina-luna { display: inline-block; font-size: 0.78rem; color: #ffe066; }
   .cocina-programado-numero { font: 800 1.2rem ui-monospace, Consolas, monospace; color: #1864ab; }
   .cocina-programado-datos { flex: 1; min-width: 0; }
   .cocina-programado-faltan { text-align: right; font-size: 0.75rem; color: #1864ab; line-height: 1.2; }

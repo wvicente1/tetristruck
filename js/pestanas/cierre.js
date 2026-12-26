@@ -11,6 +11,7 @@ import {
   empezarNuevoEvento, noAtendidos, agotamientos, incidentes, insumosDelEvento, buscarProducto, escaparHtml,
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
+import { dibujarHielera, jugar, ESTILOS_DECORACION } from './caja-decoracion.js';
 import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
@@ -309,7 +310,8 @@ function dibujarConteo() {
     return `
     <section class="tarjeta cierre-tarjeta">
       ${tituloPaso(2, 'Cuenta lo que sobró')}
-      <p class="cierre-nota cierre-nota-ok">✓ Este evento no usa insumos perecibles o caros: no hay nada que contar.</p>
+      ${dibujarHielera()}
+      <p class="cierre-nota cierre-nota-ok">✓ ¡Te salvaste! Aquí no hay insumos perecibles o caros que contar.</p>
     </section>`;
   }
   return `
@@ -466,9 +468,11 @@ function dibujar() {
 }
 
 export function mostrar(contenedor) {
-  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}${ESTILOS_DECORACION}</style>`;
   raiz = document.createElement('div');
   raiz.addEventListener('click', (clic) => {
+    const decoracion = clic.target.closest('[data-accion="deco"]');
+    if (decoracion) jugar(decoracion);
     if (clic.target.closest('[data-accion="cerrar"]')) cerrarEvento();
     if (clic.target.closest('[data-accion="nuevo"]')) {
       empezarNuevoEvento();

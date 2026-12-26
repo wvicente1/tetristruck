@@ -20,7 +20,11 @@ import {
   empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo, insumosDelEvento,
   unidadesQueAlcanzan, cierres,
 } from './evento-en-curso.js';
-import { agruparPorCategoria, esParaHoy, eventosParaCaja, yaTermino } from './caja-evento.js';
+import { agruparPorCategoria, esParaHoy, estiloDeCategoria, eventosParaCaja, yaTermino } from './caja-evento.js';
+import {
+  dibujarEscena, dibujarEntradas, dibujarPizarra, dibujarCarretera, dibujarCamionDormido, dibujoMisterioso,
+  actualizarTiempo, subirPersiana, jugar, sonarAmbiente, ESTILOS_DECORACION,
+} from './caja-decoracion.js';
 import { textoHorario } from '../logica/eventos.js';
 import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
@@ -41,6 +45,7 @@ let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo a
 let cocinaAbierta = false;         // lista "En cocina" desplegada (para marcar listos desde la caja)
 let mensajeCocina = '';            // aviso del último pedido marcado listo desde la caja
 let eventosDisponibles = [];       // eventos del Calendario que se pueden abrir
+let relojEvento = null;            // cada 20 s mueve el camión de la carretera
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
 // ---------- Cálculos ----------
@@ -226,11 +231,18 @@ async function prepararInicio() {
   usarEvento(eventosDisponibles.find((e) => e.id === evento.id) ?? eventosDisponibles[0] ?? null);
 }
 
-// Cambiar de evento no debe borrar el sencillo que ya se escribió.
+// Cambiar de evento no debe borrar el sencillo que ya se escribió ni mover la fila de entradas.
 function cambiarEvento(eventoId) {
   const sencillo = raiz.querySelector('#caja-sencillo').value;
+  const corrido = raiz.querySelector('.deco-entradas').scrollLeft;
   usarEvento(eventosDisponibles.find((e) => e.id === eventoId));
   dibujar();
+  const entradas = raiz.querySelector('.deco-entradas');
+  const elegida = entradas.querySelector('[aria-pressed="true"]');
+  entradas.scrollLeft = corrido;  // parte donde estaba y se desliza hasta centrar la elegida
+  entradas.scrollTo({ left: elegida.offsetLeft - (entradas.clientWidth - elegida.offsetWidth) / 2, behavior: 'smooth' });
+  elegida.focus({ preventScroll: true });
+  sonarAmbiente(evento.tipo);
   raiz.querySelector('#caja-sencillo').value = sencillo;
 }
 
@@ -323,6 +335,14 @@ function alHacerClic(clic) {
   if (!boton) return;
 
   const { accion, id } = boton.dataset;
+  if (accion === 'deco') {  // decoración: solo suena y se mueve
+    jugar(boton);
+    return;
+  }
+  if (accion === 'elegir-evento') {
+    cambiarEvento(id);
+    return;
+  }
   if (accion === 'ver-pedido') {
     document.getElementById('caja-pedido').scrollIntoView({ behavior: 'smooth' });
     return;
@@ -429,7 +449,10 @@ function aplicarEfectos(accion, id, antes) {
   if (accion === 'no-atendido') efectoError(botonDeProducto(id));
   if (accion === 'quitar' || accion === 'vaciar') sonar('quitar');
   if (accion === 'billete' || accion === 'justo') sonar('billete');
-  if (accion === 'iniciar' && !antes.iniciado && cajaEvento.iniciado) sonar('inicio');
+  if (accion === 'iniciar' && !antes.iniciado && cajaEvento.iniciado) {
+    sonar('persiana');
+    subirPersiana();
+  }
   if (accion === 'verificar' || accion === 'cocina-listo') sonar('listo');
   if ((accion === 'anular' || accion === 'no-vino')
     && ventas.filter((venta) => venta.anulada).length > antes.anuladas) sonar('quitar');
@@ -481,16 +504,15 @@ const CATEGORIAS = [
 ];
 
 // Si el dueño inventa una categoría que Caja no conoce (ej: "Ensaladas"), sus productos
-// salen en una sección con ese nombre y este emoji, después de las conocidas.
-const EMOJI_OTRA_CATEGORIA = '✨';
-
+// salen en una sección con ese nombre, después de las conocidas. Su emoji y colores: estiloDeCategoria().
 function emojiDeCategoria(nombre) {
-  return CATEGORIAS.find((c) => c.nombre === nombre)?.emoji ?? EMOJI_OTRA_CATEGORIA;
+  return CATEGORIAS.find((c) => c.nombre === nombre)?.emoji ?? estiloDeCategoria(nombre).emoji;
 }
 
 // Imagen del producto: la elige caja-dibujos.js (dibujo propio, biblioteca por nombre o
 // genérico de la categoría). Si nada calza, el emoji de la categoría.
 function imagenDe(producto) {
+  if (producto.sinDatos) return dibujoMisterioso();
   return dibujoProducto(producto) ?? emojiDeCategoria(producto.categoria);
 }
 
@@ -548,8 +570,11 @@ function dibujarCategorias() {
 
 function dibujarCategoria(categoria) {
   const nombre = escaparHtml(categoria.nombre);
+  const conocida = CATEGORIAS.some((c) => c.nombre === categoria.nombre);
+  const { fondo, borde, texto } = estiloDeCategoria(categoria.nombre);
+  const colores = conocida ? '' : `style="--cat-fondo: ${fondo}; --cat-borde: ${borde}; --cat-texto: ${texto}"`;
   return `
-    <section class="tarjeta caja-seccion" data-categoria="${nombre}">
+    <section class="tarjeta caja-seccion" data-categoria="${nombre}" ${colores}>
       <h2 class="caja-categoria"><span aria-hidden="true">${emojiDeCategoria(categoria.nombre)}</span> ${nombre}</h2>
       <div class="caja-productos">${categoria.productos.map(dibujarBotonProducto).join('')}</div>
     </section>`;
@@ -792,46 +817,36 @@ function avisoDeFecha() {
   return '';
 }
 
-// Si hay más de un evento en el Calendario, se puede cambiar el que propone la app.
-function dibujarSelectorEvento() {
-  if (eventosDisponibles.length < 2) return '';
-  const opciones = eventosDisponibles.map((e) => {
-    const [, mes, dia] = e.fecha.split('-');
-    return `<option value="${escaparHtml(e.id)}" ${e.id === evento.id ? 'selected' : ''}>${dia}/${mes} ${e.horaInicio} · ${escaparHtml(e.tipo)} · ${escaparHtml(e.lugar ?? '')}</option>`;
-  }).join('');
-  return `
-    <label class="caja-inicio-campo caja-inicio-selector">📅 ¿Qué evento vas a atender?
-      <select id="caja-evento-elegido">${opciones}</select>
-    </label>`;
-}
-
 // Sin eventos en el Calendario no hay qué vender. En modo operación no se puede entrar al Calendario.
 function dibujarSinEventos() {
   const enOperacion = document.body.classList.contains('modo-operacion');
   return `
-    <section class="tarjeta">
-      <h2>📅 No hay un evento para atender</h2>
-      <p class="texto-suave">La Caja muestra los productos y precios del evento creado en el Calendario.</p>
-      ${enOperacion ? '<p>Pídele al dueño que cree el evento.</p>' : '<a class="boton" href="#calendario">Crear evento en el Calendario</a>'}
+    <section class="caja-inicio">
+      <div class="caja-inicio-toldo" aria-hidden="true"></div>
+      ${dibujarCamionDormido()}
+      <div class="caja-inicio-caja caja-inicio-vacio">
+        <h2>El camión está descansando</h2>
+        <p>No hay un evento para atender. ${enOperacion ? 'Pídele al dueño que lo cree.' : 'Créalo y aquí aparecerán sus productos y precios.'}</p>
+        ${enOperacion ? '' : '<a class="boton" href="#calendario">📅 Crear evento</a>'}
+      </div>
     </section>`;
 }
 
 // Antes de vender: el food truck "abre la ventanilla" con un toldo, el camión y el sencillo.
 function dibujarInicio() {
-  const cuantos = evento.productos.length;
   const rapidos = SENCILLOS_RAPIDOS.map((monto) => `
     <button class="caja-inicio-rapido" data-accion="sencillo-rapido" data-id="${monto}">${formatoPesos(monto)}</button>`).join('');
   return `
     <section class="caja-inicio">
       <div class="caja-inicio-toldo" aria-hidden="true"></div>
-      <div class="caja-inicio-cielo">
-        <div class="caja-inicio-camion" aria-hidden="true">${ICONO_VENTANILLA}</div>
+      ${dibujarEscena(evento)}
+      <div class="caja-inicio-letrero">
         <h2>¡A abrir la ventanilla!</h2>
         <p>${textoCuandoEsElEvento()}</p>
-        <p>${evento.lugar ? `📍 ${escaparHtml(evento.lugar)} · ` : ''}${cuantos} ${cuantos === 1 ? 'producto' : 'productos'}</p>
+        ${evento.lugar ? `<p>📍 ${escaparHtml(evento.lugar)}</p>` : ''}
       </div>
       <div class="caja-inicio-caja">
-        ${dibujarSelectorEvento()}
+        ${eventosDisponibles.length > 1 ? dibujarEntradas(eventosDisponibles, evento.id) : ''}
         ${avisoDeFecha()}
         <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
           <span class="texto-suave">Es el dinero para dar vuelto.</span>
@@ -839,6 +854,7 @@ function dibujarInicio() {
         </label>
         <div class="caja-inicio-rapidos">${rapidos}</div>
         <button class="boton caja-inicio-boton" data-accion="iniciar">▶ Iniciar evento</button>
+        ${dibujarPizarra(evento)}
       </div>
     </section>`;
 }
@@ -887,6 +903,7 @@ function dibujarEncabezadoEvento() {
         <button class="caja-boton-incidente" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">💥 Incidente</button>
         <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
       </span>
+      ${dibujarCarretera(evento)}
     </div>`;
 }
 
@@ -1001,7 +1018,7 @@ function dibujar() {
 export function mostrar(contenedor) {
   // Se dibuja dentro de un div propio: así el "clic" no queda pegado al <main>
   // cuando se cambia de pestaña.
-  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}${ESTILOS_DECORACION}</style>`;
   mensaje = '';  // el aviso de la última venta no se repite al volver a la pestaña
   raiz = document.createElement('div');
   raiz.addEventListener('click', alHacerClic);
@@ -1020,13 +1037,17 @@ export function mostrar(contenedor) {
   }, true);
   // Al elegir el insumo del incidente se muestra su unidad (g, unid., etc.).
   raiz.addEventListener('change', (evento) => {
-    if (evento.target.id === 'caja-evento-elegido') cambiarEvento(evento.target.value);
     if (evento.target.id !== 'caja-incidente-insumo') return;
     const insumo = stock[evento.target.value];
     raiz.querySelector('#caja-incidente-unidad').textContent = insumo ? insumo.unidad : '';
   });
   contenedor.appendChild(raiz);
   vigilarSalidaDeCaja();
+  clearInterval(relojEvento);
+  relojEvento = setInterval(() => {
+    if (location.hash !== '#caja') clearInterval(relojEvento);
+    else actualizarTiempo(raiz, evento);
+  }, 20000);
   iniciarAmbiente();  // si ya se tocó algo antes en la app, la música vuelve al entrar
   abrirCaja();
 }
@@ -1061,7 +1082,6 @@ function vigilarSalidaDeCaja() {
 // Estilos solo de Caja (para no tocar css/estilos.css, que es compartido).
 const ESTILOS = `
   /* Colores de cada categoría: fondo suave, borde y texto del título */
-  .caja-seccion { --cat-fondo: #eef6f4; --cat-borde: #a9d6cb; --cat-texto: #1f6b5a; }  /* las que invente el dueño */
   .caja-seccion[data-categoria="Comida"] { --cat-fondo: #fff1e6; --cat-borde: #f6c39b; --cat-texto: #9a3f0b; }
   .caja-seccion[data-categoria="Empanadas"] { --cat-fondo: #f8ecdd; --cat-borde: #d9b48a; --cat-texto: #7a4a1d; }
   .caja-seccion[data-categoria="Papas"] { --cat-fondo: #fff8d6; --cat-borde: #ecd06a; --cat-texto: #7a5a00; }
@@ -1207,19 +1227,26 @@ const ESTILOS = `
             mask: radial-gradient(14px at 14px 12px, #000 98%, #0000) 0 0 / 28px 100% repeat-x,
       linear-gradient(#000 0 0) 0 0 / 100% 12px no-repeat;
   }
-  .caja-inicio-cielo {
-    margin-top: -26px; padding: 40px var(--espacio) 20px; text-align: center; color: #fff;
-    background: linear-gradient(180deg, #ff922b 0%, #f76707 60%, #d9480f 100%);
+  .caja-inicio-letrero {
+    padding: 18px var(--espacio); text-align: center; color: #fff; background-color: #7a2606;
+    /* fila de ampolletas arriba y abajo, como letrero de feria */
+    background-image: radial-gradient(circle, #ffe066 3px, rgb(255 224 102 / 0.3) 4px, transparent 6px),
+      radial-gradient(circle, #ffe066 3px, rgb(255 224 102 / 0.3) 4px, transparent 6px);
+    background-size: 20px 14px; background-repeat: repeat-x; background-position: 0 0, 10px 100%;
   }
-  .caja-inicio-cielo h2 { margin: 6px 0 2px; font-size: 1.5rem; text-shadow: 0 2px 4px rgb(0 0 0 / 0.2); }
-  .caja-inicio-cielo p { margin: 0; opacity: 0.95; }
-  .caja-inicio-cielo p::first-letter { text-transform: uppercase; }
-  .caja-inicio-camion svg {
-    width: 110px; height: 80px; padding: 8px; border-radius: 50%;
-    background: rgb(255 255 255 / 0.25); animation: caja-rebote 2.4s ease-in-out infinite;
+  .caja-inicio-toldo { position: relative; z-index: 3; }
+  .caja-inicio .deco-escena { margin-top: -26px; }
+  .caja-inicio-vacio { text-align: center; }
+  .caja-inicio-vacio .boton { text-decoration: none; }
+  .caja-boton-sonido[data-accion="ambiente"][aria-pressed="true"] {
+    background: linear-gradient(120deg, #ffd6e8, #d0ebff, #fff3bf); background-size: 200% 100%;
+    animation: caja-bailar 0.54s ease-in-out infinite alternate;  /* al pulso de la música */
   }
-  @keyframes caja-rebote { 50% { transform: translateY(-4px); } }
-  @media (prefers-reduced-motion: reduce) { .caja-inicio-camion svg { animation: none; } }
+  @keyframes caja-bailar { from { transform: rotate(-5deg); } to { transform: rotate(5deg) scale(1.08); background-position: 100% 0; } }
+  @media (prefers-reduced-motion: reduce) { .caja-boton-sonido { animation: none !important; } }
+  .caja-inicio-letrero h2 { margin: 6px 0 2px; font-size: 1.5rem; text-shadow: 0 2px 4px rgb(0 0 0 / 0.2); }
+  .caja-inicio-letrero p { margin: 0; opacity: 0.95; }
+  .caja-inicio-letrero p::first-letter { text-transform: uppercase; }
   .caja-inicio-caja {
     padding: var(--espacio); background-color: #fff8ef;
     background-image: radial-gradient(circle at 10px 10px, rgb(232 89 12 / 0.08) 2px, transparent 3px);
@@ -1235,11 +1262,6 @@ const ESTILOS = `
   .caja-inicio-campo input {
     width: 100%; min-width: 0; min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
     background: #fff; font: inherit; font-size: 1.4rem; font-weight: 700;
-  }
-  .caja-inicio-selector { margin-bottom: 14px; }
-  .caja-inicio-selector select {
-    width: 100%; min-width: 0; min-height: 48px; padding: 8px; font: inherit; font-weight: 400;
-    border: 1px solid var(--color-borde, #ccc); border-radius: var(--radio); background: #fff; color: var(--color-texto);
   }
   .caja-inicio-campo input:focus { outline: none; border-color: var(--color-principal); }
   .caja-inicio-rapidos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
