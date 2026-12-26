@@ -4,14 +4,18 @@
 // BIBLIOTECA DE DIBUJOS: ¿para qué sirve?
 // El dueño crea sus propios productos en Menú (por ejemplo "Churros con manjar"), y nadie va a
 // programar un dibujo nuevo cada vez. Por eso Caja elige el dibujo sola, en este orden:
-//   1. El dibujo propio del producto, si tiene uno (los productos precargados: completo, Kem, etc.).
-//   2. Un dibujo de la biblioteca según PALABRAS del nombre ("churro" → churros, "helado" → helado).
-//   3. Un dibujo genérico de su categoría (Dulces → cupcake, Comida → plato, Bebidas → vaso).
+//   1. Un dibujo de la biblioteca según PALABRAS del nombre ("churro" → churros, "helado" → helado).
+//   2. Un dibujo genérico de su categoría (Dulces → cupcake, Comida → plato, Bebidas → vaso).
 // Así cualquier producto nuevo aparece con un dibujo, sin tocar el código.
+// Se mira solo el NOMBRE, nunca el id: si el dueño cambia el nombre en Menú, cambia el dibujo.
+// La biblioteca no se muestra entera en ninguna parte: cada producto del evento saca de aquí el suyo.
 // El nombre también puede decir la cantidad o el tamaño, y el dibujo cambia:
 //   - Donuts y churros: "1", "6" / "media docena", "12" / "docena" → 1 suelto o caja/cono con su número.
 //   - Helado en barquillo: "1 bola" o "2 bolas".
 //   - Pizza: "individual", "mediana", "familiar" o "extra familiar" (más grande y con más trozos).
+//   - Papas fritas, granizado y pop-corn: "pequeño" o "chico", "mediano" y "grande".
+//   - Algodón de azúcar: "pote" o con "luces"; si no dice, en varilla.
+//   - Jugos, granizados y bebida coreana toman el color de la fruta que diga el nombre.
 // Para agregar un dibujo a la biblioteca: crear la función y sumar sus palabras en PALABRAS_CLAVE.
 // Idea pendiente con Simon: que en Menú el dueño pueda elegir el dibujo (campo "icono" del producto).
 
@@ -152,43 +156,6 @@ function jugo(color) {
     <circle cx="47" cy="13" r="7" fill="${color}" stroke="#fff" stroke-width="1.5"/>`);
 }
 
-const DIBUJOS = {
-  'completo-italiano': completo,
-  'churrasco-italiano': () => sandwich(['mayo', 'palta', 'tomate', 'carne']),
-  chacarero: () => sandwich(['mayo', 'porotos', 'tomate', 'carne']),
-  'barros-luco': () => sandwich(['queso', 'carne']),
-  'barros-jarpa': () => sandwich(['queso', 'jamon', 'jamon']),
-  hamburguesa: () => sandwich(['lechuga', 'tomate', 'queso', 'hamburguesa'], { sesamo: true }),
-
-  'empanada-queso': () => empanada('#ffd54f'),
-  'empanada-mechada-queso': () => empanada('#8d5a3b'),
-  'empanada-napolitana': () => empanada('#e53935'),
-
-  'papas-chicas': () => papas(4, 0.72),
-  'papas-medianas': () => papas(6, 0.86),
-  'papas-grandes': () => papas(9, 1),
-
-  'bebida-coca': () => lata('#e41e2b', '#ffffff'),
-  'bebida-coca-zero': () => lata('#1a1a1a', '#e41e2b'),
-  'bebida-sprite': () => lata('#0f8a3c', '#d6e84a'),
-  'bebida-sprite-zero': () => lata('#1a1a1a', '#0f8a3c'),
-  'bebida-fanta': () => lata('#f57c00', '#1e40af'),
-  'bebida-kem': () => lata('#ffd600', '#2e7d32'),
-  'bebida-pap': () => lata('#f5c400', '#ffffff'),
-  'bebida-red-bull': () => lata('#1f3d8f', '#c0c6cf', { delgada: true }),
-  'bebida-monster': () => lata('#111111', '#7ed321', { delgada: true }),
-  'bebida-agua-sin-gas': () => botellaAgua('#1565c0', false),
-  'bebida-agua-con-gas': () => botellaAgua('#00897b', true),
-  te: () => taza('#c27c2c', { bolsita: true }),
-  cafe: () => taza('#4e342e'),
-
-  'jugo-frambuesa': () => jugo('#c2185b'),
-  'jugo-frutilla': () => jugo('#ef3e4a'),
-  'jugo-naranja': () => jugo('#fb8c00'),
-  'jugo-mango': () => jugo('#ffb300'),
-  'jugo-pina': () => jugo('#fdd835'),
-};
-
 // Insignia naranja con un número (6, 12) o texto corto (XL) en la esquina del dibujo.
 function insignia(texto) {
   return `
@@ -224,6 +191,14 @@ function tamanoPizza(texto) {
   if (tienePalabra(texto, 'familiar')) return 3;
   if (tienePalabra(texto, 'mediana')) return 2;
   if (['individual', 'personal', 'chica'].some((palabra) => tienePalabra(texto, palabra))) return 1;
+  return null;
+}
+
+// Tamaño de papas, granizado o pop-corn: 1 pequeño, 2 mediano, 3 grande. null si no dice.
+function tamanoEnNombre(texto) {
+  if (/(^|[^a-z])(grandes?|xl)([^a-z]|$)/.test(texto)) return 3;
+  if (/(^|[^a-z])median[oa]s?([^a-z]|$)/.test(texto)) return 2;
+  if (/(^|[^a-z])(pequen[oa]s?|chic[oa]s?|mini)([^a-z]|$)/.test(texto)) return 1;
   return null;
 }
 
@@ -659,6 +634,199 @@ function choripan() {
     <path d="M4 36 h56 v3 a9 9 0 0 1 -9 9 h-38 a9 9 0 0 1 -9 -9 Z" fill="${PAN_SOMBRA}"/>`);
 }
 
+// Nube de algodón de azúcar: bolitas de colores que forman un óvalo, con hilos encima.
+function nubeDeAlgodon(colores) {
+  const bolitas = [[32, 9, 8], [23, 15, 9], [41, 15, 9], [20, 25, 9], [32, 23, 12], [44, 25, 9], [25, 34, 8], [39, 34, 8], [32, 38, 7]];
+  return `
+    ${bolitas.map(([x, y, r], i) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${colores[i % colores.length]}"/>`).join('')}
+    <path d="M18 18 q8 -7 15 -2 M31 24 q8 -6 17 0 M17 29 q8 -5 14 1 M29 36 q6 -4 13 0" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" opacity="0.65"/>`;
+}
+
+// Algodón de azúcar en varilla. Con luces: de colores, varilla que brilla y destellos.
+function algodonEnVarilla({ luces = false } = {}) {
+  if (!luces) {
+    return svg(`
+      <rect x="30.5" y="38" width="3" height="24" rx="1.5" fill="#d7b48a"/>
+      ${nubeDeAlgodon(['#f8a5c8', '#f48fb1', '#f8bbd9'])}`);
+  }
+  const varilla = ['#ff5252', '#ffd740', '#69f0ae', '#40c4ff']
+    .map((color, i) => `<rect x="30" y="${42 + i * 5}" width="4" height="5" fill="${color}"/>`).join('');
+  const destellos = [[8, 12], [56, 10], [7, 40], [57, 38]]
+    .map(([x, y]) => `<path d="M${x} ${y - 5} L${x + 1.4} ${y - 1.4} L${x + 5} ${y} L${x + 1.4} ${y + 1.4} L${x} ${y + 5} L${x - 1.4} ${y + 1.4} L${x - 5} ${y} L${x - 1.4} ${y - 1.4} Z" fill="#ffca28"/>`).join('');
+  return svg(`
+    ${varilla}
+    ${nubeDeAlgodon(['#ff80ab', '#ffd54f', '#ea80fc', '#ffab40', '#69f0ae', '#40c4ff', '#ff80ab', '#7c9cff', '#b388ff'])}
+    ${destellos}`);
+}
+
+// Algodón de azúcar en pote transparente con tapa.
+function algodonEnPote() {
+  return svg(`
+    <path d="M13 16 L51 16 L46 59 L18 59 Z" fill="#fce4ec" stroke="#cfd8dc" stroke-width="1.5"/>
+    <path d="M15 20 L49 20 L44.8 57 L19.2 57 Z" fill="#f48fb1"/>
+    <path d="M17 28 q7 -7 14 -1 t16 -2 M18 38 q8 -6 14 0 t14 -2 M20 48 q6 -5 12 0 t12 -2" stroke="#fce4ec" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <rect x="10" y="9" width="44" height="8" rx="3" fill="#eceff1" stroke="#b0bec5" stroke-width="1.5"/>
+    <path d="M20 23 L23 53" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>`);
+}
+
+// Pop-corn en caja a rayas. Más grande y ancha según el tamaño: 1 pequeño, 2 mediano, 3 grande.
+function popcorn(tamano) {
+  const medio = { 1: 11, 2: 15, 3: 21 }[tamano];      // mitad del ancho de arriba
+  const arriba = { 1: 32, 2: 27, 3: 24 }[tamano];     // dónde empieza la caja
+  const base = medio * 0.76;
+  const franjas = 5;
+  let rayas = '';
+  for (let i = 0; i < franjas; i += 2) {
+    const x = (mitad, paso) => 32 - mitad + (2 * mitad * paso) / franjas;
+    rayas += `<path d="M${x(medio, i)} ${arriba} L${x(medio, i + 1)} ${arriba} L${x(base, i + 1)} 61 L${x(base, i)} 61 Z" fill="#e53935"/>`;
+  }
+  const palomitas = [];
+  for (let fila = 0; fila < 3; fila += 1) {
+    const ancho = medio * (1 - fila * 0.3);
+    const cuantas = Math.max(2, Math.round(ancho / 3.4));
+    for (let i = 0; i < cuantas; i += 1) {
+      const x = 32 - ancho + 1 + ((2 * ancho - 2) * i) / (cuantas - 1);
+      palomitas.push(`<circle cx="${x}" cy="${arriba - 1 - fila * 5 - (i % 2) * 1.5}" r="4.2" fill="${(i + fila) % 2 ? '#fff8e1' : '#ffe58a'}" stroke="#f0c040" stroke-width="0.7"/>`);
+    }
+  }
+  return svg(`
+    ${palomitas.reverse().join('')}
+    <path d="M${32 - medio} ${arriba} L${32 + medio} ${arriba} L${32 + base} 61 L${32 - base} 61 Z" fill="#fff"/>
+    ${rayas}
+    <path d="M${32 - medio} ${arriba} L${32 + medio} ${arriba} L${32 + base} 61 L${32 - base} 61 Z" fill="none" stroke="#c62828" stroke-width="1.2"/>`);
+}
+
+// Toppings: pocillo con chispas de colores y chocolate cayendo.
+function toppings() {
+  const chispas = [[16, 38, '#e53935'], [22, 34, '#fdd835'], [28, 38, '#1e88e5'], [34, 33, '#43a047'], [40, 38, '#fb8c00'], [46, 35, '#8e24aa'], [20, 41, '#43a047'], [33, 41, '#fdd835'], [45, 41, '#e53935'], [27, 31, '#fb8c00'], [39, 31, '#1e88e5']]
+    .map(([x, y, color], i) => `<rect x="${x - 3}" y="${y - 1.5}" width="6.5" height="3" rx="1.5" fill="${color}" transform="rotate(${(i * 47) % 180} ${x} ${y})"/>`).join('');
+  return svg(`
+    <path d="M22 3 h20 l-6 9 h-8 Z" fill="#4e342e"/>
+    <path d="M30 11 h4 v18 q-2 4 -4 0 Z" fill="#5d4037"/>
+    <ellipse cx="32" cy="40" rx="25" ry="9" fill="#fff8e1" stroke="#b0bec5" stroke-width="1.5"/>
+    ${chispas}
+    <path d="M7 41 a25 9 0 0 0 50 0 q-2 19 -17 20 h-16 q-15 -1 -17 -20 Z" fill="#e1f5fe" stroke="#b0bec5" stroke-width="1.5"/>
+    <path d="M14 49 q3 6 8 8" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round"/>`);
+}
+
+// ---------- Biblioteca: bebidas de cafetería ----------
+
+// Cubos de hielo dentro de un vaso.
+const HIELOS = [[22, 31, 8], [34, 34, -10], [26, 42, 14]]
+  .map(([x, y, giro]) => `<rect x="${x}" y="${y}" width="8" height="8" rx="2" fill="#fff" opacity="0.5" transform="rotate(${giro} ${x + 4} ${y + 4})"/>`).join('');
+
+// Vaso plástico transparente con bombilla. "dentro" va sobre el líquido (hielo, perlas) y
+// "encima" reemplaza la tapa redonda (crema).
+function vasoFrio({ liquido, bombilla, dentro = '', encima = null }) {
+  const tapa = '<path d="M18 23 a14 13 0 0 1 28 0 Z" fill="#e3f2fd" fill-opacity="0.75" stroke="#b0bec5" stroke-width="1.5"/>';
+  return `
+    <line x1="42" y1="2" x2="36" y2="24" stroke="${bombilla}" stroke-width="3.5" stroke-linecap="round"/>
+    ${encima ?? tapa}
+    <path d="M17 25 L47 25 L43 61 L21 61 Z" fill="#f5fafc" stroke="#b0bec5" stroke-width="1.5"/>
+    <path d="M18.6 28 L45.4 28 L41.9 59.5 L22.1 59.5 Z" fill="${liquido}"/>
+    ${dentro}
+    <path d="M22 31 L24 54" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity="0.45"/>
+    <rect x="15" y="22" width="34" height="4" rx="2" fill="#eceff1" stroke="#b0bec5" stroke-width="1"/>`;
+}
+
+// Bebida coreana: del color de la fruta, con perlas (boba) al fondo.
+function bebidaConBoba(color) {
+  const perlas = [[25, 56], [30, 56.5], [35, 56.5], [39.5, 56], [27.5, 51.5], [32.5, 52], [37.5, 51.5]]
+    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.5" fill="#4a2c2a"/>`).join('');
+  return svg(vasoFrio({ liquido: color, bombilla: '#ec407a', dentro: HIELOS + perlas }));
+}
+
+function matcha() {
+  const leche = '<path d="M19 30 q7 7 13 1 t13 1 L44.6 35 q-6 7 -12 2 t-13 0 Z" fill="#f1f8e9" opacity="0.75"/>';
+  return svg(vasoFrio({ liquido: '#7cb342', bombilla: '#cfd8dc', dentro: leche + HIELOS }));
+}
+
+// Granizado: hielo molido que sobresale del vaso. 1 pequeño, 2 mediano, 3 grande.
+function granizado(color, tamano) {
+  const escala = { 1: 0.7, 2: 0.85, 3: 1 }[tamano];
+  const granos = [[24, 34], [31, 31], [38, 36], [27, 43], [35, 45], [30, 53], [38, 53], [25, 19], [32, 15], [38, 20]]
+    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.7" fill="#fff" opacity="0.6"/>`).join('');
+  const monte = `<path d="M18 23 q1 -8 8 -9 q6 -7 12 0 q7 1 8 9 Z" fill="${color}"/>`;
+  return svg(`
+    <g transform="translate(32 61) scale(${escala}) translate(-32 -61)">
+      ${vasoFrio({ liquido: color, bombilla: '#ffa000', encima: monte })}
+      ${granos}
+    </g>`);
+}
+
+function cafeConHielo() {
+  return svg(vasoFrio({ liquido: '#5a3420', bombilla: '#90a4ae', dentro: HIELOS }));
+}
+
+// Ice latte: café arriba y leche abajo. Con chantilly: crema con salsa en vez de tapa.
+function latteConHielo({ chantilly = false } = {}) {
+  const leche = '<path d="M20 41 q6 5 12 0 t12 0 L41.9 59.5 L22.1 59.5 Z" fill="#f3e3cd"/>';
+  const crema = `
+    <path d="M17 23 q-1 -7 6 -8 q0 -6 7 -6 q2 -5 5 0 q7 0 6 6 q7 1 6 8 Z" fill="#fffaf0" stroke="#e6d5bd" stroke-width="1.2"/>
+    <path d="M21 20 q4 -5 8 -2 t9 -4 M26 12 q4 3 9 -1" stroke="#b5651d" stroke-width="2.2" fill="none" stroke-linecap="round"/>`;
+  return svg(vasoFrio({
+    liquido: '#a9714b', bombilla: '#37474f', dentro: leche + HIELOS, encima: chantilly ? crema : null,
+  }));
+}
+
+function teConHielo() {
+  return svg(vasoFrio({ liquido: '#d98a3d', bombilla: '#66bb6a', dentro: HIELOS }));
+}
+
+// Vaso de cartón para café caliente. "encima" es lo que se ve arriba (leche, espuma, canela).
+function vasoDeCarton(liquido, encima = '') {
+  return svg(`
+    <path d="M14 20 L50 20 L45 60 L19 60 Z" fill="#cfa375"/>
+    <path d="M15.6 33 L48.4 33 L46.4 49 L17.6 49 Z" fill="#a9784a"/>
+    <ellipse cx="32" cy="20" rx="19" ry="8.5" fill="#fff" stroke="#cfd8dc" stroke-width="1.2"/>
+    <ellipse cx="32" cy="20.5" rx="16" ry="6.5" fill="${liquido}"/>
+    ${encima}`);
+}
+
+function americano() {
+  return vasoDeCarton('#3e2417', '<path d="M21 19 q6 -4 13 -3" stroke="#8d6748" stroke-width="1.6" fill="none" stroke-linecap="round"/>');
+}
+
+// Latte: café con leche y un corazón de espuma.
+function latte() {
+  return vasoDeCarton('#b98558', '<path d="M32 25.5 q-9 -4 -7 -7 q3 -3 7 0 q4 -3 7 0 q2 3 -7 7 Z" fill="#fff6e6"/>');
+}
+
+// Capuccino: espuma blanca con canela encima.
+function capuccino() {
+  const canela = [[24, 19], [28, 22], [32, 18], [35, 22], [39, 19], [30, 24], [28, 17], [36, 17]]
+    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.1" fill="#8d4f23"/>`).join('');
+  return vasoDeCarton('#b98558', `<ellipse cx="32" cy="20.5" rx="13" ry="5" fill="#fff3df"/>${canela}`);
+}
+
+// Expresso: tacita chica con plato.
+function expresso() {
+  return svg(`
+    <path d="M27 14 q-3 4 0 8 M34 12 q-3 5 0 10" stroke="#b0bec5" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <ellipse cx="31" cy="53" rx="25" ry="5.5" fill="#eceff1" stroke="#b0bec5" stroke-width="1.5"/>
+    <path d="M43 34 a6 6 0 0 1 0 11" stroke="#b0bec5" stroke-width="3" fill="none"/>
+    <path d="M17 29 h28 l-3 17 q-2 6 -8 6 h-6 q-6 0 -8 -6 Z" fill="#fff" stroke="#b0bec5" stroke-width="1.5"/>
+    <ellipse cx="31" cy="29.5" rx="14" ry="4.5" fill="#3b2116" stroke="#c98a3a" stroke-width="1.6"/>`);
+}
+
+// Latas con marca: colores del cuerpo y la franja, y los de su versión zero.
+const MARCAS_LATA = [
+  { palabras: ['coca', 'cocacola'], lata: ['#e41e2b', '#ffffff'], zero: ['#1a1a1a', '#e41e2b'] },
+  { palabras: ['sprite'], lata: ['#0f8a3c', '#d6e84a'], zero: ['#1a1a1a', '#0f8a3c'] },
+  { palabras: ['fanta'], lata: ['#f57c00', '#1e40af'] },
+  { palabras: ['kem'], lata: ['#ffd600', '#2e7d32'] },
+  { palabras: ['pap'], lata: ['#f5c400', '#ffffff'] },
+  { palabras: ['red bull', 'redbull'], lata: ['#1f3d8f', '#c0c6cf'], delgada: true },
+  { palabras: ['monster'], lata: ['#111111', '#7ed321'], delgada: true },
+];
+
+function lataDeMarca(nombre) {
+  const marca = MARCAS_LATA.find(({ palabras }) => tieneAlguna(nombre, palabras));
+  const esZero = tieneAlguna(nombre, ['zero', 'light', 'sin azucar']);
+  const [cuerpo, franja] = (esZero && marca.zero) || marca.lata;
+  return lata(cuerpo, franja, { delgada: marca.delgada });
+}
+
 // ---------- Genéricos por categoría (cuando el nombre no se reconoce) ----------
 
 function platoConCubiertos() {
@@ -678,21 +846,66 @@ function vasoBebida() {
 }
 
 // Color del jugo según la fruta que aparezca en el nombre.
+// Va en orden: "limonada azul" antes que "limonada" y "manzana verde" antes que "manzana".
 const COLORES_FRUTA = {
+  'limonada azul': '#29b6f6', 'manzana verde': '#8bc34a', granada: '#d81b60', uva: '#8e24aa',
   frambuesa: '#c2185b', frutilla: '#ef3e4a', naranja: '#fb8c00', mango: '#ffb300', pina: '#fdd835',
   maracuya: '#f9a825', limon: '#cddc39', limonada: '#dce775', durazno: '#ffab40', melon: '#aed581',
   sandia: '#ff5252', mora: '#6a1b9a', arandano: '#3949ab', manzana: '#9ccc65', pera: '#d4e157',
   platano: '#fff176', kiwi: '#8bc34a', frutos: '#ad1457',
 };
 
-function jugoSegunFruta(texto) {
+function colorSegunFruta(texto, colorSiNoDice) {
   const fruta = Object.keys(COLORES_FRUTA).find((nombre) => tienePalabra(texto, nombre));
-  return jugo(COLORES_FRUTA[fruta] ?? '#ffa726');
+  return COLORES_FRUTA[fruta] ?? colorSiNoDice;
 }
+
+// Sándwich con las capas de su receta típica, según el nombre.
+function sandwichSegunNombre(texto) {
+  if (tienePalabra(texto, 'luco')) return sandwich(['queso', 'carne']);
+  if (tienePalabra(texto, 'jarpa')) return sandwich(['queso', 'jamon', 'jamon']);
+  if (tienePalabra(texto, 'chacarero')) return sandwich(['mayo', 'porotos', 'tomate', 'carne']);
+  if (tienePalabra(texto, 'italiano')) return sandwich(['mayo', 'palta', 'tomate', 'carne']);
+  return sandwich(['mayo', 'tomate', 'carne']);
+}
+
+// Empanada con el color de su relleno.
+function empanadaSegunNombre(texto) {
+  if (tienePalabra(texto, 'napolitana')) return empanada('#e53935');
+  if (tieneAlguna(texto, ['queso', 'quesos']) && !tieneAlguna(texto, ['mechada', 'pino', 'carne'])) return empanada('#ffd54f');
+  return empanada('#8d5a3b');
+}
+
+function papasSegunTamano(texto) {
+  const [cantidad, escala] = { 1: [4, 0.72], 2: [6, 0.86], 3: [9, 1] }[tamanoEnNombre(texto) ?? 2];
+  return papas(cantidad, escala);
+}
+
+function algodonSegunNombre(texto) {
+  if (tieneAlguna(texto, ['luz', 'luces', 'led'])) return algodonEnVarilla({ luces: true });
+  if (tieneAlguna(texto, ['pote', 'potes', 'vaso', 'balde'])) return algodonEnPote();
+  return algodonEnVarilla();
+}
+
+// ¿Es la versión fría? "Ice latte", "Café helado" → sí. "Helado de café" → no (es un helado).
+function esBebidaFria(texto, bebida) {
+  return new RegExp(`(^|[^a-z])(ice|iced) ?(${bebida})([^a-z]|$)`).test(texto)
+    || new RegExp(`(^|[^a-z])(${bebida})([^a-z].*)?[^a-z](helad[oa]|fri[oa]|con hielo)([^a-z]|$)`).test(texto);
+}
+const esLatteFrio = (texto) => esBebidaFria(texto, 'latte|cafe latte|capuccino|capuchino|cappuccino|mocaccino|moca');
+const esCafeFrio = (texto) => esBebidaFria(texto, 'cafe|coffee|coffe|cofee|americano')
+  || tieneAlguna(texto, ['cold brew', 'frappe', 'frapuccino']);
+const esTeFrio = (texto) => esBebidaFria(texto, 'te|tea');
 
 // Palabras del nombre → dibujo. Va en orden: la primera que calce gana
 // ("mote con huesillo" va antes que cualquier otra cosa con "con").
+// Una regla calza por sus "palabras" o, si no basta con palabras sueltas, por su función "si".
 const PALABRAS_CLAVE = [
+  { si: esLatteFrio, dibujo: (nombre) => latteConHielo({ chantilly: tieneAlguna(nombre, ['chantilly', 'crema']) }) },  // antes que "helado"
+  { si: esCafeFrio, dibujo: cafeConHielo },
+  { si: esTeFrio, dibujo: teConHielo },
+  { palabras: ['algodon', 'algodones'], dibujo: algodonSegunNombre },
+  { palabras: ['pop-corn', 'popcorn', 'pop corn', 'cabritas', 'palomitas'], dibujo: (nombre) => popcorn(tamanoEnNombre(nombre) ?? 2) },
   { palabras: ['mote', 'huesillo'], dibujo: moteConHuesillo },
   { palabras: ['churro', 'churros'], dibujo: (nombre) => churros({ cantidad: cantidadEnNombre(nombre) ?? (tienePalabra(nombre, 'churro') ? 1 : null), manjar: tienePalabra(nombre, 'manjar') }) },
   { palabras: ['waffle', 'waffles', 'gofre'], dibujo: waffle },
@@ -723,16 +936,25 @@ const PALABRAS_CLAVE = [
   { palabras: ['selladito', 'selladitos', 'sellado', 'sellados'], dibujo: selladito },
   { palabras: ['anticucho', 'anticuchos', 'brocheta', 'brochetas'], dibujo: anticucho },
   { palabras: ['choripan', 'chorizo'], dibujo: choripan },
+  { palabras: ['churrasco', 'churrascos', 'lomito', 'lomitos', 'chacarero', 'sandwich', 'barros'], dibujo: sandwichSegunNombre },  // antes que "italiano" (completo)
   { palabras: ['completo', 'completos', 'hot', 'italiano'], dibujo: completo },
   { palabras: ['hamburguesa', 'burger'], dibujo: () => sandwich(['lechuga', 'tomate', 'queso', 'hamburguesa'], { sesamo: true }) },
-  { palabras: ['churrasco', 'lomito', 'chacarero', 'sandwich', 'barros'], dibujo: () => sandwich(['mayo', 'tomate', 'carne']) },
-  { palabras: ['empanada', 'empanadas'], dibujo: () => empanada('#8d5a3b') },
-  { palabras: ['papas', 'papa', 'salchipapas'], dibujo: () => papas(6, 0.86) },
-  { palabras: ['jugo', 'jugos', 'limonada', 'smoothie', 'batido'], dibujo: jugoSegunFruta },
-  { palabras: ['cafe', 'capuccino', 'cortado', 'latte'], dibujo: () => taza('#4e342e') },
+  { palabras: ['empanada', 'empanadas'], dibujo: empanadaSegunNombre },
+  { palabras: ['papas', 'papa', 'salchipapas'], dibujo: papasSegunTamano },
+  { palabras: ['bebida coreana', 'bebidas coreanas', 'boba', 'bubble tea'], dibujo: (nombre) => bebidaConBoba(colorSegunFruta(nombre, '#f48fb1')) },  // antes que "jugo" y "bebida"
+  { palabras: ['granizado', 'granizados', 'granizada', 'slushy'], dibujo: (nombre) => granizado(colorSegunFruta(nombre, '#e53935'), tamanoEnNombre(nombre) ?? 3) },
+  { palabras: ['matcha'], dibujo: matcha },  // antes que "latte" y "te"
+  { palabras: MARCAS_LATA.flatMap((marca) => marca.palabras), dibujo: lataDeMarca },
+  { palabras: ['jugo', 'jugos', 'limonada', 'smoothie', 'batido'], dibujo: (nombre) => jugo(colorSegunFruta(nombre, '#ffa726')) },
+  { palabras: ['expresso', 'espresso', 'expreso', 'ristretto'], dibujo: expresso },
+  { palabras: ['capuccino', 'capuchino', 'cappuccino', 'mocaccino'], dibujo: capuccino },
+  { palabras: ['latte', 'cortado', 'cafe con leche'], dibujo: latte },
+  { palabras: ['americano'], dibujo: americano },
+  { palabras: ['cafe'], dibujo: () => taza('#4e342e') },
   { palabras: ['te', 'infusion', 'agua de hierbas'], dibujo: () => taza('#c27c2c', { bolsita: true }) },
-  { palabras: ['agua'], dibujo: () => botellaAgua('#1565c0', false) },
+  { palabras: ['agua'], dibujo: (nombre) => (tienePalabra(nombre, 'con gas') ? botellaAgua('#00897b', true) : botellaAgua('#1565c0', false)) },
   { palabras: ['bebida', 'gaseosa', 'lata', 'energetica'], dibujo: () => lata('#e41e2b', '#ffffff') },
+  { palabras: ['topping', 'toppings'], dibujo: toppings },  // al final: "Helado con toppings" es un helado
 ];
 
 // Dibujo genérico de cada categoría, para cuando el nombre no dice nada conocido.
@@ -753,6 +975,10 @@ function normalizar(texto) {
 // ¿Aparece la palabra completa? ("te" calza con "Té verde", pero no con "Tomate").
 function tienePalabra(texto, palabra) {
   return new RegExp(`(^|[^a-z])${palabra}([^a-z]|$)`).test(texto);
+}
+
+function tieneAlguna(texto, palabras) {
+  return palabras.some((palabra) => tienePalabra(texto, palabra));
 }
 
 // Ícono de incidente "se cayó": plato inclinado, la comida cayendo y líneas de movimiento.
@@ -776,12 +1002,11 @@ export function iconoSeCayo(tamano = 34) {
     </svg>`;
 }
 
-// Elige el dibujo de un producto: su dibujo propio, uno de la biblioteca según el nombre,
-// o el genérico de su categoría. Devuelve null solo si no calza nada (Caja usa un emoji).
+// Elige el dibujo de un producto: uno de la biblioteca según el nombre o el genérico de su
+// categoría. Devuelve null solo si no calza nada (Caja usa un emoji).
 export function dibujoProducto(producto) {
-  if (DIBUJOS[producto.id]) return DIBUJOS[producto.id]();
   const nombre = normalizar(producto.nombre ?? '');
-  const encontrado = PALABRAS_CLAVE.find(({ palabras }) => palabras.some((palabra) => tienePalabra(nombre, palabra)));
+  const encontrado = PALABRAS_CLAVE.find((regla) => (regla.si ? regla.si(nombre) : tieneAlguna(nombre, regla.palabras)));
   if (encontrado) return encontrado.dibujo(nombre);
   return DIBUJO_DE_CATEGORIA[producto.categoria]?.() ?? null;
 }
