@@ -13,8 +13,9 @@ No usar datos reales de clientes aquí.
 
 ## Provisorio
 
-`catalogo.js`, `negocio.js` y `bodega.js` reemplazan a Menú, Inventario y Ajustes (Simon) mientras no existan.
-Vicente propuso dos campos del insumo que necesita la sugerencia de carga; Simon puede cambiarlos:
+`catalogo.js`, `negocio.js` y `bodega.js` son el punto de partida de Menú, Inventario y Ajustes (Simon): se usan
+hasta que el dueño guarda los suyos. Las pantallas no los leen directo, sino con `leerMenu()`, `leerNegocio()` y
+`leerBodega()` de `js/datos.js`. Dos campos del insumo que necesita la sugerencia de carga:
 
 - `compra`: cómo se compra, p. ej. `{ nombre: 'bolsa de 10', cantidad: 10 }`.
 - `factorRendimiento`: cuánto más llevar por pérdidas normales (1 = nada, 1,10 = +10 %).
