@@ -11,6 +11,8 @@ import {
   empezarNuevoEvento, noAtendidos, agotamientos, incidentes, insumosDelEvento, buscarProducto, escaparHtml,
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
+import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
+import { limpiarEntero } from './calendario-ayudantes.js';
 import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
@@ -86,13 +88,18 @@ function formatoCantidad(cantidad, unidad) {
 
 // ---------- Acciones ----------
 
+// Primer insumo cuyo conteo no se entiende como número (null si están todos bien).
+function campoMalEscrito() {
+  return [...raiz.querySelectorAll('[data-conteo]')].find((campo) => Number.isNaN(leerCantidad(campo.value))) ?? null;
+}
+
 // Lee lo que el cajero escribió en el conteo: { insumoId: { sobrante, destino } }
 function leerConteo() {
   const conteo = {};
   for (const insumoId of insumosClave()) {
     const campo = raiz.querySelector(`[data-conteo="${insumoId}"]`);
     const destino = raiz.querySelector(`[data-destino="${insumoId}"]`).value;
-    conteo[insumoId] = { sobrante: Math.max(0, Number(campo.value) || 0), destino };
+    conteo[insumoId] = { sobrante: leerCantidad(campo.value), destino };
   }
   return conteo;
 }
@@ -100,9 +107,14 @@ function leerConteo() {
 // Mientras se cuenta, muestra al lado la merma operacional de ese insumo.
 function actualizarMerma(insumoId) {
   const consumo = consumoPorVentas(ventas, productos);
-  const sobrante = Math.max(0, Number(raiz.querySelector(`[data-conteo="${insumoId}"]`).value) || 0);
-  const merma = mermaOperacional(stockInicial[insumoId], consumo[insumoId] ?? 0, sobrante);
+  const sobrante = leerCantidad(raiz.querySelector(`[data-conteo="${insumoId}"]`).value);
   const aviso = raiz.querySelector(`[data-merma="${insumoId}"]`);
+  if (Number.isNaN(sobrante)) {
+    aviso.textContent = '✍️ Escribe solo números, ej: 1.500 o 1,5';
+    aviso.className = 'cierre-merma cierre-merma-si';
+    return;
+  }
+  const merma = mermaOperacional(stockInicial[insumoId], consumo[insumoId] ?? 0, sobrante);
   aviso.textContent = textoMerma(merma, stock[insumoId].unidad);
   aviso.className = merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma';
 }
@@ -115,7 +127,7 @@ function textoMerma(merma, unidad) {
 
 function efectivoContado() {
   const campo = raiz.querySelector('#cierre-contado');
-  return campo && campo.value !== '' ? Math.round(Number(campo.value)) : null;
+  return campo && campo.value !== '' ? leerPesos(campo.value) : null;
 }
 
 // Mientras se escribe lo contado, solo se actualiza el aviso (para no perder el cursor).
@@ -137,6 +149,12 @@ function cerrarEvento() {
   const contado = efectivoContado();
   if (contado === null) {
     alert('Primero escribe cuánto efectivo contaste en la caja.');
+    return;
+  }
+  const malEscrito = campoMalEscrito();
+  if (malEscrito) {
+    alert('Revisa lo que contaste: hay una cantidad que no es un número.');
+    malEscrito.focus();
     return;
   }
   const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
@@ -294,7 +312,7 @@ function filaConteo(insumoId) {
         <small class="texto-suave">Debería quedar ${escaparHtml(formatoCantidad(teorico, insumo.unidad))}${dura}</small>
       </div>
       <label class="cierre-conteo-campo">
-        <input type="number" inputmode="decimal" min="0" value="${teorico}" data-conteo="${insumoId}"
+        <input type="text" inputmode="decimal" autocomplete="off" value="${escribirCantidad(teorico)}" data-conteo="${insumoId}"
           aria-label="Sobrante contado de ${escaparHtml(insumo.nombre)}">
         <span>${escaparHtml(insumo.unidad)}</span>
       </label>
@@ -329,7 +347,7 @@ function dibujarCuadratura(resumen) {
       ${tituloPaso(3, 'Cuenta el dinero')}
       ${ecuacionEfectivo(cajaEvento.sencilloInicial, resumen.totales.efectivo, resumen.efectivoEsperado)}
       <label class="cierre-campo">💵 Efectivo contado
-        <input id="cierre-contado" type="number" inputmode="numeric" min="0" step="10" placeholder="Ej: ${resumen.efectivoEsperado}">
+        <input id="cierre-contado" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej: ${resumen.efectivoEsperado}">
       </label>
       <p id="cierre-diferencia" class="cierre-diferencia">Cuenta los billetes y monedas de la caja.</p>
       <button class="boton cierre-rojo" data-accion="cerrar">■ Cerrar evento</button>
@@ -476,7 +494,11 @@ export function mostrar(contenedor) {
     }
   });
   raiz.addEventListener('input', (escritura) => {
-    if (escritura.target.id === 'cierre-contado') actualizarDiferencia();
+    if (escritura.target.id === 'cierre-contado') {
+      const limpio = limpiarEntero(escritura.target.value);  // "30.000" → "30000"
+      if (limpio !== escritura.target.value) escritura.target.value = limpio;
+      actualizarDiferencia();
+    }
     if (escritura.target.dataset.conteo) actualizarMerma(escritura.target.dataset.conteo);
   });
   // Al cambiar el destino, la franja de la fila cambia de color (rojo = se bota, verde = bodega).

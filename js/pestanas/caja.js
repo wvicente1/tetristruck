@@ -24,6 +24,8 @@ import { agruparPorCategoria, esParaHoy, eventosParaCaja, yaTermino } from './ca
 import { textoHorario } from '../logica/eventos.js';
 import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
+import { leerPesos, leerCantidad } from './caja-numeros.js';
+import { limpiarEntero } from './calendario-ayudantes.js';
 
 // ---------- Estado de la pantalla ----------
 
@@ -255,8 +257,7 @@ function iniciarEvento() {
     return;
   }
   limpiarPedido();
-  const campo = raiz.querySelector('#caja-sencillo');
-  cajaEvento.sencilloInicial = Math.max(0, Math.round(Number(campo.value) || 0));
+  cajaEvento.sencilloInicial = leerPesos(raiz.querySelector('#caja-sencillo').value);
   cajaEvento.iniciado = true;
   mensaje = `Evento iniciado con ${formatoPesos(cajaEvento.sencilloInicial)} de sencillo.`;
 }
@@ -646,7 +647,7 @@ function dibujarVuelto(hayPedido) {
       <p class="caja-subtitulo">💵 ¿Con cuánto paga?</p>
       <div class="caja-billetes">${billetes}</div>
       <div class="caja-vuelto-fila">
-        <input id="caja-recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="O escribe el monto"
+        <input id="caja-recibido" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="O escribe el monto"
           value="${recibido || ''}" aria-label="Monto que paga el cliente">
         <button class="boton boton-secundario" data-accion="justo">Justo</button>
         <button class="boton boton-secundario" data-accion="borrar-recibido" aria-label="Borrar el monto que pagó el cliente">↺ Borrar monto</button>
@@ -835,7 +836,7 @@ function dibujarInicio() {
         ${avisoDeFecha()}
         <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
           <span class="texto-suave">Es el dinero para dar vuelto.</span>
-          <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
+          <input id="caja-sencillo" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="Ej: 30000">
         </label>
         <div class="caja-inicio-rapidos">${rapidos}</div>
         <button class="boton caja-inicio-boton" data-accion="iniciar">▶ Iniciar evento</button>
@@ -905,7 +906,7 @@ function buscarMotivo(motivoId) {
 
 function anotarIncidente() {
   const insumoId = raiz.querySelector('#caja-incidente-insumo').value;
-  const cantidad = Number(raiz.querySelector('#caja-incidente-cantidad').value);
+  const cantidad = leerCantidad(raiz.querySelector('#caja-incidente-cantidad').value);
   if (!insumoId || !(cantidad > 0)) {
     avisoFlotante = '💥 Elige el insumo y cuánto se perdió';
     return;
@@ -945,7 +946,7 @@ function dibujarPanelIncidente() {
           <select id="caja-incidente-insumo"><option value="">Elige un insumo…</option>${opciones}</select></label>
         <label>¿Cuánto?
           <span class="caja-incidente-cantidad">
-            <input id="caja-incidente-cantidad" type="number" inputmode="decimal" min="0" step="any" placeholder="Ej: 500">
+            <input id="caja-incidente-cantidad" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 500">
             <span id="caja-incidente-unidad" class="caja-incidente-unidad"></span>
           </span></label>
       </div>
@@ -1009,8 +1010,13 @@ export function mostrar(contenedor) {
   raiz.addEventListener('input', (evento) => {
     const campo = evento.target.dataset.cliente;
     if (campo) cliente[campo] = evento.target.value;
+    // En los campos de pesos quedan solo los números: "30.000" → "30000".
+    if ('pesos' in evento.target.dataset) {
+      const limpio = limpiarEntero(evento.target.value);
+      if (limpio !== evento.target.value) evento.target.value = limpio;
+    }
     if (evento.target.id === 'caja-recibido') {
-      recibido = Math.max(0, Math.round(Number(evento.target.value) || 0));
+      recibido = leerPesos(evento.target.value);
       actualizarVuelto();
     }
   });
