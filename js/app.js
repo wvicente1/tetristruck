@@ -7,7 +7,7 @@
 // - Cada pestaña es un archivo en js/pestanas/ que exporta una función
 //   mostrar(contenedor), que dibuja su contenido dentro de <main id="contenido">.
 // - La barra de abajo muestra 4 pestañas y un botón "Más" con el resto.
-//   En modo operación muestra solo Caja y Cocina.
+//   En modo operación muestra solo Caja y Cocina. El modo se cambia con el botón del encabezado (modo.js).
 
 import * as inicio from './pestanas/inicio.js';
 import * as calendario from './pestanas/calendario.js';
@@ -16,8 +16,10 @@ import * as cocina from './pestanas/cocina.js';
 import * as inventario from './pestanas/inventario.js';
 import * as menu from './pestanas/menu.js';
 import * as reportes from './pestanas/reportes.js';
+import * as contabilidad from './pestanas/contabilidad.js';
 import * as ajustes from './pestanas/ajustes.js';
 import * as cierre from './pestanas/cierre.js';
+import { prepararModo, modoActual } from './modo.js';
 
 // Íconos de la barra: dibujos planos de un solo color (SVG de 24 × 24).
 // Toman el color del texto (currentColor), así la pestaña activa queda naranja o blanca.
@@ -30,13 +32,14 @@ const ICONOS = {
   inventario: '<path d="M3 4h18v4H3zm1 5h16v11H4zm5 2v2h6v-2z"/>',
   menu: '<path d="M4 2h1.5v6h1.25V2h1.5v6H9.5V2H11v7a3 3 0 0 1-2.25 2.9V22h-2.5V11.9A3 3 0 0 1 4 9zm11 0c3 1 5 4 5 9h-2.5v11H15z"/>',
   reportes: '<path d="M3 20h18v2H3zm2-9h3v8H5zm5.5-5h3v13h-3zm5.5 7h3v6h-3z"/>',
+  contabilidad: '<path d="M5 2h14v20l-2.3-1.6L14.3 22 12 20.4 9.7 22l-2.4-1.6L5 22zm3 4v2h8V6zm0 4v2h8v-2zm0 4v2h5v-2z"/>',
   ajustes: '<path d="M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/>'
     + [0, 45, 90, 135, 180, 225, 270, 315]
       .map((grados) => `<rect x="10.5" y="1.5" width="3" height="5" rx=".5" transform="rotate(${grados} 12 12)"/>`)
       .join(''),
 };
 
-// Las 8 pestañas, en orden.
+// Las 9 pestañas, en orden.
 // Para agregar una pestaña: crear su archivo en js/pestanas/, sumarla aquí y dibujar su ícono arriba.
 const PESTANAS = [
   { id: 'inicio', nombre: 'Inicio', modulo: inicio },
@@ -46,6 +49,7 @@ const PESTANAS = [
   { id: 'inventario', nombre: 'Inventario', modulo: inventario },
   { id: 'menu', nombre: 'Menú', modulo: menu },
   { id: 'reportes', nombre: 'Reportes', modulo: reportes },
+  { id: 'contabilidad', nombre: 'Contabilidad', modulo: contabilidad },
   { id: 'ajustes', nombre: 'Ajustes', modulo: ajustes },
 ];
 
@@ -70,20 +74,8 @@ const panelMas = document.getElementById('panel-mas');
 const fondoMas = document.getElementById('fondo-mas');
 const listaMas = document.getElementById('lista-mas');
 
-// ---------- Modo dueño u operación ----------
-
-// "dueno" (todas las pestañas) u "operacion" (solo Caja y Cocina).
-// PROVISORIO: Simon definirá en Ajustes cómo se guarda el modo (ver CLAUDE.md, "Dónde se tocan").
-// Mientras tanto, el modo operación se prueba abriendo la app con ?modo=operacion
-// (ej: http://localhost:8000/?modo=operacion#caja).
-function obtenerModo() {
-  return new URLSearchParams(location.search).get('modo') === 'operacion' ? 'operacion' : 'dueno';
-}
-
-const modo = obtenerModo();
-
 function pantallaInicial() {
-  return modo === 'operacion' ? 'caja' : 'inicio';
+  return modoActual() === 'operacion' ? 'caja' : 'inicio';
 }
 
 // ---------- Barra de pestañas y panel "Más" ----------
@@ -104,7 +96,6 @@ function crearEnlace(pestana) {
 
 // Modo operación: solo Caja y Cocina, sin "Más".
 function crearBarraOperacion() {
-  document.body.classList.add('modo-operacion');
   for (const pestana of PESTANAS.filter((p) => PANTALLAS_OPERACION.includes(p.id))) {
     barra.appendChild(crearEnlace(pestana));
   }
@@ -124,6 +115,16 @@ function crearBarraDueno() {
   botonMas.innerHTML = `${dibujoIcono(ICONO_MAS)}<span>Más</span>`;
   botonMas.addEventListener('click', alternarPanelMas);
   barra.appendChild(botonMas);
+}
+
+// Dibuja la barra del modo actual (al partir y cada vez que cambia el modo).
+function crearBarra() {
+  const enOperacion = modoActual() === 'operacion';
+  barra.innerHTML = '';
+  listaMas.innerHTML = '';
+  document.body.classList.toggle('modo-operacion', enOperacion);
+  if (enOperacion) crearBarraOperacion();
+  else crearBarraDueno();
 }
 
 function abrirPanelMas() {
@@ -163,7 +164,7 @@ function marcarPestanaActiva(id) {
 // devuelve la pantalla inicial del modo.
 function buscarPantalla(id) {
   const todas = [...PESTANAS, ...PANTALLAS_EXTRA];
-  const permitida = modo === 'dueno' || PANTALLAS_OPERACION.includes(id);
+  const permitida = modoActual() === 'dueno' || PANTALLAS_OPERACION.includes(id);
   const pantalla = permitida ? todas.find((p) => p.id === id) : null;
   return pantalla ?? todas.find((p) => p.id === pantallaInicial());
 }
@@ -173,6 +174,9 @@ function mostrarPantallaActual() {
   cerrarPanelMas();
   const id = location.hash.slice(1) || pantallaInicial();
   const pantalla = buscarPantalla(id);
+  // Si se muestra otra pantalla que la pedida (ej.: el modo operación no la permite), la dirección
+  // queda con la que se ve de verdad.
+  if (location.hash !== `#${pantalla.id}`) history.replaceState(history.state, '', `#${pantalla.id}`);
 
   titulo.textContent = pantalla.nombre;
   document.title = `${pantalla.nombre} · TetrisTruck`;
@@ -196,8 +200,11 @@ function mostrarPantallaActual() {
 
 // ---------- Arranque ----------
 
-if (modo === 'operacion') crearBarraOperacion();
-else crearBarraDueno();
+prepararModo(() => {
+  crearBarra();
+  mostrarPantallaActual();
+});
+crearBarra();
 
 fondoMas.addEventListener('click', cerrarPanelMas);
 // Si se toca la pestaña en que ya se está, la dirección no cambia: el panel se cierra igual.
