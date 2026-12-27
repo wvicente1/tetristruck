@@ -23,7 +23,9 @@ import { guardarAvance, recuperarEvento } from './evento-guardado.js';
 import {
   sonar, vibrar, animar, destello, confeti, estaEnSilencio, alternarSilencio, detenerAmbiente, ESTILOS_EFECTOS,
 } from './caja-efectos.js';
-import { ventas, productos, evento, cajaEvento, escaparHtml, linkAvisarListo, buscarProducto } from './evento-en-curso.js';
+import {
+  ventas, productos, evento, cajaEvento, escaparHtml, linkAvisarListo, buscarProducto, tarjetaSinDatosDelEvento,
+} from './evento-en-curso.js';
 import {
   pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho, retiraManana,
 } from './cocina-calculos.js';
@@ -40,6 +42,7 @@ const CLAVE_CANTAR = 'tetristruck-cantar-pedidos';
 let raiz = null;
 let reloj = null;           // cada 1 s: actualiza la hora y revisa si algo cambió
 let firmaDibujada = '';     // resumen de lo que está dibujado, para no redibujar si nada cambió
+let falloLectura = false;   // no se pudo leer el evento: se avisa, en vez de decir que no hay evento
 let despachando = false;    // mientras la comanda "sale volando" no se redibuja
 let cantarActivo = localStorage.getItem(CLAVE_CANTAR) === '1';
 let sonidoActivado = false;  // alguien ya tocó la pantalla en Cocina (ver dibujarAvisoSonido)
@@ -503,6 +506,10 @@ function dibujarAvisoSonido() {
 
 function dibujar() {
   firmaDibujada = firmaActual();
+  if (falloLectura && !cajaEvento.iniciado) {
+    raiz.innerHTML = tarjetaSinDatosDelEvento();
+    return;
+  }
   if (!cajaEvento.iniciado || cajaEvento.cerrado) {
     raiz.innerHTML = `
       ${dibujarAvisoSonido()}
@@ -533,6 +540,10 @@ function alHacerClic(clic) {
   const boton = clic.target.closest('button[data-accion]');
   if (!boton) return;
   const { accion, id } = boton.dataset;
+  if (accion === 'reintentar') {
+    abrirCocina();
+    return;
+  }
   if (accion === 'activar-sonido') {
     sonar('pedido');  // prueba: así sonará un pedido nuevo
     vibrar([60, 60, 60]);
@@ -633,13 +644,25 @@ export function mostrar(contenedor) {
   raiz.className = 'cocina';
   raiz.addEventListener('click', alHacerClic);
   contenedor.appendChild(raiz);
+  falloLectura = false;
   empezarAMirar();
-  // Si la página se recargó a mitad del evento, se recupera la cola guardada.
-  recuperarEvento()
-    .then((recuperado) => { if (recuperado) empezarAMirar(); })
-    .catch((error) => console.error('No se pudo recuperar el evento:', error));
+  abrirCocina();
   clearInterval(reloj);
   reloj = setInterval(alPasarUnSegundo, 1000);
+}
+
+// Si la página se recargó a mitad del evento, se recupera la cola guardada.
+async function abrirCocina() {
+  try {
+    const recuperado = await recuperarEvento();
+    if (!recuperado && !falloLectura) return;  // nada nuevo que mostrar
+    falloLectura = false;
+    empezarAMirar();
+  } catch (error) {
+    console.error('No se pudo recuperar el evento:', error);
+    falloLectura = true;
+    dibujar();
+  }
 }
 
 function empezarAMirar() {

@@ -108,6 +108,18 @@ export function escaparHtml(texto) {
   return String(texto).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Aviso de Caja, Cocina y Cierre cuando no se pudo leer el evento o el Menú (ej: con la cuenta del
+// dueño y sin internet). Sin él parecería que no hay un evento en curso.
+// Cada pantalla vuelve a leer cuando se toca el botón "reintentar".
+export function tarjetaSinDatosDelEvento() {
+  return `
+    <section class="tarjeta error-pantalla" role="alert">
+      <h2>No se pudo abrir el evento</h2>
+      <p>No se pudieron leer los datos. No se borró nada. Revisa si hay internet y vuelve a intentarlo.</p>
+      <button class="boton" type="button" data-accion="reintentar">Reintentar</button>
+    </section>`;
+}
+
 // Demanda que no se pudo atender (la usa Vicente para corregir la sugerencia de carga):
 // - noAtendidos: cada vez que se tocó un producto agotado: { eventoId, productoId, hora }
 // - agotamientos: a qué hora se agotó cada producto: { productoId: hora }

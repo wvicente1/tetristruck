@@ -18,7 +18,7 @@ import {
   stock, productos, evento, cargarMenu, buscarInsumo, hayCarga, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
   noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, buscarProducto, usarEvento,
   empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
-  unidadesQueAlcanzan, cierres,
+  unidadesQueAlcanzan, cierres, tarjetaSinDatosDelEvento,
 } from './evento-en-curso.js';
 import { agruparPorCategoria, esParaHoy, estiloDeCategoria, eventosParaCaja, yaTermino } from './caja-evento.js';
 import {
@@ -340,6 +340,10 @@ function alHacerClic(clic) {
   if (!boton) return;
 
   const { accion, id } = boton.dataset;
+  if (accion === 'reintentar') {
+    abrirCaja();
+    return;
+  }
   if (accion === 'deco') {  // decoración: solo suena y se mueve
     jugar(boton);
     return;
@@ -1107,7 +1111,7 @@ async function abrirCaja() {
     dibujar();
   } catch (error) {
     console.error('Error al abrir la Caja:', error);
-    raiz.innerHTML = '<section class="tarjeta"><h2>No se pudo abrir el evento</h2><p>Vuelve a entrar a Caja para intentarlo de nuevo.</p></section>';
+    raiz.innerHTML = tarjetaSinDatosDelEvento();
   }
 }
 

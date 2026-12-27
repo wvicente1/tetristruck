@@ -9,6 +9,7 @@
 import {
   ventas, cajaEvento, evento, productos, stock, stockInicial, insumos, MEDIOS_PAGO, formatoPesos,
   empezarNuevoEvento, noAtendidos, agotamientos, incidentes, buscarInsumo, hayCarga, buscarProducto, escaparHtml,
+  tarjetaSinDatosDelEvento,
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
 import { dibujarHielera, jugar, ESTILOS_DECORACION } from './caja-decoracion.js';
@@ -539,6 +540,7 @@ export function mostrar(contenedor) {
     const decoracion = clic.target.closest('[data-accion="deco"]');
     if (decoracion) jugar(decoracion);
     if (clic.target.closest('[data-accion="cerrar"]')) cerrarEvento();
+    if (clic.target.closest('[data-accion="reintentar"]')) abrirCierre();
     if (clic.target.closest('[data-accion="nuevo"]')) {
       empezarNuevoEvento();
       location.hash = '#caja';  // la Caja pide el sencillo del evento nuevo
@@ -570,6 +572,10 @@ async function abrirCierre() {
     if (!await recuperarEvento()) await actualizarCarga();
   } catch (error) {
     console.error('No se pudo recuperar el evento:', error);
+    if (!cajaEvento.iniciado) {
+      raiz.innerHTML = tarjetaSinDatosDelEvento();
+      return;
+    }
   }
   dibujar();
 }
