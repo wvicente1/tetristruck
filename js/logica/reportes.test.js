@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   eventosDelTipo, resumenDeEventos, productosQueSeAgotan, mermasPorInsumo, factorDesdeMerma,
-  sugerirFactores, detalleDeProductos, totalDeCompras,
+  sugerirFactores, detalleDeProductos, totalDeCompras, productosAgotados,
 } from './reportes.js';
 import { insumos } from '../../datos-simulados/catalogo.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
@@ -151,4 +151,19 @@ test('cada evento simulado trae lo que se llevó y lo que se compró', () => {
     assert.ok(filas.every((fila) => fila.llevo !== null && fila.vendio <= fila.llevo), registroSimulado.evento.id);
     assert.ok(totalDeCompras(registroSimulado.evento.compras).pagado > 0, registroSimulado.evento.id);
   }
+});
+
+test('un producto que no se llevó no cuenta como agotado', () => {
+  const conCarga = {
+    evento: {
+      productos: [{ productoId: 'completo-italiano' }, { productoId: 'papas-chicas' }],
+      carga: { productos: [{ productoId: 'completo-italiano', elegido: 5 }, { productoId: 'papas-chicas', elegido: 0 }] },
+    },
+    ventas: [],
+    // Caja marca los dos, porque ninguno tiene stock.
+    agotamientos: [{ productoId: 'completo-italiano', hora: 'x' }, { productoId: 'papas-chicas', hora: 'x' }],
+  };
+  assert.deepEqual(productosAgotados(conCarga), ['completo-italiano']);
+  assert.deepEqual(productosQueSeAgotan([conCarga]), [{ productoId: 'completo-italiano', ofrecido: 1, agotado: 1 }]);
+  assert.equal(detalleDeProductos(conCarga)[1].agotadoA, null);
 });

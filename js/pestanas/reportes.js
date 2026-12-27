@@ -6,14 +6,17 @@
 // evento del historial se ve su detalle: productos (llevó, vendió, sobró), compras y mermas.
 // Los cálculos están en js/logica/reportes.js.
 //
-// PROVISORIO: los resultados usan los 15 eventos simulados de datos-simulados/eventos-pasados.js.
-// El historial suma también los eventos del Calendario que ya pasaron (con su carga y compras),
-// pero sin ventas ni cierre: esos llegarán cuando el Cierre de Matias los guarde con js/datos.js.
+// Los resultados usan los eventos cerrados en Caja (Matias) y los 15 simulados de
+// datos-simulados/eventos-pasados.js, marcados como "Ejemplo" (ver js/logica/historial.js).
+// El historial muestra además los eventos que ya pasaron y nunca se cerraron: no cuentan en los
+// promedios, porque no se sabe cuánto vendieron.
 
 import {
   eventosDelTipo, resumenDeEventos, productosQueSeAgotan, sugerirFactores, detalleDeProductos, totalDeCompras,
+  productosAgotados,
   UMBRAL_MERMA, MINIMO_EVENTOS_FACTOR,
 } from '../logica/reportes.js';
+import { registroDesdeEvento, historialParaAprender, contarOrigen } from '../logica/historial.js';
 import { leerEventos, leerMenu, leerNegocio } from '../datos.js';
 import { duracionEnHoras, fechaComoTexto, nombresDeTipos, separarPorFecha, textoHorario } from '../logica/eventos.js';
 import * as catalogo from '../../datos-simulados/catalogo.js';
@@ -27,7 +30,8 @@ let raiz = null;
 let menu = { productos: [], insumos: [] };  // del Menú y el Inventario
 let negocio = { tiposEvento: [] };          // de Ajustes
 let tipoElegido = '';           // "" = todos los tipos
-let guardadosPasados = [];      // eventos del Calendario que ya pasaron (todavía sin cierre)
+let aprendidos = [];            // registros cerrados con ventas y los simulados: de ellos salen los promedios
+let sinDatos = [];              // registros sin cierre o sin ventas: solo se ven en el historial
 
 // Un producto o insumo por su id, para mostrar su nombre. Si el dueño lo borró, se busca en el
 // catálogo de los eventos simulados; si tampoco está, se muestra su id.
@@ -54,7 +58,7 @@ function textoFactor(factor) {
 // ---------- Partes de la pantalla ----------
 
 function dibujarFiltro() {
-  const eventos = [...eventosPasados, ...guardadosPasados].map(({ evento }) => evento);
+  const eventos = [...aprendidos, ...sinDatos].map(({ evento }) => evento);
   const tipos = ['', ...nombresDeTipos(negocio, eventos)];
   return tipos.map((tipo) => `
     <label class="rep-opcion">
@@ -152,6 +156,7 @@ function horaCorta(iso) {
 function dibujarDetalleProductos(registro) {
   const filas = detalleDeProductos(registro).map((fila) => {
     const notas = [];
+    if (fila.llevo === 0) notas.push('No se llevó');
     if (fila.agotadoA) notas.push(`Se agotó a las ${horaCorta(fila.agotadoA)}`);
     if (fila.noAtendidos) notas.push(`${fila.noAtendidos} sin atender`);
     // El nombre de la columna va oculto: solo lo lee el lector de pantalla.
@@ -211,11 +216,14 @@ function dibujarDetalleMermas(cierre) {
 }
 
 function dibujarEvento(registro) {
-  const { evento, cierre, agotamientos = [] } = registro;
+  const { evento, cierre } = registro;
   const { dia, mes } = partesDeFecha(evento.fecha);
-  let resumen = '<small class="texto-suave">Sin cierre todavía: no hay ventas anotadas.</small>';
+  const sinCierre = evento.estado === 'en-curso'
+    ? 'Sin cerrar: ciérralo en Caja para que cuente aquí.'
+    : 'No se atendió en Caja: no hay ventas anotadas.';
+  let resumen = `<small class="texto-suave">${sinCierre}</small>`;
   if (cierre) {
-    const agotados = new Set(agotamientos.map(({ productoId }) => productoId)).size;
+    const agotados = productosAgotados(registro).length;
     const porHora = cierre.totalVendido / duracionEnHoras(evento);
     resumen = `
       <small class="texto-suave">Asistencia ${evento.asistencia} · ${formatoPesos(porHora)} por hora
@@ -229,6 +237,7 @@ function dibujarEvento(registro) {
           <span class="rep-evento-fecha">${dia} ${mes}</span>
           <span class="rep-evento-info">
             <strong>${escaparHtml(evento.tipo)}</strong> · ${escaparHtml(evento.lugar)}
+            ${registro.ejemplo ? '<span class="rep-ejemplo">Ejemplo</span>' : ''}
             ${resumen}
           </span>
           <span class="rep-evento-total">${cierre ? formatoPesos(cierre.totalVendido) : '—'}</span>
@@ -243,16 +252,22 @@ function dibujarEvento(registro) {
     </li>`;
 }
 
+// "Cuenta 2 eventos tuyos y 15 de ejemplo."
+function textoOrigen() {
+  const { reales, deEjemplo } = contarOrigen(aprendidos);
+  const ejemplo = `<strong>${deEjemplo} de ejemplo</strong> (inventados, de octubre a diciembre de 2026)`;
+  if (reales === 0) return `Todavía no cierras eventos en Caja: por ahora se usan ${ejemplo}.`;
+  return `Cuenta <strong>${reales} ${reales === 1 ? 'evento tuyo' : 'eventos tuyos'}</strong> y ${ejemplo}.`;
+}
+
 function dibujar() {
-  const registros = eventosDelTipo(eventosPasados, tipoElegido);
-  // El historial también muestra los eventos del Calendario que ya pasaron (sin cierre todavía).
-  const historial = eventosDelTipo([...eventosPasados, ...guardadosPasados], tipoElegido);
+  const registros = eventosDelTipo(aprendidos, tipoElegido);
+  const historial = eventosDelTipo([...aprendidos, ...sinDatos], tipoElegido);
   const titulo = tipoElegido ? escaparHtml(tipoElegido) : 'todos los eventos';
   raiz.innerHTML = `
     <section class="tarjeta">
       <h2>Aprender de tus eventos</h2>
-      <p class="texto-suave">Lo que se aprende de los eventos cerrados.
-        <strong>Datos simulados:</strong> 15 eventos inventados de octubre a diciembre de 2026.</p>
+      <p class="texto-suave">Lo que se aprende de los eventos cerrados. ${textoOrigen()}</p>
       <fieldset class="rep-filtro">
         <legend>Tipo de evento</legend>
         ${dibujarFiltro()}
@@ -285,10 +300,12 @@ function alCambiar(evento) {
   raiz.querySelector(`input[name="rep-tipo"][value="${CSS.escape(tipoElegido)}"]`)?.focus();
 }
 
-// Eventos del Calendario cuya fecha ya pasó, con el mismo formato que los simulados.
-async function leerGuardadosPasados() {
-  const { pasados } = separarPorFecha(await leerEventos(), fechaComoTexto());
-  return pasados.map((evento) => ({ evento, ventas: null, cierre: null, agotamientos: [], noAtendidos: [] }));
+// Separa los eventos guardados en los que enseñan algo (junto a los simulados) y los que no.
+function prepararHistorial(eventos) {
+  aprendidos = historialParaAprender(eventos, eventosPasados);
+  const queEnsenan = new Set(aprendidos.map(({ evento }) => evento.id));
+  sinDatos = separarPorFecha(eventos, fechaComoTexto()).pasados
+    .filter(({ id }) => !queEnsenan.has(id)).map(registroDesdeEvento);
 }
 
 export async function mostrar(contenedor) {
@@ -298,10 +315,12 @@ export async function mostrar(contenedor) {
   raiz.addEventListener('change', alCambiar);
   contenedor.appendChild(raiz);
   try {
-    [menu, negocio, guardadosPasados] = await Promise.all([leerMenu(), leerNegocio(), leerGuardadosPasados()]);
+    let eventos;
+    [menu, negocio, eventos] = await Promise.all([leerMenu(), leerNegocio(), leerEventos()]);
+    prepararHistorial(eventos);
   } catch (error) {
     console.error('Reportes: no se pudieron leer los eventos guardados:', error);
-    guardadosPasados = [];
+    prepararHistorial([]);
   }
   dibujar();
 }
@@ -392,5 +411,9 @@ const ESTILOS = `
   .rep-evento-fecha { color: var(--color-texto-suave); }
   .rep-evento-info { min-width: 0; overflow-wrap: anywhere; }
   .rep-evento-info small { display: block; }
+  .rep-ejemplo {
+    display: inline-block; padding: 0 8px; border-radius: 10px; font-size: 0.75rem; font-weight: 600;
+    background: var(--color-principal-suave); color: var(--color-principal-oscuro);
+  }
   .rep-evento-total { font-weight: 700; }
 `;
