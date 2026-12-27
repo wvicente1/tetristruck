@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fechaDeRetiro, horaEntradaCola, pedidosEnCola, pedidosProgramados } from './cocina-calculos.js';
+import { retiraManana, fechaDeRetiro, horaEntradaCola, pedidosEnCola, pedidosProgramados } from './cocina-calculos.js';
 
 const productos = [{ id: 'completo', minutosPreparacion: 8 }];
 
@@ -22,6 +22,9 @@ test('retiro el mismo día: entra a la cola 13 minutos antes (8 de preparación 
 test('retiro después de medianoche: es del día siguiente', () => {
   const venta = pedido(23, 30, '00:15');
   assert.deepEqual(fechaDeRetiro(venta), new Date(2027, 0, 1, 0, 15));
+  assert.equal(retiraManana(venta), true);
+  assert.equal(retiraManana(pedido(12, 0, '13:30')), false);
+  assert.equal(retiraManana(pedido(12, 0, null)), false);
   assert.deepEqual(horaEntradaCola(venta, productos), new Date(2027, 0, 1, 0, 2));
 });
 

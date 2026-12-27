@@ -2,7 +2,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agruparPorCategoria, esParaHoy, eventosParaCaja, yaTermino } from './caja-evento.js';
+import {
+  agruparPorCategoria, ambienteDelTipo, esParaHoy, estiloDeCategoria, eventosParaCaja, momentoDelDia,
+  tiempoDelEvento, yaTermino,
+} from './caja-evento.js';
 
 const feria = { id: 'feria', fecha: '2026-12-31', horaInicio: '12:00', horaFin: '18:00', estado: 'planificado' };
 const fiesta = { id: 'fiesta', fecha: '2026-12-31', horaInicio: '22:00', horaFin: '02:00', estado: 'planificado' };
@@ -47,4 +50,23 @@ test('agrupa solo las categorías que se venden, con las del dueño al final', (
   assert.deepEqual(nombres(agruparPorCategoria(lista('coca'), buscar, orden)), ['Bebidas']);
   assert.deepEqual(nombres(agruparPorCategoria(lista('pizza', 'raro', 'coca', 'completo'), buscar, orden)),
     ['Comida', 'Bebidas', 'Pizzas', 'Otros']);
+});
+
+test('avance y texto del tiempo, también cruzando la medianoche', () => {
+  assert.deepEqual(tiempoDelEvento(feria, el31(9, 30)), { avance: 0, texto: 'Empieza en 2 h 30 min' });
+  assert.deepEqual(tiempoDelEvento(fiesta, el1(0)), { avance: 0.5, texto: 'Termina en 2 h' });
+  assert.deepEqual(tiempoDelEvento(fiesta, el1(3)), { avance: 1, texto: 'Ya es hora de cerrar' });
+  assert.equal(tiempoDelEvento(enero, el31(12)).texto, 'Empieza en 10 días');
+});
+
+test('la escena sale de la hora y del tipo de evento', () => {
+  assert.deepEqual(['12:00', '18:30', '22:00', '03:00'].map(momentoDelDia), ['dia', 'tarde', 'noche', 'noche']);
+  assert.deepEqual(['Feria', 'Concierto', 'Evento privado', 'Graduación', 'Oficina', undefined].map(ambienteDelTipo),
+    ['feria', 'concierto', 'fiesta', 'fiesta', 'paseo', 'paseo']);
+});
+
+test('una categoría inventada tiene emoji y colores fijos', () => {
+  assert.equal(estiloDeCategoria('Pizzas').emoji, '🍕');
+  assert.equal(estiloDeCategoria('Cafés').emoji, '☕');
+  assert.deepEqual(estiloDeCategoria('Cosas raras'), estiloDeCategoria('Cosas raras'));
 });
