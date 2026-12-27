@@ -25,12 +25,12 @@ import { textoHorario } from '../logica/eventos.js';
 import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
 import { leerPesos, leerCantidad } from './caja-numeros.js';
+import { guardarAvance, recuperarEvento } from './evento-guardado.js';
 import { limpiarEntero } from './calendario-ayudantes.js';
 
 // ---------- Estado de la pantalla ----------
 
 let pedido = {};                   // pedido actual: { productoId: cantidad }
-const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
 let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
@@ -95,9 +95,10 @@ function horaCorta(fechaIso) {
 
 // El medio más usado queda destacado (si hay empate, gana el primero: efectivo).
 function medioMasUsado() {
+  const usos = (medio) => ventas.filter((venta) => venta.medioPago === medio).length;
   let elegido = 'efectivo';
   for (const medio of Object.keys(MEDIOS_PAGO)) {
-    if (usosMedioPago[medio] > usosMedioPago[elegido]) elegido = medio;
+    if (usos(medio) > usos(elegido)) elegido = medio;
   }
   return elegido;
 }
@@ -161,7 +162,6 @@ function cobrar(medio) {
     listo: null,  // Cocina pone la hora cuando lo termina
   };
   ventas.push(venta);
-  if (!porPagar) usosMedioPago[medio] += 1;
 
   const quien = ` · ${escaparHtml(venta.nombre)}`;
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
@@ -186,7 +186,6 @@ function cobrar(medio) {
   medioElegido = null;
   canal = 'ventanilla';
   cliente = { nombre: '', telefono: '', retiro: '' };
-  console.log('Venta guardada (en memoria):', venta);
 }
 
 // ---------- WhatsApp (sin API: solo abre el chat con el mensaje escrito) ----------
@@ -215,13 +214,17 @@ function pagarPedido(indice, medio) {
   venta.pagado = true;
   venta.verificada = medio !== 'transferencia';
   venta.horaPago = new Date().toISOString();
-  usosMedioPago[medio] += 1;
   mensaje = `✅ Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
 }
 
 // Busca en el Calendario los eventos que se pueden abrir y propone el que corresponde ahora.
 // Si el cajero ya había elegido otro, se respeta (con sus datos al día).
 async function prepararInicio() {
+  // Si la página se recargó a mitad del evento, se sigue donde se quedó.
+  if (await recuperarEvento()) {
+    mensaje = `Seguimos con el evento: ${ventas.length} ${ventas.length === 1 ? 'pedido guardado' : 'pedidos guardados'}.`;
+    return;
+  }
   const eventos = await leerEventos();
   if (cajaEvento.iniciado) return;  // se inició mientras se leía
   eventosDisponibles = eventosParaCaja(eventos, cierres.map((cierre) => cierre.eventoId));
@@ -246,7 +249,6 @@ function limpiarPedido() {
   panelIncidente = false;
   mensajeIncidente = '';
   mensajeCocina = '';
-  for (const medio of Object.keys(usosMedioPago)) usosMedioPago[medio] = 0;
 }
 
 // El sencillo se escribe en pesos; si queda vacío se parte con $0.
@@ -398,6 +400,18 @@ function alHacerClic(clic) {
   dibujar();
   mostrarAvisoFlotante();
   aplicarEfectos(accion, id, antes);
+  if (ACCIONES_QUE_GUARDAN.includes(accion)) guardarYAvisar();
+}
+
+// Lo que cambia ventas, incidentes o la caja se guarda al tiro. Armar el pedido no se guarda.
+const ACCIONES_QUE_GUARDAN = [
+  'iniciar', 'cobrar', 'pagar', 'verificar', 'anular', 'no-vino', 'cocina-listo', 'no-atendido', 'anotar-incidente',
+];
+
+async function guardarYAvisar() {
+  if (await guardarAvance()) return;
+  avisoFlotante = '⚠️ No se pudo guardar en este celular. No cierres ni recargues la app.';
+  mostrarAvisoFlotante();
 }
 
 // ---------- Efectos: sonido, vibración y animación según lo que se tocó ----------

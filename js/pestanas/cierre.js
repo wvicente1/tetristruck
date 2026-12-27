@@ -12,6 +12,7 @@ import {
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
 import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
+import { guardarCierre, recuperarEvento } from './evento-guardado.js';
 import { limpiarEntero } from './calendario-ayudantes.js';
 import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
@@ -145,7 +146,10 @@ function actualizarDiferencia() {
   aviso.textContent = texto;
 }
 
-function cerrarEvento() {
+let cerrando = false;  // evita cerrar dos veces si se toca el botón dos veces seguidas
+
+async function cerrarEvento() {
+  if (cerrando) return;
   const contado = efectivoContado();
   if (contado === null) {
     alert('Primero escribe cuánto efectivo contaste en la caja.');
@@ -173,17 +177,11 @@ function cerrarEvento() {
   const costoVendido = costoDeLoVendido(consumo, stock);
   const { costoMermas, ganancia } = gananciaDelEvento(resumen.totalVendido, costoVendido, mermas);
 
-  // Lo que sirve para el próximo evento vuelve a bodega (función de Simon).
-  const vuelveABodega = [];
-  for (const [insumoId, { sobrante, destino }] of Object.entries(conteo)) {
-    if (destino === 'proximo' && sobrante > 0) {
-      agregarStock(insumoId, sobrante);
-      vuelveABodega.push({ insumoId, cantidad: sobrante });
-    }
-  }
+  const vuelveABodega = Object.entries(conteo)
+    .filter(([, { sobrante, destino }]) => destino === 'proximo' && sobrante > 0)
+    .map(([insumoId, { sobrante }]) => ({ insumoId, cantidad: sobrante }));
 
-  cajaEvento.cerrado = true;
-  cajaEvento.cierre = {
+  const cierre = {
     eventoId: evento.id,
     hora: new Date().toISOString(),
     sencilloInicial: cajaEvento.sencilloInicial,
@@ -202,7 +200,20 @@ function cerrarEvento() {
     agotamientos: { ...agotamientos },
     incidentes: incidentes.filter((i) => i.eventoId === evento.id),
   };
-  console.log('Cierre guardado (en memoria):', cajaEvento.cierre);
+  // Primero se guarda el cierre y después se devuelve a bodega: si guardar falla, no cambia nada
+  // y se puede intentar de nuevo sin sumar dos veces lo que sobró.
+  cerrando = true;
+  try {
+    await guardarCierre(cierre);
+  } catch (error) {
+    console.error('No se pudo guardar el cierre:', error);
+    alert('No se pudo guardar el cierre en este celular. El evento sigue abierto: inténtalo de nuevo.');
+    return;
+  } finally {
+    cerrando = false;
+  }
+  Object.assign(cajaEvento, { cerrado: true, cierre });
+  for (const { insumoId, cantidad } of vuelveABodega) agregarStock(insumoId, cantidad);
   dibujar();
   celebrarCierre();
 }
@@ -510,6 +521,16 @@ export function mostrar(contenedor) {
     fila.classList.add(`cierre-destino-${destino}`);
   });
   contenedor.appendChild(raiz);
+  abrirCierre();
+}
+
+// Si la página se recargó a mitad del evento, primero se recupera lo guardado.
+async function abrirCierre() {
+  try {
+    await recuperarEvento();
+  } catch (error) {
+    console.error('No se pudo recuperar el evento:', error);
+  }
   dibujar();
 }
 

@@ -1,7 +1,7 @@
 // Evento en curso: el evento del Calendario que se está atendiendo y lo que pasa durante él.
 // Responsable: Persona 3 (Matias). Lo usan Caja, Cocina y Cierre.
 //
-// Firebase todavía no está conectado: todo vive en memoria y se pierde al recargar.
+// Aquí vive en memoria; evento-guardado.js lo guarda y lo recupera si se recarga la página.
 // El evento (productos y precios) ya viene del Calendario; ver usarEvento().
 // Los productos con su receta y el stock del camión todavía son de prueba: se reemplazan por
 // los de Simon (Menú e Inventario) cuando estén en main.
@@ -267,6 +267,21 @@ export function descontarPorReceta(producto, cantidad) {
 export function devolverPorReceta(producto, cantidad) {
   for (const insumo of producto.insumos) {
     if (stock[insumo.insumoId]) stock[insumo.insumoId].cantidad += insumo.cantidad * cantidad;
+  }
+}
+
+// Calcula de nuevo lo que queda en el camión: lo cargado − lo vendido − los incidentes.
+// Se usa al recuperar un evento después de recargar la página.
+export function recalcularStock() {
+  for (const [insumoId, cantidad] of Object.entries(stockInicial)) stock[insumoId].cantidad = cantidad;
+  for (const venta of ventas) {
+    // "No vino": el pedido quedó sin pagar y sus insumos volvieron al camión.
+    // "No llegó" (transferencia) sí descuenta: el cliente se llevó la comida.
+    if (venta.anulada && !venta.pagado) continue;
+    for (const item of venta.items) descontarPorReceta(buscarProducto(item.productoId), item.cantidad);
+  }
+  for (const { insumoId, cantidad } of incidentes) {
+    if (stock[insumoId]) stock[insumoId].cantidad = Math.max(0, stock[insumoId].cantidad - cantidad);
   }
 }
 

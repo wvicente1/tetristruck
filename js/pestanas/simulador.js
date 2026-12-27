@@ -9,6 +9,7 @@ import {
   buscarProducto, evento, ventas, cajaEvento, noAtendidos, MEDIOS_PAGO,
   descontarPorReceta, registrarAgotamientos, unidadesQueAlcanzan,
 } from './evento-en-curso.js';
+import { guardarAvance } from './evento-guardado.js';
 
 // Velocidades: cada cuántos segundos llega un cliente (más o menos).
 export const VELOCIDADES = {
@@ -99,7 +100,10 @@ export function simularUnPedido() {
   if (!cajaEvento.iniciado || cajaEvento.cerrado) return null;
   const items = armarItems();
   registrarAgotamientos();
-  if (items.length === 0) return null;  // todo lo que pidió estaba agotado
+  if (items.length === 0) {  // todo lo que pidió estaba agotado
+    guardarAvance();
+    return null;
+  }
 
   const esWhatsApp = probabilidad(30);
   const porPagar = esWhatsApp && probabilidad(50);
@@ -121,6 +125,7 @@ export function simularUnPedido() {
     listo: null,
   };
   ventas.push(venta);
+  guardarAvance();
   console.log(`Pedido simulado #${venta.numero} (${MEDIOS_PAGO[medio] ?? 'por pagar'}):`, venta);
   return venta;
 }

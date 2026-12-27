@@ -18,6 +18,7 @@
 // Un pedido está listo cuando tiene "listo" con la hora en que se terminó.
 
 import { dibujoProducto } from './caja-dibujos.js';
+import { guardarAvance, recuperarEvento } from './evento-guardado.js';
 import {
   sonar, vibrar, animar, destello, confeti, estaEnSilencio, alternarSilencio, detenerAmbiente, ESTILOS_EFECTOS,
 } from './caja-efectos.js';
@@ -90,10 +91,12 @@ function firmaActual() {
 
 function marcarListo(indice) {
   ventas[indice].listo = new Date().toISOString();
+  guardarAvance();
 }
 
 function volverALaCola(indice) {
   ventas[indice].listo = null;
+  guardarAvance();
 }
 
 // "Canta" el pedido en voz alta, como en la ventanilla: "¡Pedido 12, Camila!".
@@ -627,6 +630,16 @@ export function mostrar(contenedor) {
   raiz.className = 'cocina';
   raiz.addEventListener('click', alHacerClic);
   contenedor.appendChild(raiz);
+  empezarAMirar();
+  // Si la página se recargó a mitad del evento, se recupera la cola guardada.
+  recuperarEvento()
+    .then((recuperado) => { if (recuperado) empezarAMirar(); })
+    .catch((error) => console.error('No se pudo recuperar el evento:', error));
+  clearInterval(reloj);
+  reloj = setInterval(alPasarUnSegundo, 1000);
+}
+
+function empezarAMirar() {
   olvidarEventoAnterior();
   marcarColaComoVista();  // lo que llegó mientras no se miraba Cocina no suena al entrar
   // Los atrasos que ya existían al entrar no vuelven a sonar.
@@ -634,8 +647,6 @@ export function mostrar(contenedor) {
     if (minutosDesde(entrada) >= MINUTOS_MUY_ATRASADO) avisadosAtraso.add(venta.numero);
   }
   dibujar();
-  clearInterval(reloj);
-  reloj = setInterval(alPasarUnSegundo, 1000);
 }
 
 // Estilos solo de Cocina (para no tocar css/estilos.css, que es compartido).
