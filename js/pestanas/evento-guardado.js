@@ -78,6 +78,12 @@ export function guardarCierre(cierre) {
 
 // ---------- Recuperar ----------
 
+// Un evento que quedó abierto con una versión anterior de la app no trae ids. Se le ponen según el
+// lugar en la lista (no al azar): así dos celulares le dan el mismo id a la misma venta.
+export function conIds(lista, prefijo) {
+  return lista.map((dato, indice) => (dato.id ? dato : { ...dato, id: `${prefijo}-antiguo-${indice + 1}` }));
+}
+
 // Al abrir la app: si quedó un evento en curso, lo deja como estaba. Devuelve true si recuperó uno.
 export async function recuperarEvento() {
   if (cajaEvento.iniciado) return false;
@@ -87,9 +93,9 @@ export async function recuperarEvento() {
   if (cajaEvento.iniciado) return false;
   const { enCurso, ventas: lista, ...datos } = structuredClone(guardado);
   usarEvento(datos);
-  ventas.splice(0, ventas.length, ...lista);
-  noAtendidos.splice(0, noAtendidos.length, ...enCurso.noAtendidos);
-  incidentes.splice(0, incidentes.length, ...enCurso.incidentes);
+  ventas.splice(0, ventas.length, ...conIds(lista, 'venta'));
+  noAtendidos.splice(0, noAtendidos.length, ...conIds(enCurso.noAtendidos, 'no-atendido'));
+  incidentes.splice(0, incidentes.length, ...conIds(enCurso.incidentes, 'incidente'));
   for (const productoId of Object.keys(agotamientos)) delete agotamientos[productoId];
   Object.assign(agotamientos, enCurso.agotamientos);
   Object.assign(cajaEvento, {

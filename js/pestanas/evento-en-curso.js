@@ -90,8 +90,14 @@ export function recalcularStock() {
 
 export const MEDIOS_PAGO = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 
+// Id único de cada venta, no atendido e incidente, p. ej. "venta-lq3x9k2a-4f7h1c". Con él se juntan bien
+// los cambios de dos celulares (Caja y Cocina) cuando el evento se guarde en la cuenta del dueño.
+export function crearId(prefijo) {
+  return `${prefijo}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 // Ventas registradas (cada venta es también un pedido):
-// { eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada, listo }
+// { id, eventoId, hora, numero, canal, nombre, telefono, retiro, items, total, medioPago, pagado, verificada, anulada, listo }
 // - canal: "ventanilla" o "whatsapp". telefono y retiro solo en WhatsApp (retiro null = lo antes posible).
 // - pagado: false si es un pedido de WhatsApp "por pagar" (medioPago queda null hasta que pague).
 // "verificada" solo importa en transferencias (true cuando el cajero ve que llegó el dinero).
@@ -109,12 +115,12 @@ export function escaparHtml(texto) {
 }
 
 // Demanda que no se pudo atender (la usa Vicente para corregir la sugerencia de carga):
-// - noAtendidos: cada vez que se tocó un producto agotado: { eventoId, productoId, hora }
+// - noAtendidos: cada vez que se tocó un producto agotado: { id, eventoId, productoId, hora }
 // - agotamientos: a qué hora se agotó cada producto: { productoId: hora }
 export const noAtendidos = [];
 export const agotamientos = {};
 
-// Incidentes grandes durante la atención (opcional): { eventoId, insumoId, cantidad, motivo, hora }.
+// Incidentes grandes durante la atención (opcional): { id, eventoId, insumoId, cantidad, motivo, hora }.
 // Lo perdido se descuenta del stock al tiro; en el Cierre ya forma parte de la merma operacional.
 export const incidentes = [];
 
@@ -122,7 +128,9 @@ export function registrarIncidente(eventoId, insumoId, cantidad, motivo) {
   const enStock = stock[insumoId];
   const perdido = Math.min(cantidad, enStock.cantidad);  // no se puede perder más de lo que hay
   enStock.cantidad -= perdido;
-  const incidente = { eventoId, insumoId, cantidad: perdido, motivo, hora: new Date().toISOString() };
+  const incidente = {
+    id: crearId('incidente'), eventoId, insumoId, cantidad: perdido, motivo, hora: new Date().toISOString(),
+  };
   incidentes.push(incidente);
   return incidente;
 }

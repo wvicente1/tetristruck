@@ -30,7 +30,7 @@ const carga = {
 
 function venta(numero, cambios = {}) {
   return {
-    eventoId: 'feria', numero, nombre: 'Ana', total: 2500, medioPago: 'efectivo', pagado: true, listo: null,
+    id: `venta-${numero}`, eventoId: 'feria', numero, nombre: 'Ana', total: 2500, medioPago: 'efectivo', pagado: true, listo: null,
     items: [{ productoId: 'completo-italiano', cantidad: 1, precio: 2500 }], ...cambios,
   };
 }
@@ -52,9 +52,9 @@ beforeEach(async () => {
 
 test('después de recargar, el evento sigue igual', async () => {
   ventas.push(venta(1, { listo: '2027-01-09T15:00:00.000Z' }), venta(2));
-  noAtendidos.push({ eventoId: 'feria', productoId: 'completo-italiano', hora: 'x' });
+  noAtendidos.push({ id: 'no-atendido-1', eventoId: 'feria', productoId: 'completo-italiano', hora: 'x' });
   agotamientos['completo-italiano'] = 'x';
-  incidentes.push({ eventoId: 'feria', insumoId: 'palta', cantidad: 100, motivo: 'se-cayo', hora: 'x' });
+  incidentes.push({ id: 'incidente-1', eventoId: 'feria', insumoId: 'palta', cantidad: 100, motivo: 'se-cayo', hora: 'x' });
   const antes = structuredClone({ ventas, noAtendidos, agotamientos, incidentes });
   assert.equal(await guardarAvance(), true);
 
@@ -65,6 +65,26 @@ test('después de recargar, el evento sigue igual', async () => {
   assert.equal(evento.id, 'feria');
   assert.equal(cajaEvento.sencilloInicial, 30000);
   assert.equal(cajaEvento.ultimoNumero, 2);
+});
+
+test('cada id es distinto, y un incidente nuevo trae el suyo', () => {
+  const ids = Array.from({ length: 500 }, () => enCurso.crearId('venta'));
+  assert.equal(new Set(ids).size, 500);
+  assert.match(enCurso.registrarIncidente('feria', 'palta', 50, 'se-cayo').id, /^incidente-/);
+});
+
+test('un evento abierto antes de que existieran los ids los recibe al recuperarlo, siempre los mismos', async () => {
+  ventas.push(venta(1, { id: undefined }), venta(2, { id: undefined }), venta(3));
+  noAtendidos.push({ eventoId: 'feria', productoId: 'completo-italiano', hora: 'x' });
+  incidentes.push({ eventoId: 'feria', insumoId: 'palta', cantidad: 100, motivo: 'se-cayo', hora: 'x' });
+  await guardarAvance();
+  for (let vez = 0; vez < 2; vez += 1) {
+    recargarPagina();
+    await recuperarEvento();
+    assert.deepEqual(ventas.map((v) => v.id), ['venta-antiguo-1', 'venta-antiguo-2', 'venta-3']);
+    assert.equal(noAtendidos[0].id, 'no-atendido-antiguo-1');
+    assert.equal(incidentes[0].id, 'incidente-antiguo-1');
+  }
 });
 
 test('al recuperar, "No vino" no descuenta insumos y "No llegó" sí', async () => {
