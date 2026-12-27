@@ -181,10 +181,10 @@ function dibujarEventoPasado({ evento, ventas }) {
 async function dibujarLista() {
   const hoy = fechaComoTexto();
   const guardados = separarPorFecha(await leerEventos(), hoy);
-  // Pasados: los 15 simulados (con ventas) y los creados aquí cuya fecha ya pasó (sin ventas todavía).
+  // Pasados: los 15 simulados y los creados aquí que ya pasaron o se cerraron en Caja (con sus ventas).
   const pasados = [
     ...eventosPasados,
-    ...guardados.pasados.map((evento) => ({ evento, ventas: null })),
+    ...guardados.pasados.map((evento) => ({ evento, ventas: evento.ventas ?? null })),
   ].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha));
 
   const proximos = guardados.proximos.length

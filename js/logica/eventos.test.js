@@ -137,3 +137,17 @@ test('no se elimina un evento con el camión cargado ni uno cerrado', () => {
   assert.match(motivoParaNoEliminar({ ...eventoBueno, cargaConfirmadaEn: '2027-01-09T12:00:00Z' }), /deshaz la carga/);
   assert.match(motivoParaNoEliminar({ ...eventoBueno, cargaConfirmadaEn: 'x', cierre: {} }), /ya se cerró/);
 });
+
+test('no se elimina un evento que se está atendiendo (sus ventas están dentro del evento)', () => {
+  assert.match(motivoParaNoEliminar({ ...eventoBueno, estado: 'en-curso', ventas: [{}] }), /se pierden sus ventas/);
+  assert.equal(motivoParaNoEliminar({ ...eventoBueno, estado: 'planificado' }), '');
+});
+
+test('un evento cerrado en Caja es pasado, aunque sea de hoy', () => {
+  const deHoy = { ...eventoBueno, fecha: HOY };
+  const { proximos, pasados } = separarPorFecha([
+    { ...deHoy, id: 'cerrado', estado: 'cerrado' }, { ...deHoy, id: 'abierto', estado: 'en-curso' },
+  ], HOY);
+  assert.deepEqual(proximos.map((e) => e.id), ['abierto']);
+  assert.deepEqual(pasados.map((e) => e.id), ['cerrado']);
+});

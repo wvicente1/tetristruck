@@ -98,6 +98,8 @@ export function conCambiosDelFormulario(guardado, editado) {
 // Con la carga confirmada, los insumos ya salieron de la bodega: borrar el evento los perdería.
 export function motivoParaNoEliminar(evento) {
   if (evento.cierre) return 'Este evento ya se cerró: se guarda para el historial.';
+  // Caja guarda las ventas dentro del evento: borrarlo mientras se atiende las perdería.
+  if (evento.estado === 'en-curso') return 'Este evento se está atendiendo en Caja: si lo eliminas se pierden sus ventas. Primero ciérralo.';
   if (evento.cargaConfirmadaEn) {
     return 'El camión ya está cargado para este evento. Primero deshaz la carga en Inventario, para que los insumos vuelvan a la bodega.';
   }
@@ -106,10 +108,12 @@ export function motivoParaNoEliminar(evento) {
 
 // Separa los eventos en próximos (los que todavía no terminan, el más cercano primero)
 // y pasados (el más reciente primero). Un evento de 22:00 a 02:00 sigue en próximos hasta que termina.
+// Un evento que ya se cerró en Caja (estado "cerrado") es pasado, aunque sea de hoy.
 export function separarPorFecha(eventos, hoy) {
   const clave = (evento) => `${evento.fecha} ${evento.horaInicio}`;
-  const proximos = eventos.filter((e) => fechaDeTermino(e) >= hoy).sort((a, b) => clave(a).localeCompare(clave(b)));
-  const pasados = eventos.filter((e) => fechaDeTermino(e) < hoy).sort((a, b) => clave(b).localeCompare(clave(a)));
+  const yaPaso = (evento) => evento.estado === 'cerrado' || fechaDeTermino(evento) < hoy;
+  const proximos = eventos.filter((e) => !yaPaso(e)).sort((a, b) => clave(a).localeCompare(clave(b)));
+  const pasados = eventos.filter(yaPaso).sort((a, b) => clave(b).localeCompare(clave(a)));
   return { proximos, pasados };
 }
 
