@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  elegirDestino, RUTAS, partesDeRuta, sonIguales, combinar, combinarBodega, combinarMenu, soloCambios,
+  elegirDestino, RUTAS, partesDeRuta, sonIguales, combinar, combinarBodega, combinarMenu, soloCambios, sinBorrados,
   tamanoDocumento, crearSincronizador, resumenDeSubida, mensajeDeError, errorConCodigo,
 } from './cuenta.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
@@ -47,7 +47,7 @@ function dispositivo(nube) {
       leerCache: async (r) => aparato.cache?.[r] ?? null,
       transaccion: conInternet((r, f) => nube.transaccion(r, f)),
     },
-    copias: { leer: (r) => copia(aparato.copias.get(r) ?? null), escribir: (r, d) => aparato.copias.set(r, copia(d)) },
+    copias: { leer: (r) => copia(aparato.copias.get(r)), escribir: (r, d) => aparato.copias.set(r, copia(d)) },
     pendientes: { leer: () => copia(aparato.lista), escribir: (lista) => { aparato.lista = copia(lista); } },
     enLinea: () => aparato.internet,
     alCambiar: (estado) => aparato.estados.push(estado),
@@ -227,11 +227,87 @@ test('sin internet gana la copia; la de Firestore se usa solo si no hay otra', a
   assert.equal((await aparato.sinc.leer(BODEGA)).pan, 5);
 });
 
-test('si la cuenta estaba vacía y se corta internet, leer falla en vez de responder "vacío"', async () => {
+test('si se leyó con internet y no existía, sin internet se responde lo mismo, también al recargar', async () => {
   const aparato = dispositivo(nubeFalsa());
   assert.equal(await aparato.sinc.leer(MENU), null);
   aparato.internet = false;
-  await assert.rejects(aparato.sinc.leer(MENU), { code: 'sin-copia' });
+  assert.equal(await aparato.sinc.leer(MENU), null);
+  aparato.recargar();
+  assert.equal(await aparato.sinc.leer(MENU), null);
+  await assert.rejects(aparato.sinc.leer(BODEGA), { code: 'sin-copia' });   // esta nunca se leyó
+});
+
+// ---------- Sin internet, partiendo de "no existe" ----------
+
+// Un celular que leyó la cuenta vacía y se quedó sin internet, y un notebook con internet.
+async function celularSinInternet(ruta) {
+  const nube = nubeFalsa();
+  const [celular, notebook] = [dispositivo(nube), dispositivo(nube)];
+  await celular.sinc.leer(ruta);
+  celular.internet = false;
+  celular.recargar();
+  await celular.sinc.leer(ruta);
+  const volver = async () => { celular.internet = true; await celular.sinc.subir(); return nube.documentos.get(ruta).contenido; };
+  return { celular, notebook, volver };
+}
+
+const EJEMPLO = { productos: copia(productos), insumos: copia(insumos) };
+
+test('si nadie más creó el documento, se sube entero, con lo que se borró sin internet', async () => {
+  const { celular, volver } = await celularSinInternet(MENU);
+  const uno = { ...EJEMPLO, productos: EJEMPLO.productos.slice(1) };
+  await celular.sinc.guardar(MENU, uno, EJEMPLO);
+  const dos = { ...uno, productos: uno.productos.slice(1) };
+  await celular.sinc.guardar(MENU, dos, uno);
+  assert.ok(sonIguales(await celular.sinc.leer(MENU), dos));
+  assert.ok(sonIguales(await volver(), dos));
+  assert.equal(celular.lista.length, 0);
+});
+
+test('si otro dispositivo ya creó el menú, borrar el del ejemplo no borra el suyo', async () => {
+  const { celular, notebook, volver } = await celularSinInternet(MENU);
+  // El celular reemplaza el ejemplo por otra carta, en dos pasos.
+  const carta = { productos: [{ id: 'mio', nombre: 'Mío', insumos: [] }], insumos: copia(insumos) };
+  const uno = { ...EJEMPLO, productos: [...EJEMPLO.productos.slice(5), ...carta.productos] };
+  await celular.sinc.guardar(MENU, uno, EJEMPLO);
+  await celular.sinc.guardar(MENU, carta, uno);
+  // El notebook crea el menú con el ejemplo, un cambio y un producto suyo.
+  const suyo = copia(EJEMPLO);
+  suyo.productos[0].precioBase = 1234;
+  suyo.productos.push({ id: 'suyo', nombre: 'Suyo', insumos: [] });
+  await notebook.sinc.leer(MENU);
+  await notebook.sinc.guardar(MENU, suyo, EJEMPLO);
+
+  const final = await volver();
+  for (const producto of suyo.productos) {
+    assert.ok(sonIguales(final.productos.find((p) => p.id === producto.id), producto), producto.id);
+  }
+  assert.ok(final.productos.some((p) => p.id === 'mio'));
+  assert.equal(final.productos.length, suyo.productos.length + 1);
+  assert.equal(final.insumos.length, insumos.length);
+});
+
+test('si otro dispositivo ya creó la bodega o el negocio, tampoco se borra lo suyo', async () => {
+  const enBodega = await celularSinInternet(BODEGA);
+  await enBodega.celular.sinc.guardar(BODEGA, { pan: 27 }, { pan: 30 });   // vendió 3 partiendo del ejemplo
+  await enBodega.notebook.sinc.guardar(BODEGA, { pan: 20, papas: 50 }, {});
+  assert.deepEqual(await enBodega.volver(), { pan: 17, papas: 50 });
+
+  const enNegocio = await celularSinInternet(RUTAS.negocio);
+  const sinTipos = { ...negocio, comuna: 'Maipú', tiposEvento: negocio.tiposEvento.slice(0, 1) };
+  await enNegocio.celular.sinc.guardar(RUTAS.negocio, sinTipos, negocio);
+  await enNegocio.notebook.sinc.leer(RUTAS.negocio);
+  await enNegocio.notebook.sinc.guardar(RUTAS.negocio, { ...negocio, nombre: 'Carrito suyo' }, negocio);
+  const final = await enNegocio.volver();
+  assert.equal(final.nombre, 'Carrito suyo');
+  assert.equal(final.comuna, 'Maipú');
+  assert.equal(final.tiposEvento.length, negocio.tiposEvento.length);
+});
+
+test('sinBorrados quita de la base lo que se borró, también dentro de una receta', () => {
+  const base = { a: 1, b: 2, lista: [{ id: 'x', insumos: [{ insumoId: 'pan' }, { insumoId: 'queso' }] }, { id: 'y' }], textos: ['p', 'q'] };
+  const mio = { a: 5, lista: [{ id: 'x', insumos: [{ insumoId: 'pan' }] }], textos: ['q'] };
+  assert.deepEqual(sinBorrados(base, mio), { a: 1, lista: [{ id: 'x', insumos: [{ insumoId: 'pan' }] }], textos: ['q'] });
 });
 
 test('sin permiso no se usa la copia: se informa el error', async () => {

@@ -197,24 +197,26 @@ function claveCopia(uid, ruta) {
   return `${CLAVE_COPIA}-${uid}-${ruta.split('/').at(-1)}`;
 }
 
+// La copia, null si se leyó con internet y no existe, o undefined si nunca se leyó (o está dañada).
 function leerCopia(uid, ruta) {
   const copia = leerClave(claveCopia(uid, ruta));
-  return copia?.contenido && Array.isArray(copia.cambios) ? copia : null;
+  if (copia?.noExiste === true) return null;
+  return copia?.contenido && Array.isArray(copia.cambios) ? copia : undefined;
 }
 
-// Si ya no existe en la cuenta, o no cabe en el navegador, se borra: es mejor sin copia que con una vieja.
+// Si el documento no existe en la cuenta, queda una marca: así, sin internet se sabe que se leyó bien.
+// Si no cabe en el navegador se borra: es mejor sin copia que con una vieja.
 function escribirCopia(uid, ruta, documento) {
   const clave = claveCopia(uid, ruta);
   try {
-    if (documento) localStorage.setItem(clave, JSON.stringify(documento));
-    else localStorage.removeItem(clave);
+    localStorage.setItem(clave, JSON.stringify(documento ?? { noExiste: true }));
   } catch {
     localStorage.removeItem(clave);
   }
 }
 
 function borrarCopias(uid) {
-  for (const ruta of Object.values(RUTAS)) escribirCopia(uid, ruta, null);
+  for (const ruta of Object.values(RUTAS)) localStorage.removeItem(claveCopia(uid, ruta));
 }
 
 // El sincronizador de la cuenta, o null si hay que usar el navegador.

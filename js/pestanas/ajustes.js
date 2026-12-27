@@ -56,6 +56,7 @@ let ocupado = false;        // evita guardar dos veces mientras se calcula la co
 // Cuenta del dueño (Firebase)
 let firebase = 'sin-configurar';   // 'sin-configurar', 'listo' o el texto del error al conectar
 let subida = { porSubir: [], yaEstan: [] };   // datos de este navegador que la cuenta no tiene
+let errorDatos = null;             // por qué no se pudieron leer los datos (vista sinDatos)
 let subidaRechazada = false;       // tocó "Ahora no": no se vuelve a ofrecer hasta recargar
 
 // Asistente abierto: { paso: 0 a 4, negocio: copia con lo ya aceptado, base: el negocio al abrirlo }, o null.
@@ -81,22 +82,24 @@ export async function mostrar(elemento) {
   let configurado;
   let eventosCalendario;
   try {
-    [configurado, negocio, menu, bodega, eventosCalendario, contrasena, subida] = await Promise.all([
+    [configurado, negocio, menu, bodega, eventosCalendario, contrasena] = await Promise.all([
       existeNegocio(), leerNegocio(), leerMenu(), leerBodega(), leerEventos(), leerContrasena(),
-      // Subir necesita internet: sin señal no se revisa.
-      usuarioActual() && navigator.onLine ? revisarSubida() : { porSubir: [], yaEstan: [] },
     ]);
   } catch (error) {
     console.error('Ajustes no pudo leer los datos:', error);
-    if (raiz === miRaiz) raiz.innerHTML = vistaSinDatos(error);
+    if (raiz !== miRaiz) return;
+    errorDatos = error;
+    subida = { porSubir: [], yaEstan: [] };
+    irA('sinDatos');
     return;
   }
+  const subidaRevisada = await buscarQueSubir();
   if (raiz !== miRaiz) return;   // se volvió a abrir la pestaña mientras se leía
   eventos = eventosQueCuentan(eventosCalendario, eventosPasados, usandoCuenta());
   mensaje = '';
   if (asistente) irA('asistente');
   // Primero se ofrece subir los datos del navegador: si no, el asistente llenaría la cuenta antes.
-  else if (!configurado && !hayQueOfrecerSubida()) abrirAsistente();
+  else if (!configurado && subidaRevisada && !hayQueOfrecerSubida()) abrirAsistente();
   else irA('resumen');
 }
 
@@ -115,6 +118,7 @@ const VISTAS = {
   contrasena: vistaContrasena,
   cuenta: vistaCuenta,
   asistente: vistaAsistente,
+  sinDatos: vistaSinDatos,
 };
 
 // Vuelve a dibujar la vista, dejando abiertas las secciones que ya lo estaban.
@@ -347,6 +351,19 @@ async function revisarConexion() {
   }
 }
 
+// Devuelve false si no se pudo saber (ej.: sin internet y sin copia de algún dato).
+async function buscarQueSubir() {
+  subida = { porSubir: [], yaEstan: [] };
+  if (!usandoCuenta()) return true;
+  try {
+    subida = await revisarSubida();
+    return true;
+  } catch (error) {
+    console.warn('No se pudo revisar qué falta subir:', error);
+    return false;
+  }
+}
+
 function hayQueOfrecerSubida() {
   return subida.porSubir.length > 0 && !subidaRechazada;
 }
@@ -426,13 +443,15 @@ function textoSalir() {
 }
 
 // Cuando no se pueden leer los datos no se muestra el ejemplo: se podría guardar encima de lo real.
-function vistaSinDatos(error) {
+// La tarjeta de la cuenta se ve igual: ahí está si hay sesión y cómo cerrarla.
+function vistaSinDatos() {
   return `
     <section class="tarjeta aju-con-errores" role="alert">
       <h2>No se pudieron leer tus datos</h2>
-      <p>${escaparHtml(mensajeDeError(error))} No se borró nada.</p>
+      <p>${escaparHtml(mensajeDeError(errorDatos))} No se borró nada.</p>
       <button type="button" class="boton aju-ancho" data-accion="reintentar">Reintentar</button>
-    </section>`;
+    </section>
+    ${tarjetaCuenta()}`;
 }
 
 // Lo escrito queda solo en los campos de la pantalla, igual que con la contraseña local.
@@ -818,7 +837,8 @@ function vistaAsistente() {
     </div>
     <button type="button" class="aju-saltar" data-accion="saltar">Saltar el asistente</button>
     <p class="texto-suave aju-nota">Al saltar se guarda lo que ya aceptaste. Lo escrito a medias en este paso no se guarda.
-      Todo se puede cambiar después en Ajustes.</p>`;
+      Todo se puede cambiar después en Ajustes.</p>
+    ${usandoCuenta() ? tarjetaCuenta() : ''}`;
 }
 
 function pasoNegocio() {

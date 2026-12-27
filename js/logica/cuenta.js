@@ -161,6 +161,24 @@ function soloCambiosDeLista(base, mio) {
   return { base: base.filter(distintoEn(mio)), mio: mio.filter(distintoEn(base)) };
 }
 
+// "base" sin lo que "mio" borró: al juntar, eso ya no cuenta como borrado. Se usa cuando la base era
+// el ejemplo y otro dispositivo ya había creado el documento: borrar un producto del ejemplo no debe
+// borrar el del otro.
+export function sinBorrados(base, mio) {
+  if (Array.isArray(base) && Array.isArray(mio)) {
+    if (esListaDeTextos(base) && esListaDeTextos(mio)) return base.filter((texto) => mio.includes(texto));
+    const clave = claveDeListas(base, mio);
+    if (!clave) return base;
+    const enMio = new Map(mio.map((elemento) => [elemento[clave], elemento]));
+    return base.filter((elemento) => enMio.has(elemento[clave]))
+      .map((elemento) => sinBorrados(elemento, enMio.get(elemento[clave])));
+  }
+  if (!esObjeto(base) || !esObjeto(mio)) return base;
+  return Object.fromEntries(Object.entries(base)
+    .filter(([campo]) => campo in mio)
+    .map(([campo, valor]) => [campo, sinBorrados(valor, mio[campo])]));
+}
+
 // ---------- Tamaño (Firestore no acepta documentos de más de 1 MB) ----------
 
 export const TAMANO_MAXIMO = 1000000;   // un poco menos que el límite real (1.048.576 bytes)
@@ -179,7 +197,7 @@ export function tamanoDocumento(valor) {
 // ---------- Sincronizador ----------
 
 const CAMBIOS_RECORDADOS = 100;
-const SIN_COPIAS = { leer: () => null, escribir: () => {} };
+const SIN_COPIAS = { leer: () => undefined, escribir: () => {} };
 const SIN_PERMISO = ['permission-denied', 'unauthenticated'];
 const copiar = (valor) => JSON.parse(JSON.stringify(valor));   // también quita los campos undefined
 
@@ -200,6 +218,7 @@ export function esSinInternet(error) {
 // - nube.leerCache(ruta) → lo mismo, desde la copia que guarda Firestore, o null si no tiene.
 // - copias.leer(ruta) y copias.escribir(ruta, documento): la copia de la cuenta en este dispositivo.
 //   Es el documento como está en la cuenta, SIN los pendientes: si no, se aplicarían dos veces.
+//   leer devuelve null si se leyó con internet y no existe, y undefined si nunca se leyó.
 // - nube.transaccion(ruta, funcion): vuelve a leer, llama a funcion(documento o null) y guarda lo que
 //   devuelve (null = no guardar nada).
 // - pendientes.leer() y pendientes.escribir(lista): los cambios que faltan por subir.
@@ -213,9 +232,16 @@ export function crearSincronizador({
   const enNube = new Map();   // ruta → último documento visto en la cuenta (o null si no existe)
   let cola = Promise.resolve();
 
-  function aplicar(cambio, contenido) {
+  // "documento" es el de la cuenta (o null) y "contenido", lo que lleva hasta ahora.
+  function aplicar(cambio, contenido, documento) {
     const juntar = combinadorDe(cambio.ruta);
-    if (contenido) return juntar(cambio.base, cambio.mio, contenido);
+    if (contenido) {
+      // Este cambio partió del ejemplo, porque el documento no existía. Si lo creó otro dispositivo
+      // (el primer cambio anotado no es el nuestro), no se le borra nada.
+      const creador = cambio.completo ? cambio.id : cambio.creador;
+      const loCreoOtro = creador && documento && documento.cambios[0] !== creador;
+      return juntar(loCreoOtro ? sinBorrados(cambio.base, cambio.mio) : cambio.base, cambio.mio, contenido);
+    }
     if (cambio.completo) return juntar({}, cambio.completo, {});
     // Alguien borró el documento en la consola: se rehace con lo último que se vio.
     return juntar(cambio.base, cambio.mio, enNube.get(cambio.ruta)?.contenido ?? {});
@@ -225,7 +251,7 @@ export function crearSincronizador({
   function conPendientes(ruta) {
     const documento = enNube.get(ruta) ?? null;
     const faltan = pendientes.leer().filter((c) => c.ruta === ruta && !documento?.cambios.includes(c.id));
-    const contenido = faltan.reduce((actual, cambio) => aplicar(cambio, actual), documento?.contenido ?? null);
+    const contenido = faltan.reduce((actual, cambio) => aplicar(cambio, actual, documento), documento?.contenido ?? null);
     return contenido && copiar(contenido);
   }
 
@@ -240,8 +266,8 @@ export function crearSincronizador({
       recordar(ruta, await nube.leer(ruta));
     } catch (error) {
       const copia = await leerCopia(ruta, error);
-      if (copia) enNube.set(ruta, copia);
-      // Sin copia nunca se responde "vacío": se mostraría el ejemplo y se podría guardar encima.
+      if (copia !== undefined) enNube.set(ruta, copia);
+      // Si nunca se leyó, no se responde "vacío": se mostraría el ejemplo sin saber si hay datos.
       else if (!pendientes.leer().some((c) => c.ruta === ruta && c.completo)) {
         throw esSinInternet(error) ? errorConCodigo('sin-copia') : error;
       }
@@ -249,11 +275,15 @@ export function crearSincronizador({
     return conPendientes(ruta);
   }
 
-  // Lo último que se vio de la cuenta, o null. Primero la copia, que se actualiza también al guardar;
+  // Lo último que se vio de la cuenta: el documento, null si no existía o undefined si nunca se leyó.
+  // Primero la copia, que se actualiza también al guardar;
   // la de Firestore solo se actualiza al leer, así que puede ser más vieja.
   async function leerCopia(ruta, error) {
-    if (SIN_PERMISO.includes(error?.code)) return enNube.get(ruta) ?? null;
-    return copias.leer(ruta) ?? enNube.get(ruta) ?? await nube.leerCache?.(ruta).catch(() => null) ?? null;
+    if (SIN_PERMISO.includes(error?.code)) return enNube.get(ruta);
+    const copia = copias.leer(ruta);
+    if (copia !== undefined) return copia;
+    if (enNube.has(ruta)) return enNube.get(ruta);
+    return await nube.leerCache?.(ruta).catch(() => null) ?? undefined;
   }
 
   async function guardar(ruta, valor, base) {
@@ -264,7 +294,9 @@ export function crearSincronizador({
 
     const cambio = { id: idNuevo(), ruta, ...soloCambios(copiar(base ?? {}), mio) };
     if (!antes) cambio.completo = mio;   // el documento todavía no existe: se crea entero
-    if (tamanoDocumento(aplicar(cambio, antes)) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
+    // Tampoco existe, pero ya hay un cambio pendiente que lo va a crear.
+    else if (!enNube.get(ruta)) cambio.creador = pendientes.leer().find((c) => c.ruta === ruta && c.completo)?.id;
+    if (tamanoDocumento(aplicar(cambio, antes, enNube.get(ruta) ?? null)) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
 
     pendientes.escribir([...pendientes.leer(), cambio]);
     // Con mala señal no se deja la pantalla pegada: sigue subiendo por detrás.
@@ -296,7 +328,7 @@ export function crearSincronizador({
       await nube.transaccion(cambio.ruta, (documento) => {
         final = documento;
         if (documento?.cambios.includes(cambio.id)) return null;   // ya se había aplicado
-        const contenido = aplicar(cambio, documento?.contenido ?? null);
+        const contenido = aplicar(cambio, documento?.contenido ?? null, documento);
         if (tamanoDocumento(contenido) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
         final = { contenido, cambios: [...(documento?.cambios ?? []), cambio.id].slice(-CAMBIOS_RECORDADOS) };
         return final;
