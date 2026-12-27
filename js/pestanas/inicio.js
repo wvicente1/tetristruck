@@ -43,7 +43,7 @@ function pasoCarga(evento, estado) {
       boton('Ver sugerencia de carga', 'carga', evento, true));
   }
   const unidades = evento.carga.productos.reduce((suma, { elegido }) => suma + elegido, 0);
-  return paso(1, 'listo', 'Carga elegida', `${unidades} unidades en total.`, boton('Ver o cambiar', 'carga', evento, false));
+  return paso(1, 'listo', 'Carga elegida', `${unidades} unidades en total.`, boton(estado.cargado ? 'Ver carga' : 'Ver o cambiar', 'carga', evento, false));
 }
 
 function pasoCompras(evento, estado) {
@@ -53,6 +53,10 @@ function pasoCompras(evento, estado) {
       boton('Ir a la lista de compras', 'compras', evento, true));
   }
   const { total, comprados, estimadoPendiente } = estado.compras;
+  // Con el camión cargado ya no se apura: lo pendiente se puede ver igual.
+  if (estado.cargado && !estado.listo) {
+    return paso(2, 'listo', `Comprado: ${comprados} de ${total}`, 'El camión se cargó sin esperar el resto.', boton('Ver compras', 'compras', evento, false));
+  }
   if (total === 0) return paso(2, 'listo', 'Nada que comprar', 'Alcanza con lo que hay en bodega.');
   if (estado.listo) {
     return paso(2, 'listo', 'Todo comprado', `${total} de ${total} insumos.`, boton('Ver compras', 'compras', evento, false));
@@ -63,6 +67,20 @@ function pasoCompras(evento, estado) {
   return paso(2, 'ahora', `Comprar: ${comprados} de ${total}`,
     `Falta comprar unos ${formatoPesos(estimadoPendiente)}.${barra}`,
     boton('Ir a la lista de compras', 'compras', evento, true));
+}
+
+function pasoCamion(estado) {
+  const titulo = 'Cargar el camión';
+  const enlace = (texto, principal) => `<a class="boton ${principal ? '' : 'boton-secundario'} ini-boton" href="#inventario">${texto}</a>`;
+  if (estado.cargado) return paso(3, 'listo', 'Camión cargado', 'La carga está confirmada.', enlace('Ver en Inventario', false));
+  if (estado.listo) return paso(3, 'ahora', titulo, 'Marca lo que sube, en Inventario → Cargar camión.', enlace('Ir a Inventario', true));
+  return paso(3, 'despues', titulo, 'Después de comprar, en Inventario.');
+}
+
+function pasoAtender(estado) {
+  const clase = estado.cargado ? '' : 'boton-secundario';
+  return paso(4, estado.cargado ? 'ahora' : 'despues', 'Atender', 'El día del evento, abre la Caja.',
+    `<a class="boton ${clase} ini-boton" href="#caja">Ir a Caja</a>`);
 }
 
 function dibujarProximo(evento) {
@@ -86,8 +104,8 @@ function dibujarProximo(evento) {
       <ol class="ini-pasos">
         ${pasoCarga(evento, estado)}
         ${pasoCompras(evento, estado)}
-        ${paso(3, estado.listo ? 'ahora' : 'despues', 'Cargar el camión', 'Revisar lo que sube al camión, en Inventario (todavía no existe).')}
-        ${paso(4, 'despues', 'Atender', 'El día del evento, abre la Caja.', '<a class="boton boton-secundario ini-boton" href="#caja">Ir a Caja</a>')}
+        ${pasoCamion(estado)}
+        ${pasoAtender(estado)}
       </ol>
     </section>`;
 }
@@ -106,6 +124,7 @@ function dibujarSinEventos() {
 function textoEstado(evento) {
   const estado = preparacion(evento);
   if (!estado.carga) return 'Falta elegir la carga';
+  if (estado.cargado) return '🚚 Camión cargado';
   if (estado.listo) return '✓ Todo comprado';
   if (!estado.compras) return 'Falta revisar las compras';
   return `Compras: ${estado.compras.comprados} de ${estado.compras.total}`;

@@ -127,7 +127,7 @@ function dibujarFactores(registros) {
         <li>Al cerrar cada evento: merma = lo que subió al camión − lo que piden las recetas de lo vendido − lo que sobró.</li>
         <li>Se sugiere un factor si en al menos ${MINIMO_EVENTOS_FACTOR} eventos la merma se repite: en 2 de cada 3, se gastó ${formatoPorcentaje(UMBRAL_MERMA)} o más que la receta.</li>
         <li>Factor = 1 + la merma promedio, redondeada de a 5 %. Ej.: 9 % → ×1,10 (lleva 10 % más).</li>
-        <li>El factor se guarda en cada insumo, en Inventario (Simon), que todavía no existe.</li>
+        <li>El factor se guarda en cada insumo, en Inventario → Insumos.</li>
       </ul>
     </details>`;
 }

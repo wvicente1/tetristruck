@@ -85,12 +85,35 @@ export function revisarEvento(evento, hoy) {
   return problemas;
 }
 
+// Junta el evento guardado con lo escrito en el formulario. Manda el formulario, pero se conserva
+// lo que otras pantallas guardaron en el evento (carga, compras, stock inicial, cierre).
+const CAMPOS_DEL_FORMULARIO = ['tipo', 'fecha', 'horaInicio', 'horaFin', 'lugar', 'asistencia', 'productos'];
+
+export function conCambiosDelFormulario(guardado, editado) {
+  const cambios = Object.fromEntries(CAMPOS_DEL_FORMULARIO.map((campo) => [campo, editado[campo]]));
+  return { ...guardado, ...cambios };
+}
+
+// ¿Por qué no se puede eliminar este evento? Devuelve el motivo, o '' si se puede.
+// Con la carga confirmada, los insumos ya salieron de la bodega: borrar el evento los perdería.
+export function motivoParaNoEliminar(evento) {
+  if (evento.cierre) return 'Este evento ya se cerró: se guarda para el historial.';
+  // Caja guarda las ventas dentro del evento: borrarlo mientras se atiende las perdería.
+  if (evento.estado === 'en-curso') return 'Este evento se está atendiendo en Caja: si lo eliminas se pierden sus ventas. Primero ciérralo.';
+  if (evento.cargaConfirmadaEn) {
+    return 'El camión ya está cargado para este evento. Primero deshaz la carga en Inventario, para que los insumos vuelvan a la bodega.';
+  }
+  return '';
+}
+
 // Separa los eventos en próximos (los que todavía no terminan, el más cercano primero)
 // y pasados (el más reciente primero). Un evento de 22:00 a 02:00 sigue en próximos hasta que termina.
+// Un evento que ya se cerró en Caja (estado "cerrado") es pasado, aunque sea de hoy.
 export function separarPorFecha(eventos, hoy) {
   const clave = (evento) => `${evento.fecha} ${evento.horaInicio}`;
-  const proximos = eventos.filter((e) => fechaDeTermino(e) >= hoy).sort((a, b) => clave(a).localeCompare(clave(b)));
-  const pasados = eventos.filter((e) => fechaDeTermino(e) < hoy).sort((a, b) => clave(b).localeCompare(clave(a)));
+  const yaPaso = (evento) => evento.estado === 'cerrado' || fechaDeTermino(evento) < hoy;
+  const proximos = eventos.filter((e) => !yaPaso(e)).sort((a, b) => clave(a).localeCompare(clave(b)));
+  const pasados = eventos.filter(yaPaso).sort((a, b) => clave(b).localeCompare(clave(a)));
   return { proximos, pasados };
 }
 
