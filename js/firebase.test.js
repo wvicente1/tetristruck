@@ -81,9 +81,11 @@ test('con sesión se guarda en la cuenta, sin tocar el navegador ni lo que cambi
   documentos.get('datos/menu').contenido.productos[1].precio = 9;   // otro dispositivo
   menu.productos[0].precio = 2;
   await almacen.guardar(menu);
+  await sesion.subir();   // guardar no espera la subida
   assert.deepEqual(documentos.get('datos/menu').contenido.productos, [{ id: 'a', precio: 2 }, { id: 'b', precio: 9 }]);
   menu.productos[0].precio = 3;   // guardar otra vez desde la misma pantalla tampoco pisa al otro
   await almacen.guardar(menu);
+  await sesion.subir();
   assert.deepEqual(documentos.get('datos/menu').contenido.productos, [{ id: 'a', precio: 3 }, { id: 'b', precio: 9 }]);
   assert.equal(guardado.size, 0);
 });

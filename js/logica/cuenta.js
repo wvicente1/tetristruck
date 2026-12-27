@@ -197,6 +197,8 @@ export function tamanoDocumento(valor) {
 // ---------- Sincronizador ----------
 
 const CAMBIOS_RECORDADOS = 100;
+const REPETIR_LECTURA = 20000;   // si una lectura no responde en este tiempo, se pide otra vez
+const LIMITE_CACHE = 1000;
 const SIN_COPIAS = { leer: () => undefined, escribir: () => {} };
 const SIN_PERMISO = ['permission-denied', 'unauthenticated'];
 const copiar = (valor) => JSON.parse(JSON.stringify(valor));   // también quita los campos undefined
@@ -209,7 +211,47 @@ export function errorConCodigo(codigo) {
 }
 
 export function esSinInternet(error) {
-  return ['sin-conexion', 'unavailable'].includes(error?.code);
+  return ['sin-conexion', 'sin-respuesta', 'unavailable'].includes(error?.code);
+}
+
+// ---------- Esperar a internet, con límite ----------
+// Con mala señal el celular dice que hay internet, pero la respuesta puede no llegar nunca.
+
+// La promesa, o un error si no responde en "ms". La promesa no se cancela: sigue por detrás.
+export function conLimite(promesa, ms, codigo = 'sin-respuesta') {
+  let reloj;
+  const limite = new Promise((_, fallar) => { reloj = setTimeout(() => fallar(errorConCodigo(codigo)), Math.max(0, ms)); });
+  return Promise.race([promesa, limite]).finally(() => clearTimeout(reloj));
+}
+
+const MISMA_ESPERA = 1000;
+
+// Reparte un solo límite entre todas las esperas seguidas de una pantalla (conectar, leer el menú, leer
+// la bodega…), para que no se sumen. Si se vence, durante "pausa" ya no se espera nada.
+export function crearEspera({ limite, pausa }) {
+  let inicio = 0;         // cuándo partió la primera espera del grupo
+  let ultima = 0;         // cuándo terminó la última
+  let activas = 0;
+  let enPausaHasta = 0;
+  return {
+    async esperar(promesa) {
+      promesa.catch(() => {});   // si falla después del límite, ya nadie la está mirando
+      if (Date.now() < enPausaHasta) throw errorConCodigo('sin-respuesta');
+      if (activas === 0 && Date.now() - ultima > MISMA_ESPERA) inicio = Date.now();
+      activas += 1;
+      try {
+        return await conLimite(promesa, inicio + limite - Date.now());
+      } catch (error) {
+        if (error.code === 'sin-respuesta') enPausaHasta = Date.now() + pausa;
+        throw error;
+      } finally {
+        activas -= 1;
+        ultima = Date.now();
+      }
+    },
+    // Volvió internet, o el dueño tocó "Reintentar".
+    reanudar() { enPausaHasta = 0; inicio = Date.now(); },
+  };
 }
 
 // Lee y guarda en la cuenta sin pisar a otros dispositivos. Recibe de afuera todo lo que usa internet
@@ -223,14 +265,21 @@ export function esSinInternet(error) {
 //   devuelve (null = no guardar nada).
 // - pendientes.leer() y pendientes.escribir(lista): los cambios que faltan por subir.
 // - enLinea(): ¿hay internet?   alCambiar({ pendientes, error }): avisa cómo va la subida.
+// - limitar(promesa): cuánto se espera una lectura antes de usar la copia (ver crearEspera).
 //
 // En Firestore cada documento es { contenido, cambios }. "cambios" son los ids de los últimos ya
 // aplicados: si se corta la señal justo después de guardar, el mismo cambio no se aplica dos veces.
 export function crearSincronizador({
-  nube, pendientes, copias = SIN_COPIAS, enLinea, alCambiar = () => {}, esperaMaxima = 8000,
+  nube, pendientes, copias = SIN_COPIAS, enLinea, alCambiar = () => {}, limitar = (promesa) => promesa,
+  limiteSubida = 30000, limiteDirecto = 20000, avisarA = 4000,
 }) {
-  const enNube = new Map();   // ruta → último documento visto en la cuenta (o null si no existe)
-  let cola = Promise.resolve();
+  const enNube = new Map();      // ruta → último documento visto en la cuenta (o null si no existe)
+  const vistoEn = new Map();     // ruta → turno de lo que hay en enNube
+  const enCamino = new Map();    // ruta → { promesa, desde }: lectura que todavía no responde
+  const creados = new Map();     // ruta → id del cambio con que este dispositivo creó el documento
+  let turno = 0;
+  let subiendo = null;           // la subida en curso, o null
+  let lenta = false;             // la subida en curso ya se demoró: se avisa cuánto falta
 
   // "documento" es el de la cuenta (o null) y "contenido", lo que lleva hasta ahora.
   function aplicar(cambio, contenido, documento) {
@@ -256,14 +305,30 @@ export function crearSincronizador({
   }
 
   // Recuerda lo que hay en la cuenta, en memoria y en la copia de este dispositivo.
-  function recordar(ruta, documento) {
+  // Las respuestas pueden llegar desordenadas: una lectura atrasada no reemplaza algo más nuevo.
+  function recordar(ruta, documento, miTurno = turno += 1) {
+    if (miTurno < (vistoEn.get(ruta) ?? 0)) return;
+    vistoEn.set(ruta, miTurno);
     enNube.set(ruta, documento);
     copias.escribir(ruta, documento);
   }
 
+  // Pide el documento. Aunque nadie siga esperando, si llega queda recordado para la próxima vez.
+  function pedir(ruta) {
+    const anterior = enCamino.get(ruta);
+    if (anterior && Date.now() - anterior.desde < REPETIR_LECTURA) return anterior.promesa;
+    const miTurno = turno += 1;
+    const pedido = { desde: Date.now() };
+    pedido.promesa = nube.leer(ruta).then((documento) => recordar(ruta, documento, miTurno)).finally(() => {
+      if (enCamino.get(ruta) === pedido) enCamino.delete(ruta);
+    });
+    enCamino.set(ruta, pedido);
+    return pedido.promesa;
+  }
+
   async function leer(ruta) {
     try {
-      recordar(ruta, await nube.leer(ruta));
+      await limitar(pedir(ruta));
     } catch (error) {
       const copia = await leerCopia(ruta, error);
       if (copia !== undefined) enNube.set(ruta, copia);
@@ -283,56 +348,83 @@ export function crearSincronizador({
     const copia = copias.leer(ruta);
     if (copia !== undefined) return copia;
     if (enNube.has(ruta)) return enNube.get(ruta);
-    return await nube.leerCache?.(ruta).catch(() => null) ?? undefined;
+    const cache = nube.leerCache && await conLimite(nube.leerCache(ruta), LIMITE_CACHE).catch(() => null);
+    return enNube.has(ruta) ? enNube.get(ruta) : cache ?? undefined;   // pudo llegar mientras tanto
   }
 
-  async function guardar(ruta, valor, base) {
-    if (!enNube.has(ruta)) await leer(ruta);
+  // ¿Se sabe qué hay en la cuenta, sin preguntarle? Sirve lo ya visto o la copia.
+  function seConoce(ruta) {
+    if (!enNube.has(ruta)) {
+      const copia = copias.leer(ruta);
+      if (copia !== undefined) enNube.set(ruta, copia);
+    }
+    return enNube.has(ruta);
+  }
+
+  // Vuelve apenas el cambio queda anotado en este dispositivo; se sube por detrás. Si no se pudo anotar
+  // (ej.: sin espacio), falla. "nuevo": lo que se editó partió del ejemplo, porque no había documento.
+  async function guardar(ruta, valor, base, { nuevo = false } = {}) {
+    if (!seConoce(ruta)) await leer(ruta);
     const antes = conPendientes(ruta);
     const mio = copiar(valor);
     if (antes && sonIguales(mio, base)) return antes;   // no cambió nada
 
     const cambio = { id: idNuevo(), ruta, ...soloCambios(copiar(base ?? {}), mio) };
     if (!antes) cambio.completo = mio;   // el documento todavía no existe: se crea entero
-    // Tampoco existe, pero ya hay un cambio pendiente que lo va a crear.
-    else if (!enNube.get(ruta)) cambio.creador = pendientes.leer().find((c) => c.ruta === ruta && c.completo)?.id;
+    else {
+      // El documento lo va a crear un cambio pendiente, o apareció mientras se editaba el ejemplo.
+      const porCrear = pendientes.leer().find((c) => c.ruta === ruta && c.completo)?.id;
+      const creador = porCrear ?? (nuevo ? creados.get(ruta) ?? 'otro' : null);
+      if (creador) cambio.creador = creador;
+    }
     if (tamanoDocumento(aplicar(cambio, antes, enNube.get(ruta) ?? null)) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
 
     pendientes.escribir([...pendientes.leer(), cambio]);
-    // Con mala señal no se deja la pantalla pegada: sigue subiendo por detrás.
-    let reloj;
-    await Promise.race([subir(), new Promise((seguir) => { reloj = setTimeout(seguir, esperaMaxima); })]);
-    clearTimeout(reloj);
-    return conPendientes(ruta);
+    if (cambio.completo) creados.set(ruta, cambio.id);
+    const resultado = conPendientes(ruta);
+    subir();
+    if (lenta) avisarEstado(errorConCodigo('sin-respuesta'));
+    return resultado;
   }
 
-  // Sube los pendientes en orden y de a uno.
+  // Sube los pendientes en orden y de a uno. Si ya se está subiendo, esa misma subida toma los nuevos.
   function subir() {
-    cola = cola.then(vaciarPendientes);
-    return cola;
+    subiendo ??= vaciarPendientes();
+    return subiendo;
   }
 
   async function vaciarPendientes() {
+    await null;   // para que "subiendo" ya esté anotado
+    const reloj = setTimeout(() => { lenta = true; avisarEstado(errorConCodigo('sin-respuesta')); }, avisarA);
     let error = null;
     while (pendientes.leer().length > 0 && !error) {
       if (!enLinea()) error = errorConCodigo('sin-conexion');
       else error = await subirUno(pendientes.leer()[0]);
     }
+    clearTimeout(reloj);
+    lenta = false;
+    subiendo = null;
+    avisarEstado(error);
+  }
+
+  function avisarEstado(error) {
     alCambiar({ pendientes: pendientes.leer().length, error });
   }
 
   // Devuelve null si salió bien, o el error. Si falla, el cambio sigue pendiente.
+  // Tiene un límite para que una subida pegada no detenga a las demás. Si la pegada igual llega
+  // después, no se aplica dos veces: su id ya está en "cambios".
   async function subirUno(cambio) {
     try {
       let final;
-      await nube.transaccion(cambio.ruta, (documento) => {
+      await conLimite(nube.transaccion(cambio.ruta, (documento) => {
         final = documento;
         if (documento?.cambios.includes(cambio.id)) return null;   // ya se había aplicado
         const contenido = aplicar(cambio, documento?.contenido ?? null, documento);
         if (tamanoDocumento(contenido) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
         final = { contenido, cambios: [...(documento?.cambios ?? []), cambio.id].slice(-CAMBIOS_RECORDADOS) };
         return final;
-      });
+      }), limiteSubida);
       recordar(cambio.ruta, final);   // antes de quitarlo de pendientes: así nunca deja de verse
       pendientes.escribir(pendientes.leer().filter((c) => c.id !== cambio.id));
       return null;
@@ -348,19 +440,19 @@ export function crearSincronizador({
     if (tamanoDocumento(contenido) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
     let creado = false;
     let final;
-    await nube.transaccion(ruta, (documento) => {
+    await conLimite(nube.transaccion(ruta, (documento) => {
       creado = documento === null;
       final = documento ?? { contenido, cambios: [] };
       return creado ? final : null;
-    });
+    }), limiteDirecto);
     recordar(ruta, final);
     return creado;
   }
 
   return {
     leer, guardar, subir, crearSiFalta,
-    // Lo último conocido, sin volver a preguntar a la cuenta (null si no se ha leído o no existe).
-    leerConocido: (ruta) => (enNube.has(ruta) ? conPendientes(ruta) : null),
+    // Lo último conocido, sin volver a preguntar a la cuenta: null si no existe, undefined si no se sabe.
+    leerConocido: (ruta) => (seConoce(ruta) ? conPendientes(ruta) : undefined),
     cuantosPendientes: () => pendientes.leer().length,
   };
 }
@@ -394,6 +486,8 @@ const DATOS_INCORRECTOS = 'El correo o la contraseña no son correctos.';
 const MENSAJES = {
   'sin-conexion': SIN_INTERNET,
   'sin-copia': 'Sin internet y sin copia en este celular: conéctate una vez para descargar tus datos.',
+  'sin-respuesta': 'Tu cuenta no respondió a tiempo. Revisa la señal y vuelve a intentarlo.',
+  'crear-sin-respuesta': 'No llegó la respuesta. Quizás la cuenta sí se creó: cuando tengas mejor señal, prueba primero con "Entrar".',
   'auth/network-request-failed': SIN_INTERNET,
   unavailable: SIN_INTERNET,
   'auth/invalid-credential': DATOS_INCORRECTOS,

@@ -7,11 +7,13 @@
 //   que cada dueño vea solo lo suyo.
 // - Dos dispositivos a la vez no se pisan: ver js/logica/cuenta.js.
 // - Sin internet, o si Firebase no carga, se usa la copia de la cuenta que quedó en este dispositivo.
+// - Con mala señal se espera poco (ESPERA_DATOS en total) y también se usa la copia. Lo que llega tarde
+//   queda guardado y se ve al volver a abrir la pestaña: aquí nunca se redibuja una pantalla.
 // - Firebase se importa directo desde Google (sin npm), y solo si hay configuración.
 
 import {
   elegirDestino, partesDeRuta, crearSincronizador, errorConCodigo, esSinInternet, mensajeDeError, tamanoDocumento,
-  RUTAS, TAMANO_AVISO,
+  conLimite, crearEspera, RUTAS, TAMANO_AVISO,
 } from './logica/cuenta.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
@@ -19,11 +21,18 @@ const CLAVE_CUENTA = 'tetristruck-cuenta';           // uid con sesión en este 
 const CLAVE_PENDIENTES = 'tetristruck-pendientes';   // + '-' + uid: cambios que faltan por subir
 const CLAVE_COPIA = 'tetristruck-copia';             // + '-' + uid + '-menu': lo último visto de la cuenta
 const REINTENTAR_CADA = 20000;
+const ESPERA_DATOS = 4000;       // lo más que una pantalla espera a internet para mostrar sus datos
+const PAUSA = 20000;             // si se venció, por este rato se usa la copia sin esperar
+const ESPERA_CUENTA = 20000;     // entrar, crear cuenta, recuperar la contraseña y subir los datos
+const ESPERA_CONEXION = 30000;   // después se da por perdida y se puede volver a intentar
+
+const espera = crearEspera({ limite: ESPERA_DATOS, pausa: PAUSA });
 
 // ---------- Conexión ----------
 
 let promesaConexion = null;
-let conexion = null;          // { auth, db, moduloAuth, moduloFirestore }
+let servicios = null;         // { auth, db, moduloAuth, moduloFirestore }: se crean una sola vez
+let conexion = null;          // lo mismo, cuando ya se sabe si hay sesión
 let sincronizador = null;     // el de la cuenta en uso (también sin internet, con su copia), o null
 
 // Conecta una sola vez. Devuelve null si este computador no tiene js/firebase-config.js.
@@ -35,8 +44,31 @@ export function conectarFirebase() {
   return promesaConexion;
 }
 
+// Igual, pero avisa con un error si no responde. La conexión sigue por detrás.
+export function esperarConexion() {
+  return conLimite(conectarFirebase(), ESPERA_CUENTA);
+}
+
+// Al tocar "Reintentar" se vuelve a esperar a internet, aunque recién no haya respondido.
+export function volverAEsperar() {
+  espera.reanudar();
+}
+
 async function conectar() {
   if (typeof window === 'undefined') return null;   // pruebas con Node: sin Firebase
+  servicios ??= await crearServicios();
+  if (!servicios) return null;
+  const { auth, moduloAuth } = servicios;
+  // Espera a saber si ya había una sesión guardada.
+  await conLimite(auth.authStateReady(), ESPERA_CONEXION, 'sin-conexion');
+  conexion = servicios;
+  moduloAuth.onAuthStateChanged(auth, cambioUsuario);
+  if (auth.currentUser) cambioUsuario(auth.currentUser);
+  else olvidarSesion();   // la sesión ya no vale: tampoco se usa la copia
+  return conexion;
+}
+
+async function crearServicios() {
   const firebaseConfig = await leerConfiguracion();
   if (!firebaseConfig) return null;
 
@@ -54,13 +86,7 @@ async function conectar() {
   const db = initializeFirestore(app, {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),   // copia para leer sin internet
   });
-  conexion = { auth, db, moduloAuth, moduloFirestore };
-
-  await auth.authStateReady();   // espera a saber si ya había una sesión guardada
-  moduloAuth.onAuthStateChanged(auth, cambioUsuario);
-  if (auth.currentUser) cambioUsuario(auth.currentUser);
-  else olvidarSesion();   // la sesión ya no vale: tampoco se usa la copia
-  return conexion;
+  return { auth, db, moduloAuth, moduloFirestore };
 }
 
 // Pregunta primero si el archivo existe, para distinguir "no hay configuración" de "no hay internet".
@@ -68,7 +94,7 @@ async function leerConfiguracion() {
   const direccion = new URL('./firebase-config.js', import.meta.url);
   let respuesta;
   try {
-    respuesta = await fetch(direccion);
+    respuesta = await conLimite(fetch(direccion), ESPERA_CONEXION);
   } catch {
     throw errorConCodigo('sin-conexion');
   }
@@ -118,22 +144,37 @@ export function alCambiarUsuario(funcion) {
   return () => avisarA.delete(funcion);
 }
 
+// Estas acciones sí esperan la respuesta real. "limitar" reparte ESPERA_CUENTA entre conectar y la acción.
 async function conAuth(hacer) {
-  const conectado = await conectarFirebase();
+  const hasta = Date.now() + ESPERA_CUENTA;
+  const limitar = (promesa, codigo) => conLimite(promesa, hasta - Date.now(), codigo);
+  const conectado = await limitar(conectarFirebase());
   if (!conectado) throw errorConCodigo('config-mala');
-  await hacer(conectado.moduloAuth, conectado.auth);
+  await hacer(conectado.moduloAuth, conectado.auth, limitar);
   cambioUsuario(conectado.auth.currentUser);
   return usuarioActual();
 }
 
 export function iniciarSesionConCorreo(correo, contrasena) {
-  return conAuth((m, auth) => m.signInWithEmailAndPassword(auth, correo.trim(), contrasena));
+  return conAuth((m, auth, limitar) => limitar(m.signInWithEmailAndPassword(auth, correo.trim(), contrasena)));
 }
 
 export function crearCuentaConCorreo(correo, contrasena) {
-  return conAuth((m, auth) => m.createUserWithEmailAndPassword(auth, correo.trim(), contrasena));
+  return conAuth((m, auth, limitar) => limitar(
+    m.createUserWithEmailAndPassword(auth, correo.trim(), contrasena), 'crear-sin-respuesta',
+  ));
 }
 
+// Pide a Firebase que envíe el enlace para cambiar la contraseña de la cuenta (no la del modo dueño).
+// Si el correo no tiene cuenta tampoco falla: así nadie puede averiguar qué correos la tienen.
+export async function recuperarContrasena(correo) {
+  if (!correo.trim()) throw errorConCodigo('auth/missing-email');
+  await conAuth((m, auth, limitar) => limitar(m.sendPasswordResetEmail(auth, correo.trim())).catch((error) => {
+    if (error.code !== 'auth/user-not-found') throw error;
+  }));
+}
+
+// Sin límite: en la ventana de Google el dueño puede demorarse lo que necesite.
 export function iniciarSesionConGoogle() {
   return conAuth((m, auth) => m.signInWithPopup(auth, new m.GoogleAuthProvider()));
 }
@@ -185,8 +226,13 @@ function nuevoSincronizador(uid) {
       leer: () => leerClave(clave) ?? [],
       escribir: (lista) => localStorage.setItem(clave, JSON.stringify(lista)),
     },
-    copias: { leer: (ruta) => leerCopia(uid, ruta), escribir: (ruta, dato) => escribirCopia(uid, ruta, dato) },
+    copias: {
+      leer: (ruta) => leerCopia(uid, ruta),
+      // Una respuesta que llega después de cerrar sesión no vuelve a dejar la copia.
+      escribir: (ruta, dato) => { if (leerTexto(CLAVE_CUENTA) === uid) escribirCopia(uid, ruta, dato); },
+    },
     enLinea,
+    limitar: espera.esperar,
     alCambiar: (estado) => { if (propio === sincronizador) mostrarEstado(estado); },
   });
   return propio;
@@ -220,9 +266,19 @@ function borrarCopias(uid) {
 }
 
 // El sincronizador de la cuenta, o null si hay que usar el navegador.
-async function sesion() {
+// "rapida": si ya se está usando la cuenta, no espera a que termine de conectar (para guardar).
+async function sesion({ rapida = false } = {}) {
+  if (conexion) return sincronizador;
+  const uid = leerTexto(CLAVE_CUENTA);
+  if (!uid) {
+    // Sin sesión en este dispositivo no se espera nada: se usa el navegador, y se conecta por detrás.
+    sincronizador = null;
+    conectarFirebase().catch(() => {});
+    return null;
+  }
+  if (rapida && sincronizador && sincronizador === sincronizadores.get(uid)) return sincronizador;
   let fallo = null;
-  await conectarFirebase().catch((error) => { fallo = error; });
+  await espera.esperar(conectarFirebase()).catch((error) => { fallo = error; });
   const uidGuardado = leerTexto(CLAVE_CUENTA);
   const destino = elegirDestino({
     conSesion: sincronizador !== null, fallo: fallo !== null, habiaSesion: Boolean(uidGuardado),
@@ -253,7 +309,8 @@ export function cambiosPendientes() {
 
 // Vuelve a intentar cuando regresa la señal, y cada cierto rato por si falló por otra cosa.
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', reintentar);
+  window.addEventListener('online', () => { espera.reanudar(); reintentar(); });
+  window.addEventListener('resize', dejarEspacio);
   setInterval(() => { if (cambiosPendientes() > 0) reintentar(); }, REINTENTAR_CADA);
 }
 
@@ -282,24 +339,26 @@ export function crearAlmacen({
   const lecturas = new WeakMap();
   let ultimaLectura = null;
 
-  function recordar(valor, origen) {
-    ultimaLectura = { origen, base: structuredClone(valor) };
+  // "nuevo": la cuenta no tenía el dato y se mostró el ejemplo.
+  function recordar(valor, origen, nuevo = false) {
+    ultimaLectura = { origen, base: structuredClone(valor), nuevo };
     lecturas.set(valor, ultimaLectura);
   }
 
   async function leerCrudo(actual, conocido) {
     if (!actual) return leerClave(clave);
-    const visto = conocido ? actual.leerConocido(ruta) : null;
-    return visto ?? actual.leer(ruta);
+    const visto = conocido ? actual.leerConocido(ruta) : undefined;
+    return visto === undefined ? actual.leer(ruta) : visto;
   }
 
   const almacen = {
     // "conocido": usa lo último visto, sin volver a preguntar a la cuenta.
     async leer({ conocido = false } = {}) {
       quitarAviso('error');
-      const actual = await conAviso(obtenerSesion);
-      const valor = validar(await conAviso(() => leerCrudo(actual, conocido))) ?? porDefecto();
-      recordar(valor, actual);
+      const actual = await conAviso(() => obtenerSesion({ rapida: conocido }));
+      const guardado = validar(await conAviso(() => leerCrudo(actual, conocido)));
+      const valor = guardado ?? porDefecto();
+      recordar(valor, actual, guardado === null);
       return valor;
     },
 
@@ -310,7 +369,7 @@ export function crearAlmacen({
     // "base" es opcional: cómo estaba el dato cuando se empezó a editar.
     async guardar(valor, base) {
       quitarAviso('error');
-      const actual = await conAviso(obtenerSesion);
+      const actual = await conAviso(() => obtenerSesion({ rapida: true }));
       const lectura = lecturas.get(valor) ?? ultimaLectura;
       return conAviso(async () => {
         // Se leyó de un lado y se guardaría en otro (alguien entró o salió en otra ventana).
@@ -321,7 +380,7 @@ export function crearAlmacen({
           return final;
         }
         const antes = base ?? lectura?.base ?? await almacen.leer();
-        const resultado = await actual.guardar(ruta, elegirCampos(valor), elegirCampos(antes));
+        const resultado = await actual.guardar(ruta, elegirCampos(valor), elegirCampos(antes), { nuevo: lectura?.nuevo });
         recordar(valor, actual);
         avisarTamano(resultado);
         return resultado;
@@ -333,7 +392,7 @@ export function crearAlmacen({
 
     // Sube los datos del navegador si la cuenta no los tiene. Devuelve si los subió.
     async subirDelNavegador() {
-      const actual = await obtenerSesion();
+      const actual = await obtenerSesion({ rapida: true });
       if (!actual) throw errorConCodigo('sesion-cambiada');
       return actual.crearSiFalta(ruta, almacen.delNavegador());
     },
@@ -384,11 +443,10 @@ async function conAviso(hacer) {
 
 function mostrarEstado({ pendientes, error }) {
   if (pendientes === 0) { quitarAviso('pendientes'); return; }
-  const cuantos = pendientes === 1 ? '1 cambio guardado solo en este dispositivo' : `${pendientes} cambios guardados solo en este dispositivo`;
+  // Una línea, para no tapar los botones. Qué pasa con esos cambios se explica en Ajustes.
+  const cuantos = `${pendientes} ${pendientes === 1 ? 'cambio' : 'cambios'} por subir`;
   const sinSenal = !error || esSinInternet(error);
-  const motivo = sinSenal ? 'Sin conexión.' : mensajeDeError(error);
-  ponerAviso('pendientes', `${motivo} ${cuantos}: se suben cuando vuelva internet y la app esté abierta. `
-    + 'Si en otro dispositivo cambian el mismo dato, queda lo último que se suba.');
+  ponerAviso('pendientes', sinSenal ? `Sin conexión: ${cuantos}` : `${mensajeDeError(error)} ${cuantos}.`);
 }
 
 function avisarTamano(datos) {
@@ -418,6 +476,16 @@ function dibujarAvisos() {
     document.body.append(caja);
   }
   caja.replaceChildren(...[...avisos].map(([tipo, texto]) => cajaAviso(tipo, texto)));
+  dejarEspacio();
+}
+
+// Mientras haya avisos, agrega espacio al final de la pantalla: así se puede bajar hasta ver el último
+// botón (ej.: "Cerrar evento") sin que lo tapen.
+function dejarEspacio() {
+  const contenido = document.getElementById('contenido');
+  if (!contenido) return;
+  const alto = document.getElementById('avisos-cuenta')?.offsetHeight ?? 0;
+  contenido.style.paddingBottom = avisos.size > 0 ? `calc(var(--espacio) + ${alto + 8}px)` : '';
 }
 
 function cajaAviso(tipo, texto) {

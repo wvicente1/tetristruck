@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   elegirDestino, RUTAS, partesDeRuta, sonIguales, combinar, combinarBodega, combinarMenu, soloCambios, sinBorrados,
-  tamanoDocumento, crearSincronizador, resumenDeSubida, mensajeDeError, errorConCodigo,
+  tamanoDocumento, crearSincronizador, crearEspera, conLimite, resumenDeSubida, mensajeDeError, errorConCodigo,
 } from './cuenta.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
@@ -34,14 +34,15 @@ function nubeFalsa() {
   };
 }
 
-function dispositivo(nube) {
+function dispositivo(nube, limites = {}) {
   const aparato = { internet: true, lista: [], estados: [], copias: new Map() };
   const conInternet = (funcion) => (...datos) => {
     if (!aparato.internet) return Promise.reject(errorConCodigo('unavailable'));
     return funcion(...datos);
   };
   // Cerrar y volver a abrir la app: se pierde la memoria, pero quedan los pendientes y las copias.
-  aparato.recargar = () => { aparato.sinc = crearSincronizador({
+  // "directo" es el sincronizador tal cual; "sinc" además espera la subida, para revisar cómo quedó la cuenta.
+  aparato.recargar = () => { aparato.directo = crearSincronizador({
     nube: {
       leer: conInternet((r) => nube.leer(r)),
       leerCache: async (r) => aparato.cache?.[r] ?? null,
@@ -51,7 +52,14 @@ function dispositivo(nube) {
     pendientes: { leer: () => copia(aparato.lista), escribir: (lista) => { aparato.lista = copia(lista); } },
     enLinea: () => aparato.internet,
     alCambiar: (estado) => aparato.estados.push(estado),
-  }); };
+    ...limites,
+  });
+  const { directo } = aparato;
+  aparato.sinc = { ...directo, async guardar(ruta, ...datos) {
+    const antes = await directo.guardar(ruta, ...datos);
+    await directo.subir();
+    return directo.leerConocido(ruta) ?? antes;
+  } }; };
   aparato.recargar();
   return aparato;
 }
@@ -359,6 +367,136 @@ test('más de 1 MB no se guarda ni queda pendiente', async () => {
 });
 
 // ---------- Subir datos y mensajes ----------
+
+// ---------- Mala señal: internet no responde, o responde tarde ----------
+
+const NUNCA = new Promise(() => {});
+const dormir = (ms) => new Promise((seguir) => { setTimeout(seguir, ms); });
+
+test('esperas: el límite es uno solo para todas las seguidas, y después no se espera', async () => {
+  const espera = crearEspera({ limite: 80, pausa: 200 });
+  const partio = Date.now();
+  await espera.esperar(dormir(50));                                             // gasta parte del límite
+  await assert.rejects(espera.esperar(NUNCA), { code: 'sin-respuesta' });       // usa solo lo que quedaba
+  for (let i = 0; i < 5; i += 1) await assert.rejects(espera.esperar(NUNCA), { code: 'sin-respuesta' });
+  assert.ok(Date.now() - partio < 180, `demoró ${Date.now() - partio} ms`);
+  espera.reanudar();
+  assert.equal(await espera.esperar(Promise.resolve('ok')), 'ok');
+});
+
+test('conLimite deja pasar la respuesta y los errores reales', async () => {
+  assert.equal(await conLimite(Promise.resolve(3), 50), 3);
+  await assert.rejects(conLimite(Promise.reject(errorConCodigo('permission-denied')), 50), { code: 'permission-denied' });
+  await assert.rejects(conLimite(NUNCA, 5, 'otro'), { code: 'otro' });
+});
+
+test('una lectura que llega tarde no detiene la pantalla y se ve la próxima vez', async () => {
+  const nube = nubeFalsa();
+  nube.documentos.set(BODEGA, { contenido: { pan: 50 }, cambios: ['x'] });
+  const leerNube = nube.leer;
+  nube.leer = async (ruta) => { await dormir(60); return leerNube(ruta); };
+  const aparato = dispositivo(nube, { limitar: (promesa) => conLimite(promesa, 20) });
+  aparato.copias.set(BODEGA, { contenido: { pan: 10 }, cambios: [] });
+  assert.deepEqual(await aparato.directo.leer(BODEGA), { pan: 10 });
+  await dormir(80);
+  assert.deepEqual(aparato.directo.leerConocido(BODEGA), { pan: 50 });
+  assert.equal(aparato.copias.get(BODEGA).contenido.pan, 50);
+});
+
+test('una lectura atrasada no reemplaza algo más nuevo', async () => {
+  const nube = nubeFalsa();
+  nube.documentos.set(BODEGA, { contenido: { pan: 10 }, cambios: [] });
+  let responder;
+  const aparato = dispositivo(nube);
+  await aparato.directo.leer(BODEGA);
+  nube.leer = () => new Promise((seguir) => { responder = () => seguir({ contenido: { pan: 10 }, cambios: [] }); });
+  const lectura = aparato.directo.leer(BODEGA);
+  await aparato.sinc.guardar(BODEGA, { pan: 7 }, { pan: 10 });
+  responder();
+  assert.deepEqual(await lectura, { pan: 7 });
+  assert.equal(aparato.copias.get(BODEGA).contenido.pan, 7);
+});
+
+test('guardar no espera la subida, y muchos guardados con mala señal no se pierden ni se duplican', async () => {
+  const nube = nubeFalsa();
+  nube.documentos.set(BODEGA, { contenido: { pan: 100, papas: 5 }, cambios: [] });
+  const buena = nube.transaccion.bind(nube);
+  nube.transaccion = () => NUNCA;
+  const aparato = dispositivo(nube, { limiteSubida: 40, avisarA: 10 });
+  await aparato.directo.leer(BODEGA);
+  const partio = Date.now();
+  for (let i = 0; i < 10; i += 1) {
+    const bodega = aparato.directo.leerConocido(BODEGA);
+    await aparato.directo.guardar(BODEGA, { ...bodega, pan: bodega.pan - 3 }, bodega);
+  }
+  assert.ok(Date.now() - partio < 30, `demoró ${Date.now() - partio} ms`);
+  assert.equal(aparato.directo.leerConocido(BODEGA).pan, 70);
+  assert.equal(aparato.lista.length, 10);
+  await dormir(20);
+  assert.equal(aparato.estados.at(-1).pendientes, 10);   // avisa aunque la subida siga pegada
+  await dormir(50);
+  nube.transaccion = buena;
+  await aparato.directo.subir();
+  assert.deepEqual(nube.documentos.get(BODEGA).contenido, { pan: 70, papas: 5 });
+  assert.equal(aparato.lista.length, 0);
+  assert.equal(aparato.estados.at(-1).pendientes, 0);
+});
+
+test('señal que va y viene a mitad de una subida: el descuento queda una sola vez', async () => {
+  // Se corta después de que la cuenta guardó (la respuesta se pierde), o antes (la subida llega tarde).
+  for (const corte of ['despues', 'antes']) {
+    const nube = nubeFalsa();
+    nube.documentos.set(BODEGA, { contenido: { pan: 10 }, cambios: [] });
+    const buena = nube.transaccion.bind(nube);
+    let atrasada = null;
+    let cortada = true;
+    nube.transaccion = async (ruta, funcion) => {
+      if (!cortada) return buena(ruta, funcion);
+      if (corte === 'despues') await buena(ruta, funcion);
+      else atrasada = () => buena(ruta, funcion);
+      return NUNCA;
+    };
+    const aparato = dispositivo(nube, { limiteSubida: 20 });
+    await aparato.directo.leer(BODEGA);
+    await aparato.directo.guardar(BODEGA, { pan: 7 }, { pan: 10 });
+    await aparato.directo.subir();
+    assert.equal(aparato.lista.length, 1, corte);                // no se sabe si llegó: sigue pendiente
+    assert.equal(aparato.directo.leerConocido(BODEGA).pan, 7, corte);
+    aparato.internet = false;
+    await aparato.directo.subir();
+    aparato.internet = true;
+    cortada = false;
+    await aparato.directo.subir();
+    await atrasada?.();                                          // la que estaba pegada llega al final
+    assert.equal(nube.documentos.get(BODEGA).contenido.pan, 7, corte);
+    assert.equal(aparato.lista.length, 0, corte);
+    assert.equal((await aparato.directo.leer(BODEGA)).pan, 7, corte);
+  }
+});
+
+test('si no se puede anotar en el navegador, guardar falla y no queda nada a medias', async () => {
+  const nube = nubeFalsa();
+  nube.documentos.set(BODEGA, { contenido: { pan: 10 }, cambios: [] });
+  const sinc = crearSincronizador({
+    nube, enLinea: () => true,
+    pendientes: { leer: () => [], escribir: () => { throw Object.assign(new Error('lleno'), { name: 'QuotaExceededError' }); } },
+  });
+  await sinc.leer(BODEGA);
+  await assert.rejects(sinc.guardar(BODEGA, { pan: 7 }, { pan: 10 }), { name: 'QuotaExceededError' });
+  assert.equal(sinc.leerConocido(BODEGA).pan, 10);
+  assert.equal(nube.documentos.get(BODEGA).contenido.pan, 10);
+});
+
+test('si el menú de otro llega mientras se edita el ejemplo, no se borra lo suyo', async () => {
+  const nube = nubeFalsa();
+  const aparato = dispositivo(nube);
+  await aparato.directo.leer(MENU);
+  nube.documentos.set(MENU, { contenido: copia(EJEMPLO), cambios: ['del-otro'] });
+  await aparato.directo.leer(MENU);                              // llegó por detrás
+  await aparato.directo.guardar(MENU, { ...EJEMPLO, productos: EJEMPLO.productos.slice(1) }, EJEMPLO, { nuevo: true });
+  await aparato.directo.subir();
+  assert.equal(nube.documentos.get(MENU).contenido.productos.length, EJEMPLO.productos.length);
+});
 
 test('resumen de lo que se sube: solo lo que falta en la cuenta', () => {
   const navegador = { menu: { productos, insumos }, bodega: { pan: 1, papas: 0 }, negocio, contabilidad: null };
