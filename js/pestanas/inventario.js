@@ -485,9 +485,15 @@ function vistaCargaConfirmada(evento) {
     </section>`;
 }
 
+function motivoNoDeshacer(evento) {
+  if (!cargaConfirmada(evento)) return 'La carga ya no está confirmada.';
+  if (evento.estado === 'en-curso') return 'No se puede deshacer: Caja ya empezó a vender con esta carga.';
+  return 'El evento ya se cerró: la carga no se puede deshacer.';
+}
+
 function zonaDeshacer(evento) {
   if (!sePuedeDeshacer(evento)) {
-    return '<p class="texto-suave">El evento ya se cerró: la carga no se puede deshacer.</p>';
+    return `<p class="texto-suave">${motivoNoDeshacer(evento)}</p>`;
   }
   if (confirmar === 'deshacer') {
     return cajaConfirmar('¿Deshacer la carga? Todo lo cargado vuelve a la bodega y se borra el stock inicial del evento.',
@@ -592,7 +598,7 @@ async function confirmarCarga() {
 async function deshacerCarga() {
   const evento = await leerEvento(eventoId);
   if (!sePuedeDeshacer(evento)) {
-    aviso = 'Esta carga no se puede deshacer (ya no está confirmada o el evento se cerró).';
+    aviso = motivoNoDeshacer(evento);
     await recargarEventos();
     return;
   }
