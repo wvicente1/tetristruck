@@ -6,14 +6,12 @@
 // a la bodega con agregarStock (js/logica/stock.js, de Simon). Los cálculos están en
 // js/logica/compras.js.
 
-import { leerEvento, guardarEvento } from '../datos.js';
+import { leerEvento, guardarEvento, leerMenu, leerBodega, agregarStock } from '../datos.js';
 import {
   listaDeCompras, revisarPrecio, marcarComprado, desmarcarComprado, resumenCompras,
-  revisarDeshacer, esLaMismaCompra,
+  revisarDeshacer, esLaMismaCompra, conFormaDeCompra,
 } from '../logica/compras.js';
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
-import { insumos } from '../../datos-simulados/catalogo.js';
-import { leerBodega, agregarStock } from '../logica/stock.js';
 import { cargaConfirmada } from '../logica/inventario.js';
 import {
   formatoPesos, formatoCantidad, escaparHtml, partesDeFecha, leerNumero, limpiarEntero,
@@ -21,6 +19,7 @@ import {
 
 let zona = null;           // donde se dibuja esta pantalla
 let evento = null;         // el evento con su lista de compras
+let insumos = [];          // los de Inventario
 let preciosEscritos = {};  // { número de fila: texto escrito en "Pagaste" }
 let problema = null;       // { indice, texto } si un precio está mal escrito
 let mensaje = '';
@@ -31,8 +30,10 @@ function comoTexto(monto) {
   return monto.toLocaleString('es-CL');
 }
 
+// Si el insumo se borró de Inventario después de armar la lista, la compra igual se puede ver.
 function buscarInsumo(insumoId) {
-  return insumos.find((insumo) => insumo.id === insumoId);
+  return insumos.find((insumo) => insumo.id === insumoId)
+    ?? { nombre: `${insumoId} (ya no está en Inventario)`, unidad: '', compra: { nombre: 'compra', cantidad: 1 } };
 }
 
 // ---------- Acciones ----------
@@ -236,6 +237,7 @@ function preciosEstimados() {
 // Muestra la lista de compras de un evento dentro de "contenedor".
 // "alVolver" se llama cuando el dueño toca "Volver a eventos".
 export async function mostrarCompras(contenedor, eventoPlanificado, alVolver) {
+  insumos = conFormaDeCompra((await leerMenu()).insumos);
   evento = await conListaDeCompras(eventoPlanificado);
   volver = alVolver;
   mensaje = '';
