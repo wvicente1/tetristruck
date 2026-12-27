@@ -8,7 +8,7 @@
 
 import {
   ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
-  empezarNuevoEvento, noAtendidos, agotamientos, incidentes,
+  empezarNuevoEvento, noAtendidos, agotamientos, incidentes, insumosDelEvento, buscarProducto, escaparHtml,
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
 import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
@@ -73,9 +73,9 @@ function textoDiferencia(diferencia) {
   return { clase: 'cierre-error', texto: `❌ Faltan ${formatoPesos(-diferencia)}` };
 }
 
-// Insumos que se cuentan al cierre: los clave que se cargaron al camión.
+// Insumos que se cuentan al cierre: los clave que usan los productos del evento y se cargaron al camión.
 function insumosClave() {
-  return Object.keys(stock).filter((insumoId) => stock[insumoId].clave && stockInicial[insumoId] > 0);
+  return insumosDelEvento().filter((insumoId) => stock[insumoId].clave && stockInicial[insumoId] > 0);
 }
 
 // 1500 g → "1.500 g"
@@ -290,20 +290,28 @@ function filaConteo(insumoId) {
   return `
     <li class="cierre-conteo cierre-destino-${insumo.destino}">
       <div class="cierre-conteo-nombre">
-        <strong>${insumo.nombre}</strong>
-        <small class="texto-suave">Debería quedar ${formatoCantidad(teorico, insumo.unidad)}${dura}</small>
+        <strong>${escaparHtml(insumo.nombre)}</strong>
+        <small class="texto-suave">Debería quedar ${escaparHtml(formatoCantidad(teorico, insumo.unidad))}${dura}</small>
       </div>
       <label class="cierre-conteo-campo">
         <input type="number" inputmode="decimal" min="0" value="${teorico}" data-conteo="${insumoId}"
-          aria-label="Sobrante contado de ${insumo.nombre}">
-        <span>${insumo.unidad}</span>
+          aria-label="Sobrante contado de ${escaparHtml(insumo.nombre)}">
+        <span>${escaparHtml(insumo.unidad)}</span>
       </label>
-      <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${insumo.nombre}">${opciones}</select>
-      <small class="${merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma'}" data-merma="${insumoId}">${textoMerma(merma, insumo.unidad)}</small>
+      <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${escaparHtml(insumo.nombre)}">${opciones}</select>
+      <small class="${merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma'}" data-merma="${insumoId}">${escaparHtml(textoMerma(merma, insumo.unidad))}</small>
     </li>`;
 }
 
 function dibujarConteo() {
+  // Ej: un evento donde solo se venden bebidas en lata.
+  if (insumosClave().length === 0) {
+    return `
+    <section class="tarjeta cierre-tarjeta">
+      ${tituloPaso(2, 'Cuenta lo que sobró')}
+      <p class="cierre-nota cierre-nota-ok">✓ Este evento no usa insumos perecibles o caros: no hay nada que contar.</p>
+    </section>`;
+  }
   return `
     <section class="tarjeta cierre-tarjeta">
       ${tituloPaso(2, 'Cuenta lo que sobró')}
@@ -339,8 +347,8 @@ function barrasMerma(mermas) {
       m.botado > 0 ? `se botan ${formatoCantidad(m.botado, m.unidad)}` : '',
     ].filter(Boolean).join(' · ');
     return `
-      <li title="${m.nombre}: ${formatoPesos(m.costoMerma)}">
-        <div class="cierre-barras-texto"><span>${m.nombre} <small class="texto-suave">${detalle}</small></span>
+      <li title="${escaparHtml(m.nombre)}: ${formatoPesos(m.costoMerma)}">
+        <div class="cierre-barras-texto"><span>${escaparHtml(m.nombre)} <small class="texto-suave">${escaparHtml(detalle)}</small></span>
           <strong>${formatoPesos(m.costoMerma)}</strong></div>
         <div class="cierre-barras-fondo"><span style="width: ${Math.max(3, (m.costoMerma / mayor) * 100)}%"></span></div>
       </li>`;
@@ -356,7 +364,7 @@ function dibujarIncidentes(lista = []) {
   const filas = lista.map((i) => `
     <li class="cierre-incidente">
       <span class="cierre-incidente-emoji" aria-hidden="true">${EMOJI_MOTIVO[i.motivo] ?? '❓'}</span>
-      <span><strong>${formatoCantidad(i.cantidad, stock[i.insumoId].unidad)} de ${stock[i.insumoId].nombre}</strong>
+      <span><strong>${escaparHtml(`${formatoCantidad(i.cantidad, stock[i.insumoId].unidad)} de ${stock[i.insumoId].nombre}`)}</strong>
         <small class="texto-suave">· ${TEXTO_MOTIVO[i.motivo] ?? i.motivo} ·
           ${new Date(i.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</small></span>
     </li>`).join('');
@@ -372,7 +380,7 @@ function dibujarDemandaNoAtendida(c) {
     return '<p class="cierre-nota cierre-nota-ok">🎉 No se agotó nada: alcanzó para todos.</p>';
   }
   const filas = [...productosAfectados].map((productoId) => {
-    const producto = productos.find((p) => p.id === productoId);
+    const producto = buscarProducto(productoId);
     const pedidos = c.noAtendidos.filter((r) => r.productoId === productoId).length;
     const hora = c.agotamientos[productoId]
       ? `se agotó a las ${new Date(c.agotamientos[productoId]).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}`
@@ -382,7 +390,7 @@ function dibujarDemandaNoAtendida(c) {
     return `
       <li class="cierre-falto">
         <span class="cierre-falto-sello" aria-hidden="true">AGOTADO</span>
-        <strong>${producto.nombre}</strong>
+        <strong>${escaparHtml(producto.nombre)}</strong>
         <small class="texto-suave">${hora || 'no se agotó, pero faltó'}</small>
         <span class="cierre-falto-gente">${personas}
           <b>${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} sin atender</b></span>
@@ -400,7 +408,7 @@ function dibujarCierreHecho() {
   const bodega = c.vuelveABodega.length === 0
     ? '<p class="texto-suave">Nada vuelve a bodega.</p>'
     : `<p class="cierre-chips">${c.vuelveABodega.map(({ insumoId, cantidad }) => `
-        <span class="cierre-chip">${stock[insumoId].nombre} · ${formatoCantidad(cantidad, stock[insumoId].unidad)}</span>`).join('')}</p>`;
+        <span class="cierre-chip">${escaparHtml(`${stock[insumoId].nombre} · ${formatoCantidad(cantidad, stock[insumoId].unidad)}`)}</span>`).join('')}</p>`;
 
   return `
     <section class="cierre-heroe ${gano ? 'cierre-heroe-gano' : 'cierre-heroe-perdio'}">
