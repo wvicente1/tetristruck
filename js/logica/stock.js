@@ -6,12 +6,15 @@
 //   Forma: { insumoId: { nombre, unidad, cantidad, ... } }. Lo recibe cada función como dato,
 //   porque hoy vive en js/pestanas/evento-en-curso.js y después saldrá de "confirmar carga".
 // - La BODEGA: lo que queda guardado entre eventos. Sube al comprar y al volver el sobrante.
-//   Forma: { insumoId: cantidad }. Se guarda en el navegador mientras no haya Firebase.
+//   Forma: { insumoId: cantidad }. Con sesión iniciada se guarda en la cuenta del dueño (Firestore);
+//   sin sesión, en el navegador. Lo decide crearAlmacen, en js/firebase.js.
 //
 // Las cantidades van siempre en la unidad del insumo (g, unid., lámina).
 // La receta de un producto es producto.insumos = [{ insumoId, cantidad }] (lo que lleva 1 unidad).
 
 import { bodega as bodegaInicial } from '../../datos-simulados/bodega.js';
+import { RUTAS } from './cuenta.js';
+import { crearAlmacen } from '../firebase.js';
 
 // ---------- Camión: descontar y devolver por receta ----------
 
@@ -37,26 +40,32 @@ export function devolverPorReceta(producto, cantidad, stock) {
 
 // ---------- Bodega: leer y agregar ----------
 
-// Misma clave que usaba la versión de prueba de Vicente (js/pestanas/bodega-prueba.js),
-// para no perder lo que ya se compró en el Calendario.
-const CLAVE_BODEGA = 'tetristruck-bodega-prueba';
+export const almacenBodega = crearAlmacen({
+  ruta: RUTAS.bodega,
+  // Misma clave que usaba la versión de prueba de Vicente (js/pestanas/bodega-prueba.js),
+  // para no perder lo que ya se compró en el Calendario.
+  clave: 'tetristruck-bodega-prueba',
+  validar: (guardado) => (guardado !== null && typeof guardado === 'object' && !Array.isArray(guardado) ? guardado : null),
+  porDefecto: () => ({ ...bodegaInicial }),
+  paraNavegador: sinNegativos,   // en la cuenta lo hace combinarBodega, después de sumar la diferencia
+});
 
 // Devuelve la bodega guardada. Si no hay nada guardado (o el dato está dañado),
 // parte de la bodega simulada de datos-simulados/bodega.js.
 export async function leerBodega() {
-  try {
-    return JSON.parse(localStorage.getItem(CLAVE_BODEGA)) ?? { ...bodegaInicial };
-  } catch {
-    return { ...bodegaInicial };
-  }
+  return almacenBodega.leer();
 }
 
 // Suma "cantidad" del insumo a la bodega (al marcar comprado o al volver el sobrante del cierre).
 // Con una cantidad negativa la resta (al deshacer una compra), sin bajar de 0.
 // Devuelve la bodega ya actualizada.
+// En la cuenta se suma la diferencia a lo que haya en ese momento: por eso, si dos dispositivos
+// descuentan a la vez, cuentan los dos.
 export async function agregarStock(insumoId, cantidad) {
-  const bodega = await leerBodega();
-  bodega[insumoId] = Math.max(0, (bodega[insumoId] ?? 0) + cantidad);
-  localStorage.setItem(CLAVE_BODEGA, JSON.stringify(bodega));
-  return bodega;
+  const bodega = await almacenBodega.leer({ conocido: true });
+  return almacenBodega.guardar({ ...bodega, [insumoId]: (bodega[insumoId] ?? 0) + cantidad }, bodega);
+}
+
+function sinNegativos(bodega) {
+  return Object.fromEntries(Object.entries(bodega).map(([id, cantidad]) => [id, Math.max(0, cantidad)]));
 }

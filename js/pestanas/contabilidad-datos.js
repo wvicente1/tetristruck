@@ -1,16 +1,17 @@
 // Leer y guardar los datos de la contabilidad: gastos, compras, ventas anotadas a mano y estados.
 // Responsable: Persona 1 (Simon).
 //
-// Mientras no haya Firebase, se guardan en el navegador (localStorage) como
+// Con sesión iniciada se guardan en la cuenta del dueño (Firestore, en "privado"); sin sesión, en el
+// navegador (localStorage). Lo decide crearAlmacen, en js/firebase.js. La forma es:
 //   { gastos, compras, ventas, estados, mostrarEjemplo }
 // - estados: { eventoId: 'abierto' | 'cerrado' } (el estado de cada evento en la contabilidad)
 // - mostrarEjemplo: si se muestran los 15 eventos simulados (parte apagado)
-// Cuando llegue Firebase, solo se cambia este archivo. Los campos de cada lista están en
-// js/logica/contabilidad.js.
+// Los campos de cada lista están en js/logica/contabilidad.js.
 //
-// OJO: por ahora estos datos viven solo en este navegador. Por eso existe "Descargar respaldo".
+// OJO: sin sesión estos datos viven solo en este navegador. Por eso existe "Descargar respaldo".
 
-const CLAVE_CONTABILIDAD = 'tetristruck-contabilidad';
+import { RUTAS } from '../logica/cuenta.js';
+import { crearAlmacen } from '../firebase.js';
 
 export function contabilidadVacia() {
   return { gastos: [], compras: [], ventas: [], estados: {}, mostrarEjemplo: false };
@@ -20,27 +21,33 @@ function esObjeto(valor) {
   return valor !== null && typeof valor === 'object' && !Array.isArray(valor);
 }
 
+// Lo guardado con todos sus campos, o null si falta o está dañado.
+function validar(guardado) {
+  const conListas = [guardado?.gastos, guardado?.compras, guardado?.ventas].every(Array.isArray);
+  if (!conListas) return null;
+  return {
+    gastos: guardado.gastos,
+    compras: guardado.compras,
+    ventas: guardado.ventas,
+    estados: esObjeto(guardado.estados) ? guardado.estados : {},
+    mostrarEjemplo: guardado.mostrarEjemplo === true,
+  };
+}
+
+export const almacenContabilidad = crearAlmacen({
+  ruta: RUTAS.contabilidad,
+  clave: 'tetristruck-contabilidad',
+  validar,
+  porDefecto: contabilidadVacia,
+  soloCampos: ['gastos', 'compras', 'ventas', 'estados', 'mostrarEjemplo'],
+});
+
 export async function leerContabilidad() {
-  try {
-    const guardado = JSON.parse(localStorage.getItem(CLAVE_CONTABILIDAD));
-    if (Array.isArray(guardado?.gastos) && Array.isArray(guardado?.compras) && Array.isArray(guardado?.ventas)) {
-      return {
-        gastos: guardado.gastos,
-        compras: guardado.compras,
-        ventas: guardado.ventas,
-        estados: esObjeto(guardado.estados) ? guardado.estados : {},
-        mostrarEjemplo: guardado.mostrarEjemplo === true,
-      };
-    }
-  } catch {
-    // dato dañado: se parte vacío
-  }
-  return contabilidadVacia();
+  return almacenContabilidad.leer();
 }
 
 export async function guardarContabilidad(datos) {
-  const { gastos, compras, ventas, estados, mostrarEjemplo } = datos;
-  localStorage.setItem(CLAVE_CONTABILIDAD, JSON.stringify({ gastos, compras, ventas, estados, mostrarEjemplo }));
+  await almacenContabilidad.guardar(datos);
 }
 
 // Id nuevo y único, p. ej. "gasto-lq3x9k2a-4f7h".

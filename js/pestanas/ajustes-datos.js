@@ -1,44 +1,60 @@
 // Leer y guardar lo de Ajustes: el negocio, la contraseña del modo dueño y el modo actual.
 // Responsable: Persona 1 (Simon).
 //
-// Mientras no haya Firebase, se guarda en el navegador (localStorage). Cuando llegue Firebase,
-// solo se cambia este archivo. Cada dato tiene su propia clave: aquí no se toca el menú, la bodega,
-// los eventos ni la contabilidad.
+// - El negocio: con sesión iniciada, en la cuenta del dueño (Firestore); sin sesión, en el navegador
+//   (localStorage). Lo decide crearAlmacen, en js/firebase.js.
+// - La contraseña y el modo: siempre en el navegador, porque son de cada dispositivo.
+// También junta los datos de este navegador para subirlos a la cuenta la primera vez.
 
 import { negocio as negocioDeEjemplo } from '../../datos-simulados/negocio.js';
+import { RUTAS, resumenDeSubida } from '../logica/cuenta.js';
+import { crearAlmacen, leerClave } from '../firebase.js';
+import { almacenBodega } from '../logica/stock.js';
+import { almacenMenu } from './menu-datos.js';
+import { almacenContabilidad } from './contabilidad-datos.js';
 
-const CLAVE_NEGOCIO = 'tetristruck-negocio';
 const CLAVE_MODO = 'tetristruck-modo';
 export const CLAVE_CONTRASENA = 'tetristruck-contrasena';   // se muestra en la ayuda de Ajustes
 
-// Lo guardado con esa clave, o null si no hay nada o el dato está dañado.
-function leerClave(clave) {
-  try {
-    return JSON.parse(localStorage.getItem(clave));
-  } catch {
-    return null;
-  }
-}
-
 // ---------- Negocio ----------
 
-function leerNegocioGuardado() {
-  const guardado = leerClave(CLAVE_NEGOCIO);
-  return Array.isArray(guardado?.tiposEvento) ? guardado : null;
-}
+const almacenNegocio = crearAlmacen({
+  ruta: RUTAS.negocio,
+  clave: 'tetristruck-negocio',
+  validar: (guardado) => (Array.isArray(guardado?.tiposEvento) ? guardado : null),
+  porDefecto: () => structuredClone(negocioDeEjemplo),
+});
 
 // ¿El dueño ya configuró su negocio? Si no, Ajustes muestra el asistente.
 export async function existeNegocio() {
-  return leerNegocioGuardado() !== null;
+  return almacenNegocio.existe();
 }
 
 // El negocio guardado, o una copia del de ejemplo (misma forma que datos-simulados/negocio.js).
 export async function leerNegocio() {
-  return leerNegocioGuardado() ?? structuredClone(negocioDeEjemplo);
+  return almacenNegocio.leer();
 }
 
-export async function guardarNegocio(negocio) {
-  localStorage.setItem(CLAVE_NEGOCIO, JSON.stringify(negocio));
+// "base" (opcional) es el negocio como estaba al empezar a editarlo: así se guarda solo lo que cambió.
+export async function guardarNegocio(negocio, base) {
+  await almacenNegocio.guardar(negocio, base);
+}
+
+// ---------- Subir los datos de este navegador a la cuenta ----------
+
+const ALMACENES = { negocio: almacenNegocio, menu: almacenMenu, bodega: almacenBodega, contabilidad: almacenContabilidad };
+
+// { porSubir: [{ parte, nombre, detalle }], yaEstan: [nombres] }. Necesita una sesión iniciada.
+export async function revisarSubida() {
+  const partes = Object.keys(ALMACENES);
+  const enCuenta = await Promise.all(partes.map((parte) => ALMACENES[parte].existe()));
+  const juntar = (valor) => Object.fromEntries(partes.map((parte, i) => [parte, valor(parte, i)]));
+  return resumenDeSubida(juntar((parte) => ALMACENES[parte].delNavegador()), juntar((_, i) => enCuenta[i]));
+}
+
+// Sube solo lo que la cuenta no tiene. La copia del navegador no se borra.
+export async function subirDatosDelNavegador(partes) {
+  for (const parte of partes) await ALMACENES[parte].subirDelNavegador();
 }
 
 // ---------- Contraseña ({ sal, hash }, ver js/logica/ajustes.js) ----------
