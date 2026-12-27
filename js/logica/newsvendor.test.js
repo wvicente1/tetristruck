@@ -251,3 +251,15 @@ test('llevar: más del doble de lo sugerido solo avisa', () => {
   assert.equal(revisarElegido('136', 68).aviso, '');
   assert.equal(revisarElegido('20', 0).aviso, '');  // sin sugerencia no hay con qué comparar
 });
+
+test('agotado apenas parte el evento: el ritmo se mide en al menos media hora', () => {
+  // 5 vendidos en 1 minuto (12:00 a 12:01). Sin el mínimo daría cientos por hora; así son 10 por hora.
+  const porHora = demandaPorHora(eventoPasado({ vendidos: 5, agotadoA: '12:01' }), 'completo-italiano');
+  assert.ok(porHora > 9 && porHora < 11, `dio ${porHora}`);
+});
+
+test('un producto que no se subió al camión no enseña que nadie lo quiere', () => {
+  assert.equal(demandaPorHora(eventoPasado({ vendidos: 0, agotadoA: '12:05' }), 'completo-italiano'), null);
+  // Si alguien lo pidió, esos pedidos sí cuentan: 16 en 8 horas = 2 por hora.
+  assert.equal(demandaPorHora(eventoPasado({ vendidos: 0, agotadoA: '12:05', noAtendidos: 16 }), 'completo-italiano'), 2);
+});

@@ -48,13 +48,27 @@ export function resumenDeEventos(registros) {
   };
 }
 
+// ¿El dueño eligió no llevar este producto (0 en la carga)? Caja lo marca agotado desde el principio,
+// pero no se agotó: no estaba.
+function noSeLlevo(evento, productoId) {
+  return evento.carga?.productos?.find((p) => p.productoId === productoId)?.elegido === 0;
+}
+
+// Productos que de verdad se agotaron en un evento, sin repetir: ['completo-italiano', ...]
+export function productosAgotados({ evento, agotamientos = [] }) {
+  const ids = new Set(agotamientos.map(({ productoId }) => productoId));
+  return [...ids].filter((productoId) => !noSeLlevo(evento, productoId));
+}
+
 // Cuántas veces se agotó cada producto: [{ productoId, ofrecido, agotado }],
 // de los que se agotan más seguido a los que menos. Solo los que se agotaron alguna vez.
 export function productosQueSeAgotan(registros) {
   const cuenta = {};
-  for (const { evento, agotamientos } of registros) {
-    const agotados = new Set(agotamientos.map(({ productoId }) => productoId));
+  for (const registro of registros) {
+    const { evento } = registro;
+    const agotados = new Set(productosAgotados(registro));
     for (const { productoId } of evento.productos) {
+      if (noSeLlevo(evento, productoId)) continue;
       cuenta[productoId] ??= { productoId, ofrecido: 0, agotado: 0 };
       cuenta[productoId].ofrecido += 1;
       if (agotados.has(productoId)) cuenta[productoId].agotado += 1;
@@ -130,7 +144,7 @@ export function detalleDeProductos(registro) {
       llevo,
       vendio,
       sobro: llevo !== null && vendio !== null ? Math.max(0, llevo - vendio) : null,
-      agotadoA: agotamientos.find((agotamiento) => agotamiento.productoId === productoId)?.hora ?? null,
+      agotadoA: noSeLlevo(evento, productoId) ? null : agotamientos.find((a) => a.productoId === productoId)?.hora ?? null,
       noAtendidos: noAtendidos.filter((pedido) => pedido.productoId === productoId).length,
     };
   });
