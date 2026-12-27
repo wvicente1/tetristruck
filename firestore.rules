@@ -1,0 +1,11 @@
+// Reglas de seguridad de Firestore. Responsable: Persona 1 (Simon).
+// Se publican en la consola de Firebase: Firestore → Reglas → Publicar. No son secretas.
+// Cada dueño lee y escribe solo lo suyo. Todo lo que no está aquí queda cerrado.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /negocios/{negocioId}/{documento=**} {
+      allow read, write: if request.auth != null && request.auth.uid == negocioId;
+    }
+  }
+}
