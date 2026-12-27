@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   fechaComoTexto, duracionEnHoras, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
   terminaAlDiaSiguiente, diaSiguiente, fechaDeTermino, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
+  separarPorMenu, nombresDeTipos,
 } from './eventos.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 
@@ -150,4 +151,18 @@ test('un evento cerrado en Caja es pasado, aunque sea de hoy', () => {
   ], HOY);
   assert.deepEqual(proximos.map((e) => e.id), ['abierto']);
   assert.deepEqual(pasados.map((e) => e.id), ['cerrado']);
+});
+
+test('productos del evento que el dueño ya borró del Menú', () => {
+  const delEvento = [{ productoId: 'completo-italiano', precio: 2800 }, { productoId: 'churros', precio: 900 }];
+  const { vigentes, borrados } = separarPorMenu(delEvento, [{ id: 'completo-italiano' }, { id: 'cafe' }]);
+  assert.deepEqual(vigentes, [delEvento[0]]);
+  assert.deepEqual(borrados, [delEvento[1]]);
+});
+
+test('tipos de evento: los de Ajustes más los que usan los eventos, sin repetir', () => {
+  const ajustes = { tiposEvento: [{ nombre: 'Feria costumbrista' }, { nombre: 'Concierto' }] };
+  const eventos = [{ tipo: 'Feria' }, { tipo: 'Concierto' }, { tipo: 'Feria' }, { tipo: '' }];
+  assert.deepEqual(nombresDeTipos(ajustes, eventos), ['Feria costumbrista', 'Concierto', 'Feria']);
+  assert.deepEqual(nombresDeTipos(ajustes), ['Feria costumbrista', 'Concierto']);
 });

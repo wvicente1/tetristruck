@@ -10,7 +10,9 @@ globalThis.localStorage = {
   setItem: (clave, valor) => guardado.set(clave, String(valor)),
 };
 
-const { leerEventos, leerEvento, guardarEvento, eliminarEvento } = await import('./datos.js');
+const {
+  leerEventos, leerEvento, guardarEvento, eliminarEvento, leerMenu, guardarMenu, leerNegocio, leerBodega, agregarStock,
+} = await import('./datos.js');
 
 const feria = {
   tipo: 'Feria', fecha: '2027-01-09', horaInicio: '12:00', horaFin: '20:00',
@@ -58,4 +60,15 @@ test('eliminar un evento lo borra', async () => {
 test('si lo guardado está dañado, se parte con la lista vacía', async () => {
   guardado.set('tetristruck-eventos', '{esto no es JSON');
   assert.deepEqual(await leerEventos(), []);
+});
+
+test('datos.js entrega también el menú, el negocio y la bodega (funciones de Simon)', async () => {
+  const menu = await leerMenu();
+  assert.ok(menu.productos.length > 0 && menu.insumos.length > 0);
+  menu.productos[0].nombre = 'Completo de la casa';
+  await guardarMenu(menu);
+  assert.equal((await leerMenu()).productos[0].nombre, 'Completo de la casa');
+  assert.ok((await leerNegocio()).tiposEvento.length > 0);
+  await agregarStock('insumo-nuevo', 5);
+  assert.equal((await leerBodega())['insumo-nuevo'], 5);
 });

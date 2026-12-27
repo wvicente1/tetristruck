@@ -9,8 +9,13 @@
 // Todas las funciones son asíncronas (se usan con await), igual que serán con Firebase:
 //   const eventos = await leerEventos();
 //
-// Por ahora solo están los EVENTOS (los crea el Calendario, de Vicente). Las demás colecciones
-// se agregan cuando los tres acuerden sus campos (ver PR #5).
+// - EVENTOS: se guardan aquí (los crea el Calendario; Caja les agrega sus ventas y su cierre).
+// - MENÚ (productos e insumos), NEGOCIO (tipos de evento) y BODEGA: las funciones son de Simon y
+//   aquí solo se entregan, para que las pantallas las pidan todas en un mismo lugar.
+
+export { leerMenu, guardarMenu } from './pestanas/menu-datos.js';
+export { leerNegocio, guardarNegocio } from './pestanas/ajustes-datos.js';
+export { leerBodega, agregarStock } from './logica/stock.js';
 
 const CLAVE_EVENTOS = 'tetristruck-eventos';
 

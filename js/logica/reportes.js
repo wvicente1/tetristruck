@@ -88,8 +88,10 @@ export function factorDesdeMerma(merma) {
 
 // Insumos cuya merma se repite, con el factor sugerido:
 // [{ insumoId, eventos, conMerma, promedio, sugerido, actual }], de mayor a menor merma.
+// Solo los que siguen en Inventario: a un insumo borrado no se le puede poner un factor.
 export function sugerirFactores(registros, insumos) {
   return Object.entries(mermasPorInsumo(registros))
+    .filter(([insumoId]) => insumos.some((insumo) => insumo.id === insumoId))
     .map(([insumoId, mermas]) => {
       const conMerma = mermas.filter((merma) => merma >= UMBRAL_MERMA).length;
       const merma = promedio(mermas);
@@ -99,7 +101,7 @@ export function sugerirFactores(registros, insumos) {
         conMerma,
         promedio: merma,
         sugerido: factorDesdeMerma(merma),
-        actual: insumos.find((insumo) => insumo.id === insumoId)?.factorRendimiento ?? 1,
+        actual: insumos.find((insumo) => insumo.id === insumoId).factorRendimiento ?? 1,
       };
     })
     .filter(({ eventos, conMerma }) =>

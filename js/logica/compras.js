@@ -20,6 +20,14 @@ function buscar(lista, id) {
   return lista.find((elemento) => elemento.id === id);
 }
 
+// Insumos listos para calcular compras. Si uno no dice cómo se compra (ej.: una carta importada
+// sin ese dato), se compra de a una unidad (1 g, 1 unid.).
+export function conFormaDeCompra(insumos) {
+  return insumos.map((insumo) => (
+    insumo.compra?.cantidad > 0 ? insumo : { ...insumo, compra: { nombre: insumo.unidad, cantidad: 1 } }
+  ));
+}
+
 // Lista de compras desde lo elegido en la carga ([{ insumoId, cantidad }]) y la bodega.
 // Solo quedan los insumos que hay que comprar (los que alcanzan con la bodega no aparecen).
 export function listaDeCompras(elegida, insumos, bodega) {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listaDeCompras, actualizarCompras, revisarPrecio, marcarComprado, desmarcarComprado, resumenCompras,
-  revisarDeshacer, esLaMismaCompra,
+  revisarDeshacer, esLaMismaCompra, conFormaDeCompra,
 } from './compras.js';
 import { insumos } from '../../datos-simulados/catalogo.js';
 
@@ -99,4 +99,14 @@ test('una compra que cambió en otra ventana no es la misma', () => {
   assert.equal(esLaMismaCompra(vista, { ...vista, comprado: true }), false);
   assert.equal(esLaMismaCompra(vista, { ...vista, insumoId: 'vaso' }), false);
   assert.equal(esLaMismaCompra(vista, undefined), false);
+});
+
+test('un insumo que no dice cómo se compra se compra de a una unidad', () => {
+  const lista = conFormaDeCompra([
+    { id: 'harina', unidad: 'g', costo: 1 },
+    { id: 'pan', unidad: 'unid.', costo: 150, compra: { nombre: 'bolsa de 10', cantidad: 10 } },
+  ]);
+  assert.deepEqual(lista[0].compra, { nombre: 'g', cantidad: 1 });
+  assert.equal(lista[1].compra.cantidad, 10);
+  assert.equal(listaDeCompras([{ insumoId: 'harina', cantidad: 350 }], lista, {})[0].cantidad, 350);
 });

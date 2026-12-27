@@ -60,6 +60,24 @@ export function productosDelTipo(nombreTipo, negocio) {
   return tipo?.productos ?? [];
 }
 
+// Separa los productos de un evento ([{ productoId, precio }]) en los que siguen en el Menú y los
+// que el dueño ya borró: { vigentes, borrados }.
+export function separarPorMenu(productosDelEvento, productosDelMenu) {
+  const ids = new Set(productosDelMenu.map((producto) => producto.id));
+  return {
+    vigentes: productosDelEvento.filter(({ productoId }) => ids.has(productoId)),
+    borrados: productosDelEvento.filter(({ productoId }) => !ids.has(productoId)),
+  };
+}
+
+// Nombres de los tipos de evento de Ajustes, más los que usan estos eventos y ya no están ahí
+// (ej.: el dueño cambió "Feria" por "Feria costumbrista"). Así un evento antiguo no pierde su tipo.
+export function nombresDeTipos(negocio, eventos = []) {
+  const deAjustes = negocio.tiposEvento.map(({ nombre }) => nombre);
+  const deEventos = eventos.map(({ tipo }) => tipo).filter(Boolean);
+  return [...new Set([...deAjustes, ...deEventos])];
+}
+
 // Revisa un evento antes de guardarlo. Devuelve la lista de problemas (vacía si está todo bien).
 // "hoy" es un texto como "2026-12-21".
 export function revisarEvento(evento, hoy) {

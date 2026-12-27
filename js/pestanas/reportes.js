@@ -14,10 +14,9 @@ import {
   eventosDelTipo, resumenDeEventos, productosQueSeAgotan, sugerirFactores, detalleDeProductos, totalDeCompras,
   UMBRAL_MERMA, MINIMO_EVENTOS_FACTOR,
 } from '../logica/reportes.js';
-import { leerEventos } from '../datos.js';
-import { duracionEnHoras, fechaComoTexto, separarPorFecha, textoHorario } from '../logica/eventos.js';
-import { productos, insumos } from '../../datos-simulados/catalogo.js';
-import { negocio } from '../../datos-simulados/negocio.js';
+import { leerEventos, leerMenu, leerNegocio } from '../datos.js';
+import { duracionEnHoras, fechaComoTexto, nombresDeTipos, separarPorFecha, textoHorario } from '../logica/eventos.js';
+import * as catalogo from '../../datos-simulados/catalogo.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
 
@@ -25,11 +24,21 @@ const MAXIMO_AGOTADOS = 8;  // cuántos productos mostrar en "Se agotan seguido"
 const MAXIMO_MERMAS = 5;    // cuántos insumos mostrar en las mermas de un evento
 
 let raiz = null;
+let menu = { productos: [], insumos: [] };  // del Menú y el Inventario
+let negocio = { tiposEvento: [] };          // de Ajustes
 let tipoElegido = '';           // "" = todos los tipos
 let guardadosPasados = [];      // eventos del Calendario que ya pasaron (todavía sin cierre)
 
-function nombreDe(lista, id) {
-  return lista.find((elemento) => elemento.id === id)?.nombre ?? id;
+// Un producto o insumo por su id, para mostrar su nombre. Si el dueño lo borró, se busca en el
+// catálogo de los eventos simulados; si tampoco está, se muestra su id.
+function buscarProducto(id) {
+  const esEse = (elemento) => elemento.id === id;
+  return menu.productos.find(esEse) ?? catalogo.productos.find(esEse) ?? { nombre: id };
+}
+
+function buscarInsumo(id) {
+  const esEse = (elemento) => elemento.id === id;
+  return menu.insumos.find(esEse) ?? catalogo.insumos.find(esEse) ?? { nombre: id };
 }
 
 // -12000 → "−$12.000"
@@ -45,7 +54,8 @@ function textoFactor(factor) {
 // ---------- Partes de la pantalla ----------
 
 function dibujarFiltro() {
-  const tipos = ['', ...negocio.tiposEvento.map(({ nombre }) => nombre)];
+  const eventos = [...eventosPasados, ...guardadosPasados].map(({ evento }) => evento);
+  const tipos = ['', ...nombresDeTipos(negocio, eventos)];
   return tipos.map((tipo) => `
     <label class="rep-opcion">
       <input type="radio" name="rep-tipo" value="${escaparHtml(tipo)}" ${tipo === tipoElegido ? 'checked' : ''}>
@@ -79,7 +89,7 @@ function dibujarAgotados(registros) {
   const lista = productosQueSeAgotan(registros).slice(0, MAXIMO_AGOTADOS);
   if (lista.length === 0) return '<p class="texto-suave">Ningún producto se agotó en estos eventos.</p>';
   const filas = lista.map(({ productoId, ofrecido, agotado }) => {
-    const nombre = escaparHtml(nombreDe(productos, productoId));
+    const nombre = escaparHtml(buscarProducto(productoId).nombre);
     const porcentaje = Math.round((agotado / ofrecido) * 100);
     return `
       <li class="rep-medidor">
@@ -102,11 +112,11 @@ function textoEstadoFactor({ sugerido, actual }) {
 }
 
 function dibujarFactores(registros) {
-  const lista = sugerirFactores(registros, insumos);
+  const lista = sugerirFactores(registros, menu.insumos);
   const filas = lista.map((factor) => `
     <li class="rep-factor">
       <div class="rep-factor-nombre">
-        <strong>${escaparHtml(nombreDe(insumos, factor.insumoId))}</strong>
+        <strong>${escaparHtml(buscarInsumo(factor.insumoId).nombre)}</strong>
         <span class="texto-suave">Se gastó ${formatoPorcentaje(factor.promedio)} más que la receta, en promedio.
           Pasó en ${factor.conMerma} de ${factor.eventos} eventos.</span>
       </div>
@@ -148,7 +158,7 @@ function dibujarDetalleProductos(registro) {
     const numero = (columna, valor) => `<span><span class="rep-oculto">${columna}: </span>${valor === null ? '—' : valor}</span>`;
     return `
       <li class="rep-tabla-fila">
-        <span class="rep-tabla-nombre">${escaparHtml(nombreDe(productos, fila.productoId))}
+        <span class="rep-tabla-nombre">${escaparHtml(buscarProducto(fila.productoId).nombre)}
           ${notas.length ? `<small>${notas.join(' · ')}</small>` : ''}</span>
         ${numero('Llevó', fila.llevo)}
         ${numero('Vendió', fila.vendio)}
@@ -169,11 +179,11 @@ function dibujarDetalleCompras(evento) {
   const diferencia = pagado - estimado;
   const comparacion = diferencia === 0 ? '' : ` (${formatoPesos(Math.abs(diferencia))} ${diferencia > 0 ? 'más' : 'menos'} de lo estimado)`;
   const filas = evento.compras.filter((compra) => compra.comprado).map((compra) => {
-    const insumo = insumos.find((elemento) => elemento.id === compra.insumoId);
+    const insumo = buscarInsumo(compra.insumoId);
     return `
       <li class="rep-compra">
-        <span>${escaparHtml(insumo?.nombre ?? compra.insumoId)}
-          <small>${compra.unidadesDeCompra} × ${escaparHtml(insumo?.compra.nombre ?? '')}</small></span>
+        <span>${escaparHtml(insumo.nombre)}
+          <small>${compra.unidadesDeCompra} × ${escaparHtml(insumo.compra?.nombre ?? insumo.unidad ?? '')}</small></span>
         <span>${formatoPesos(compra.precio)}</span>
       </li>`;
   }).join('');
@@ -288,7 +298,7 @@ export async function mostrar(contenedor) {
   raiz.addEventListener('change', alCambiar);
   contenedor.appendChild(raiz);
   try {
-    guardadosPasados = await leerGuardadosPasados();
+    [menu, negocio, guardadosPasados] = await Promise.all([leerMenu(), leerNegocio(), leerGuardadosPasados()]);
   } catch (error) {
     console.error('Reportes: no se pudieron leer los eventos guardados:', error);
     guardadosPasados = [];

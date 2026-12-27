@@ -4,27 +4,27 @@
 //
 // De dónde vienen los datos:
 // - Eventos creados aquí: se guardan con js/datos.js (hoy en el navegador; después en Firebase).
-// - Productos, precios base y tipos de evento: datos-simulados/ (PROVISORIO, hasta que existan
-//   Menú y Ajustes de Simon).
+// - Productos y precios base: del Menú. Tipos de evento y horario habitual: de Ajustes (Simon).
+//   Se leen cada vez que se abre el Calendario, para ver los cambios del dueño.
 // - Eventos pasados: datos-simulados/eventos-pasados.js (15 eventos inventados, solo para ver).
 
-import { leerEventos, leerEvento, guardarEvento, eliminarEvento } from '../datos.js';
+import { leerEventos, leerEvento, guardarEvento, eliminarEvento, leerMenu, leerNegocio } from '../datos.js';
 import {
   ASISTENCIAS, fechaComoTexto, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
   terminaAlDiaSiguiente, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
+  separarPorMenu, nombresDeTipos,
 } from '../logica/eventos.js';
-import { productos } from '../../datos-simulados/catalogo.js';
-import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, partesDeFecha, leerNumero, limpiarEntero } from './calendario-ayudantes.js';
 import { mostrarCarga, ESTILOS_CARGA } from './calendario-carga.js';
 import { mostrarCompras, ESTILOS_COMPRAS } from './calendario-compras.js';
 import { resumenCompras } from '../logica/compras.js';
 import { cargaConfirmada } from '../logica/inventario.js';
-
-const ORDEN_CATEGORIAS = ['Comida', 'Empanadas', 'Papas', 'Bebidas', 'Jugos naturales'];
+import { agruparPorCategoria } from '../logica/menu.js';
 
 let raiz = null;
+let productos = [];           // los del Menú
+let negocio = { tiposEvento: [] };  // lo que el dueño configuró en Ajustes
 let vista = 'lista';          // "lista", "formulario", "carga" o "compras"
 let borrador = null;          // el evento que se está creando o editando
 let eventoAbierto = null;     // el evento cuya sugerencia de carga o lista de compras se está viendo
@@ -39,10 +39,12 @@ function buscarProducto(productoId) {
   return productos.find((producto) => producto.id === productoId);
 }
 
-// Horario más usado para un tipo de evento, según el historial (ej: Feria de 12:00 a 20:00).
+// Horario que se propone para un tipo de evento: el del historial (ej: Feria de 12:00 a 20:00) o,
+// si no hay eventos de ese tipo, el horario habitual que el dueño escribió en Ajustes.
 function horarioHabitual(nombreTipo) {
   const anterior = eventosPasados.find(({ evento }) => evento.tipo === nombreTipo);
-  return anterior ? { horaInicio: anterior.evento.horaInicio, horaFin: anterior.evento.horaFin } : null;
+  if (anterior) return { horaInicio: anterior.evento.horaInicio, horaFin: anterior.evento.horaFin };
+  return negocio.horario ? { horaInicio: negocio.horario.inicio, horaFin: negocio.horario.fin } : null;
 }
 
 // ---------- Borrador del formulario ----------
@@ -75,7 +77,8 @@ function alElegirTipo(nombreTipo) {
   borrador.tipo = nombreTipo;
   if (!productosTocados) {
     borrador.precios = Object.fromEntries(
-      productosDelTipo(nombreTipo, negocio).map((id) => [id, buscarProducto(id).precioBase]),
+      productosDelTipo(nombreTipo, negocio).map(buscarProducto).filter(Boolean)
+        .map((producto) => [producto.id, producto.precioBase]),
     );
   }
   const horario = horarioHabitual(nombreTipo);
@@ -237,25 +240,40 @@ function dibujarProducto(producto) {
   return `
     <li class="cal-producto ${elegido ? 'cal-producto-elegido' : ''}">
       <label class="cal-producto-nombre">
-        <input type="checkbox" data-producto="${producto.id}" ${elegido ? 'checked' : ''}>
+        <input type="checkbox" data-producto="${escaparHtml(producto.id)}" ${elegido ? 'checked' : ''}>
         <span>${escaparHtml(producto.nombre)}</span>
       </label>
       <label class="cal-precio">
         <span aria-hidden="true">$</span>
-        <input type="text" inputmode="numeric" data-precio="${producto.id}" value="${escaparHtml(precio)}"
+        <input type="text" inputmode="numeric" data-precio="${escaparHtml(producto.id)}" value="${escaparHtml(precio)}"
           aria-label="Precio de ${escaparHtml(producto.nombre)} en este evento" ${elegido ? '' : 'disabled'}>
       </label>
-      <small class="cal-base" data-base="${producto.id}">${elegido ? textoPrecioBase(producto, precio) : ''}</small>
+      <small class="cal-base" data-base="${escaparHtml(producto.id)}">${elegido ? textoPrecioBase(producto, precio) : ''}</small>
     </li>`;
 }
 
+// Productos de este evento que el dueño ya borró del Menú: solo se pueden quitar.
+function dibujarBorrados() {
+  const elegidos = Object.keys(borrador.precios).map((productoId) => ({ productoId }));
+  const { borrados } = separarPorMenu(elegidos, productos);
+  if (borrados.length === 0) return '';
+  return `
+    <div class="cal-problemas">
+      <strong>Ya no están en el Menú</strong>
+      <p>No entran en la sugerencia de carga. Quítalos, o vuelve a crearlos en el Menú.</p>
+      <ul class="cal-productos">${borrados.map(({ productoId }) => `
+        <li class="cal-borrado">
+          <span>${escaparHtml(productoId)}</span>
+          <button class="boton cal-boton-borrar" data-accion="quitar-producto" data-id="${escaparHtml(productoId)}">Quitar</button>
+        </li>`).join('')}</ul>
+    </div>`;
+}
+
 function dibujarProductos() {
-  return ORDEN_CATEGORIAS.map((categoria) => {
-    const deLaCategoria = productos.filter((producto) => producto.categoria === categoria);
-    return `
-      <h3 class="cal-categoria">${categoria}</h3>
-      <ul class="cal-productos">${deLaCategoria.map(dibujarProducto).join('')}</ul>`;
-  }).join('');
+  if (productos.length === 0) return '<p>Tu Menú está vacío. <a href="#menu">Agrega productos en el Menú →</a></p>';
+  return dibujarBorrados() + agruparPorCategoria(productos).map(({ categoria, productos: deLaCategoria }) => `
+      <h3 class="cal-categoria">${escaparHtml(categoria)}</h3>
+      <ul class="cal-productos">${deLaCategoria.map(dibujarProducto).join('')}</ul>`).join('');
 }
 
 // Aviso bajo el horario cuando el evento termina después de la medianoche.
@@ -266,7 +284,7 @@ function notaHorario() {
 
 function dibujarFormulario() {
   const hoy = fechaComoTexto();
-  const opcionesTipo = negocio.tiposEvento.map(({ nombre }) =>
+  const opcionesTipo = nombresDeTipos(negocio, [borrador]).map((nombre) =>
     `<option value="${escaparHtml(nombre)}" ${borrador.tipo === nombre ? 'selected' : ''}>${escaparHtml(nombre)}</option>`).join('');
   const elegidos = Object.keys(borrador.precios).length;
 
@@ -361,6 +379,11 @@ async function alHacerClic(clic) {
     eventoAbierto = await leerEvento(id);
   }
   if (accion === 'eliminar') await eliminar(id);
+  if (accion === 'quitar-producto') {
+    delete borrador.precios[id];
+    await dibujar();
+    return;  // sin subir: se sigue donde estaba
+  }
   if (accion === 'cancelar') volverALaLista();
   if (accion === 'guardar') {
     try {
@@ -386,7 +409,7 @@ function alEscribir(evento) {
     const limpio = limpiarEntero(campo.value);  // solo números: sin "-", letras ni ceros al inicio
     if (limpio !== campo.value) campo.value = limpio;
     borrador.precios[id] = campo.value;
-    raiz.querySelector(`[data-base="${id}"]`).textContent = textoPrecioBase(buscarProducto(id), campo.value);
+    raiz.querySelector(`[data-base="${CSS.escape(id)}"]`).textContent = textoPrecioBase(buscarProducto(id), campo.value);
   }
 }
 
@@ -438,6 +461,7 @@ export async function mostrar(contenedor) {
   raiz.addEventListener('change', alCambiar);
   contenedor.appendChild(raiz);
   volverALaLista();
+  [{ productos }, negocio] = await Promise.all([leerMenu(), leerNegocio()]);
   if (pedido) await atenderPedido();
   await dibujar();
 }
@@ -491,6 +515,9 @@ const ESTILOS = `
     background: #fff5f5; border: 1px solid #f1aeb5; color: #8a1c1c;
   }
   .cal-problemas ul { margin: 4px 0 0; padding-left: 1.2rem; }
+  .cal-problemas p { margin: 4px 0; }
+  .cal-borrado { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 0; overflow-wrap: anywhere; }
+  .cal-borrado .boton { min-height: 40px; padding: 0 14px; }
   .cal-campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 12px; font-weight: 600; }
   .cal-campo input, .cal-campo select, .cal-precio input {
     width: 100%; min-width: 0; min-height: 44px; padding: 0 10px;

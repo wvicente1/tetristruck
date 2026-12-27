@@ -14,19 +14,16 @@
 // Cuando la carga se confirma en Inventario, los insumos ya salieron de la bodega: aquí solo se
 // puede mirar. Para cambiarla, primero hay que deshacerla en Inventario.
 //
-// Datos PROVISORIOS de datos-simulados/ (catálogo, tipos de evento e historial), hasta conectar
-// Menú y Ajustes (Simon) y los eventos cerrados de verdad (Caja, Matias).
+// Productos e insumos salen del Menú y los tipos de evento de Ajustes (Simon). El historial todavía
+// es PROVISORIO (datos-simulados/), hasta leer los eventos cerrados de verdad (Caja, Matias).
 
-import { leerEvento, guardarEvento } from '../datos.js';
+import { leerEvento, guardarEvento, leerMenu, leerNegocio, leerBodega } from '../datos.js';
 import {
   sugerirCarga, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, MAXIMO_POR_PRODUCTO,
 } from '../logica/newsvendor.js';
-import { listaDeCompras, actualizarCompras } from '../logica/compras.js';
-import { duracionEnHoras, textoHorario } from '../logica/eventos.js';
-import { productos, insumos } from '../../datos-simulados/catalogo.js';
-import { negocio } from '../../datos-simulados/negocio.js';
+import { listaDeCompras, actualizarCompras, conFormaDeCompra } from '../logica/compras.js';
+import { duracionEnHoras, textoHorario, separarPorMenu } from '../logica/eventos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
-import { leerBodega } from '../logica/stock.js';
 import { cargaConfirmada } from '../logica/inventario.js';
 import {
   formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero,
@@ -36,7 +33,10 @@ let zona = null;        // donde se dibuja esta pantalla
 let evento = null;      // el evento planificado
 let sugerencia = null;  // resultado de sugerirCarga
 let elegidos = {};      // { productoId: texto escrito por el dueño }
+let productos = [];     // los del Menú
+let insumos = [];       // los de Inventario
 let bodega = {};        // { insumoId: cantidad } que hay en bodega
+let borrados = [];      // productos del evento que ya no están en el Menú
 let mensaje = '';
 let volver = () => {};
 let irACompras = () => {};
@@ -204,11 +204,11 @@ function dibujarProducto(s) {
         <label class="carga-numero carga-elegido">
           <small>Llevar</small>
           <input type="text" inputmode="numeric" maxlength="${String(MAXIMO_POR_PRODUCTO).length}"
-            data-elegido="${s.productoId}" value="${escaparHtml(elegidos[s.productoId])}"
+            data-elegido="${escaparHtml(s.productoId)}" value="${escaparHtml(elegidos[s.productoId])}"
             aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}" ${confirmada ? 'disabled' : ''}>
         </label>
       </div>
-      <div data-revision="${s.productoId}">${textoRevision(s.productoId)}</div>
+      <div data-revision="${escaparHtml(s.productoId)}">${textoRevision(s.productoId)}</div>
       <details class="carga-porque">
         <summary>¿Por qué ${s.unidades}?</summary>
         ${explicacionLarga(s)}
@@ -257,6 +257,17 @@ function dibujarLoQueSubio() {
     </section>`;
 }
 
+function dibujarAvisoBorrados() {
+  if (borrados.length === 0) return '';
+  const uno = borrados.length === 1;
+  return `
+    <div class="cal-mensaje cal-mensaje-error" role="status">
+      <p>⚠️ ${uno ? 'Un producto' : `${borrados.length} productos`} de este evento ya no ${uno ? 'está' : 'están'} en el Menú
+        y no ${uno ? 'entra' : 'entran'} en la sugerencia: ${escaparHtml(borrados.map(({ productoId }) => productoId).join(', '))}.
+        Puedes ${uno ? 'quitarlo' : 'quitarlos'} con "Editar" en el evento.</p>
+    </div>`;
+}
+
 function dibujarAvisoConfirmada() {
   return `
     <section class="tarjeta carga-confirmada">
@@ -281,6 +292,7 @@ function dibujar() {
   const confirmada = cargaConfirmada(evento);
   zona.innerHTML = `
     ${dibujarMensaje()}
+    ${dibujarAvisoBorrados()}
     <section class="tarjeta">
       <button class="boton boton-secundario carga-volver" data-carga="volver">← Volver a eventos</button>
       <h2>Sugerencia de carga</h2>
@@ -353,7 +365,7 @@ function alEscribir(evento) {
   dejarSoloEntero(evento.target);
   elegidos[id] = evento.target.value;
   evento.target.setAttribute('aria-invalid', String(Boolean(revision(id).problema)));
-  zona.querySelector(`[data-revision="${id}"]`).innerHTML = textoRevision(id);
+  zona.querySelector(`[data-revision="${CSS.escape(id)}"]`).innerHTML = textoRevision(id);
   zona.querySelector('#carga-insumos').innerHTML = dibujarInsumos();
 }
 
@@ -372,8 +384,16 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   volver = alVolver;
   irACompras = alIrACompras;
   mensaje = '';
-  bodega = await leerBodega();
-  sugerencia = sugerirCarga({ evento, historial: eventosPasados, productos, insumos, negocio, bodega });
+  const [menu, negocio, enBodega] = await Promise.all([leerMenu(), leerNegocio(), leerBodega()]);
+  productos = menu.productos;
+  insumos = conFormaDeCompra(menu.insumos);
+  bodega = enBodega;
+  // Un producto borrado del Menú ya no tiene receta ni costo: queda fuera de la sugerencia.
+  const separados = separarPorMenu(evento.productos, productos);
+  borrados = separados.borrados;
+  sugerencia = sugerirCarga({
+    evento: { ...evento, productos: separados.vigentes }, historial: eventosPasados, productos, insumos, negocio, bodega,
+  });
   elegidos = elegidosAlPartir();
 
   zona = document.createElement('div');
