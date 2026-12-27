@@ -15,9 +15,9 @@ import {
   iniciarAmbiente, detenerAmbiente, alternarAmbiente, ambienteEncendido,
 } from './caja-efectos.js';
 import {
-  stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
+  stock, productos, evento, cargarMenu, buscarInsumo, hayCarga, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
   noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, buscarProducto, usarEvento,
-  empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo, insumosDelEvento,
+  empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
   unidadesQueAlcanzan, cierres,
 } from './evento-en-curso.js';
 import { agruparPorCategoria, esParaHoy, estiloDeCategoria, eventosParaCaja, yaTermino } from './caja-evento.js';
@@ -26,13 +26,16 @@ import {
   actualizarTiempo, subirPersiana, jugar, sonarAmbiente, ESTILOS_DECORACION,
 } from './caja-decoracion.js';
 import { textoHorario } from '../logica/eventos.js';
+import { descontarPorReceta, devolverPorReceta } from '../logica/stock.js';
 import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
+import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
+import { guardarAvance, recuperarEvento, actualizarCarga } from './evento-guardado.js';
+import { limpiarEntero } from './calendario-ayudantes.js';
 
 // ---------- Estado de la pantalla ----------
 
 let pedido = {};                   // pedido actual: { productoId: cantidad }
-const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
 let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
@@ -98,9 +101,10 @@ function horaCorta(fechaIso) {
 
 // El medio más usado queda destacado (si hay empate, gana el primero: efectivo).
 function medioMasUsado() {
+  const usos = (medio) => ventas.filter((venta) => venta.medioPago === medio).length;
   let elegido = 'efectivo';
   for (const medio of Object.keys(MEDIOS_PAGO)) {
-    if (usosMedioPago[medio] > usosMedioPago[elegido]) elegido = medio;
+    if (usos(medio) > usos(elegido)) elegido = medio;
   }
   return elegido;
 }
@@ -142,7 +146,7 @@ function cobrar(medio) {
   }
 
   for (const item of items) {
-    descontarPorReceta(buscarProducto(item.productoId), item.cantidad);
+    descontarPorReceta(buscarProducto(item.productoId), item.cantidad, stock);
   }
   registrarAgotamientos();
 
@@ -164,7 +168,6 @@ function cobrar(medio) {
     listo: null,  // Cocina pone la hora cuando lo termina
   };
   ventas.push(venta);
-  if (!porPagar) usosMedioPago[medio] += 1;
 
   const quien = ` · ${escaparHtml(venta.nombre)}`;
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
@@ -189,7 +192,6 @@ function cobrar(medio) {
   medioElegido = null;
   canal = 'ventanilla';
   cliente = { nombre: '', telefono: '', retiro: '' };
-  console.log('Venta guardada (en memoria):', venta);
 }
 
 // ---------- WhatsApp (sin API: solo abre el chat con el mensaje escrito) ----------
@@ -218,13 +220,18 @@ function pagarPedido(indice, medio) {
   venta.pagado = true;
   venta.verificada = medio !== 'transferencia';
   venta.horaPago = new Date().toISOString();
-  usosMedioPago[medio] += 1;
   mensaje = `✅ Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
 }
 
 // Busca en el Calendario los eventos que se pueden abrir y propone el que corresponde ahora.
 // Si el cajero ya había elegido otro, se respeta (con sus datos al día).
 async function prepararInicio() {
+  // Si la página se recargó a mitad del evento, se sigue donde se quedó.
+  if (await recuperarEvento()) {
+    mensaje = `Seguimos con el evento: ${ventas.length} ${ventas.length === 1 ? 'pedido guardado' : 'pedidos guardados'}.`;
+    return;
+  }
+  await cargarMenu();
   const eventos = await leerEventos();
   if (cajaEvento.iniciado) return;  // se inició mientras se leía
   eventosDisponibles = eventosParaCaja(eventos, cierres.map((cierre) => cierre.eventoId));
@@ -256,7 +263,6 @@ function limpiarPedido() {
   panelIncidente = false;
   mensajeIncidente = '';
   mensajeCocina = '';
-  for (const medio of Object.keys(usosMedioPago)) usosMedioPago[medio] = 0;
 }
 
 // El sencillo se escribe en pesos; si queda vacío se parte con $0.
@@ -267,8 +273,7 @@ function iniciarEvento() {
     return;
   }
   limpiarPedido();
-  const campo = raiz.querySelector('#caja-sencillo');
-  cajaEvento.sencilloInicial = Math.max(0, Math.round(Number(campo.value) || 0));
+  cajaEvento.sencilloInicial = leerPesos(raiz.querySelector('#caja-sencillo').value);
   cajaEvento.iniciado = true;
   mensaje = `Evento iniciado con ${formatoPesos(cajaEvento.sencilloInicial)} de sencillo.`;
 }
@@ -290,7 +295,7 @@ function anularVenta(indice, motivo, devolverStock) {
     return;
   }
   for (const item of venta.items) {
-    devolverPorReceta(buscarProducto(item.productoId), item.cantidad);
+    devolverPorReceta(buscarProducto(item.productoId), item.cantidad, stock);
   }
   // Si con lo devuelto un producto vuelve a alcanzar, deja de estar agotado.
   for (const productoId of Object.keys(agotamientos)) {
@@ -417,6 +422,18 @@ function alHacerClic(clic) {
   dibujar();
   mostrarAvisoFlotante();
   aplicarEfectos(accion, id, antes);
+  if (ACCIONES_QUE_GUARDAN.includes(accion)) guardarYAvisar();
+}
+
+// Lo que cambia ventas, incidentes o la caja se guarda al tiro. Armar el pedido no se guarda.
+const ACCIONES_QUE_GUARDAN = [
+  'iniciar', 'cobrar', 'pagar', 'verificar', 'anular', 'no-vino', 'cocina-listo', 'no-atendido', 'anotar-incidente',
+];
+
+async function guardarYAvisar() {
+  if (await guardarAvance()) return;
+  avisoFlotante = '⚠️ No se pudo guardar en este celular. No cierres ni recargues la app.';
+  mostrarAvisoFlotante();
 }
 
 // ---------- Efectos: sonido, vibración y animación según lo que se tocó ----------
@@ -671,7 +688,7 @@ function dibujarVuelto(hayPedido) {
       <p class="caja-subtitulo">💵 ¿Con cuánto paga?</p>
       <div class="caja-billetes">${billetes}</div>
       <div class="caja-vuelto-fila">
-        <input id="caja-recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="O escribe el monto"
+        <input id="caja-recibido" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="O escribe el monto"
           value="${recibido || ''}" aria-label="Monto que paga el cliente">
         <button class="boton boton-secundario" data-accion="justo">Justo</button>
         <button class="boton boton-secundario" data-accion="borrar-recibido" aria-label="Borrar el monto que pagó el cliente">↺ Borrar monto</button>
@@ -775,13 +792,18 @@ function dibujarEnCocina() {
 }
 
 function dibujarStock() {
-  const filas = insumosDelEvento()
-    .map((insumoId) => stock[insumoId])
-    .map((insumo) => `<li>${escaparHtml(insumo.nombre)}: ${insumo.cantidad} ${escaparHtml(insumo.unidad)}</li>`)
+  if (!hayCarga()) {
+    return `
+    <section class="tarjeta">
+      <p class="texto-suave">📦 Sin control de stock: no se confirmó la carga del camión en Inventario. ${ventas.length} ventas.</p>
+    </section>`;
+  }
+  const filas = Object.values(stock)
+    .map((insumo) => `<li>${escaparHtml(insumo.nombre)}: ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</li>`)
     .join('');
   return `
     <details class="tarjeta">
-      <summary>Stock en el camión (datos de prueba) · ${ventas.length} ventas</summary>
+      <summary>Stock en el camión · ${ventas.length} ventas</summary>
       <ul>${filas}</ul>
     </details>`;
 }
@@ -817,6 +839,15 @@ function avisoDeFecha() {
   return '';
 }
 
+// Sin carga confirmada se puede vender igual (decisión de Matias), pero se avisa.
+function avisoDeCarga() {
+  if (hayCarga()) return '';
+  const enOperacion = document.body.classList.contains('modo-operacion');
+  return `<p class="caja-inicio-aviso" role="alert">📦 Falta <strong>confirmar la carga</strong> del camión.
+    Puedes vender igual, pero la app no sabrá cuándo se agota algo ni calculará las mermas.
+    ${enOperacion ? 'La confirma el dueño en Inventario.' : '<a href="#inventario">Ir a Inventario</a>'}</p>`;
+}
+
 // Sin eventos en el Calendario no hay qué vender. En modo operación no se puede entrar al Calendario.
 function dibujarSinEventos() {
   const enOperacion = document.body.classList.contains('modo-operacion');
@@ -848,9 +879,10 @@ function dibujarInicio() {
       <div class="caja-inicio-caja">
         ${eventosDisponibles.length > 1 ? dibujarEntradas(eventosDisponibles, evento.id) : ''}
         ${avisoDeFecha()}
+        ${avisoDeCarga()}
         <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
           <span class="texto-suave">Es el dinero para dar vuelto.</span>
-          <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
+          <input id="caja-sencillo" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="Ej: 30000">
         </label>
         <div class="caja-inicio-rapidos">${rapidos}</div>
         <button class="boton caja-inicio-boton" data-accion="iniciar">▶ Iniciar evento</button>
@@ -922,7 +954,7 @@ function buscarMotivo(motivoId) {
 
 function anotarIncidente() {
   const insumoId = raiz.querySelector('#caja-incidente-insumo').value;
-  const cantidad = Number(raiz.querySelector('#caja-incidente-cantidad').value);
+  const cantidad = leerCantidad(raiz.querySelector('#caja-incidente-cantidad').value);
   if (!insumoId || !(cantidad > 0)) {
     avisoFlotante = '💥 Elige el insumo y cuánto se perdió';
     return;
@@ -930,23 +962,32 @@ function anotarIncidente() {
   const incidente = registrarIncidente(evento.id, insumoId, cantidad, motivoIncidente);
   const insumo = stock[insumoId];
   registrarAgotamientos();  // si por el incidente se acabó algo, queda la hora
-  mensajeIncidente = `Anotado: ${incidente.cantidad} ${escaparHtml(insumo.unidad)} de ${escaparHtml(insumo.nombre)} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
+  mensajeIncidente = `Anotado: ${escribirCantidad(incidente.cantidad)} ${escaparHtml(insumo.unidad)} de ${escaparHtml(insumo.nombre)} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
   motivoIncidente = 'se-cayo';
 }
 
 // Panel tipo "parte de accidente": qué insumo, cuánto y por qué.
 function dibujarPanelIncidente() {
   if (!panelIncidente) return '';
-  const opciones = insumosDelEvento()
-    .map((id) => [id, stock[id]])
+  if (!hayCarga()) {
+    return `
+    <section class="caja-incidente">
+      <div class="caja-incidente-cabeza">
+        <h2>💥 ¿Pasó un accidente?</h2>
+        <button class="caja-incidente-cerrar" data-accion="cerrar-incidente" aria-label="Cerrar">✕</button>
+      </div>
+      <p>Para anotar pérdidas primero hay que confirmar la carga del camión en Inventario.</p>
+    </section>`;
+  }
+  const opciones = Object.entries(stock)
     .filter(([, insumo]) => insumo.cantidad > 0)
-    .map(([id, insumo]) => `<option value="${id}">${escaparHtml(insumo.nombre)} · quedan ${insumo.cantidad} ${escaparHtml(insumo.unidad)}</option>`)
+    .map(([id, insumo]) => `<option value="${id}">${escaparHtml(insumo.nombre)} · quedan ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</option>`)
     .join('');
   const motivos = MOTIVOS_INCIDENTE.map(({ id, emoji, texto }) => `
     <button class="caja-motivo ${motivoIncidente === id ? 'caja-motivo-activo' : ''}" data-accion="motivo-incidente"
       data-id="${id}" aria-pressed="${motivoIncidente === id}"><span aria-hidden="true">${emoji}</span>${texto}</button>`).join('');
   const anotados = incidentes.filter((i) => i.eventoId === evento.id).map((i) => `
-    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${i.cantidad} ${escaparHtml(stock[i.insumoId].unidad)} de ${escaparHtml(stock[i.insumoId].nombre)}
+    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${escribirCantidad(i.cantidad)} ${escaparHtml(buscarInsumo(i.insumoId).unidad)} de ${escaparHtml(buscarInsumo(i.insumoId).nombre)}
       <small class="texto-suave">· ${horaCorta(i.hora)}</small></li>`).join('');
   return `
     <section class="caja-incidente">
@@ -962,7 +1003,7 @@ function dibujarPanelIncidente() {
           <select id="caja-incidente-insumo"><option value="">Elige un insumo…</option>${opciones}</select></label>
         <label>¿Cuánto?
           <span class="caja-incidente-cantidad">
-            <input id="caja-incidente-cantidad" type="number" inputmode="decimal" min="0" step="any" placeholder="Ej: 500">
+            <input id="caja-incidente-cantidad" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 500">
             <span id="caja-incidente-unidad" class="caja-incidente-unidad"></span>
           </span></label>
       </div>
@@ -1026,8 +1067,13 @@ export function mostrar(contenedor) {
   raiz.addEventListener('input', (evento) => {
     const campo = evento.target.dataset.cliente;
     if (campo) cliente[campo] = evento.target.value;
+    // En los campos de pesos quedan solo los números: "30.000" → "30000".
+    if ('pesos' in evento.target.dataset) {
+      const limpio = limpiarEntero(evento.target.value);
+      if (limpio !== evento.target.value) evento.target.value = limpio;
+    }
     if (evento.target.id === 'caja-recibido') {
-      recibido = Math.max(0, Math.round(Number(evento.target.value) || 0));
+      recibido = leerPesos(evento.target.value);
       actualizarVuelto();
     }
   });
@@ -1057,6 +1103,7 @@ export function mostrar(contenedor) {
 async function abrirCaja() {
   try {
     if (!cajaEvento.iniciado) await prepararInicio();
+    else await actualizarCarga();
     dibujar();
   } catch (error) {
     console.error('Error al abrir la Caja:', error);
