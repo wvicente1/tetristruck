@@ -59,6 +59,21 @@ export function desmarcarComprado(compras, indice) {
   return compras.map((compra, i) => (i === indice ? { ...compra, comprado: false, precio: null, fecha: null } : compra));
 }
 
+// ¿Se puede deshacer esta compra? Devuelve el problema en palabras, o '' si se puede.
+// Deshacer saca de la bodega lo que entró al comprar. Si ya no está (subió al camión o se usó),
+// no se deja: la bodega no baja de 0 y quedaría descuadrada.
+export function revisarDeshacer(compra, enBodega = 0) {
+  if (enBodega >= compra.cantidad) return '';
+  return 'No se puede deshacer: lo comprado ya no está completo en la bodega (subió al camión o se usó).';
+}
+
+// ¿La compra sigue igual que cuando se abrió la pantalla? Si cambió en otra ventana,
+// marcarla de nuevo sumaría dos veces a la bodega.
+export function esLaMismaCompra(vista, guardada) {
+  return Boolean(vista && guardada) && vista.insumoId === guardada.insumoId
+    && vista.cantidad === guardada.cantidad && vista.comprado === guardada.comprado;
+}
+
 // Totales para mostrar arriba de la lista.
 export function resumenCompras(compras = []) {
   const compradas = compras.filter((compra) => compra.comprado);

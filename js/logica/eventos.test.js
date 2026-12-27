@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fechaComoTexto, duracionEnHoras, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
-  terminaAlDiaSiguiente, diaSiguiente, fechaDeTermino, textoHorario,
+  terminaAlDiaSiguiente, diaSiguiente, fechaDeTermino, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
 } from './eventos.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 
@@ -119,4 +119,21 @@ test('separa próximos (cercano primero) y pasados (reciente primero)', () => {
 test('total vendido no cuenta las ventas anuladas', () => {
   const ventas = [{ total: 2800 }, { total: 5900, anulada: true }, { total: 1500 }];
   assert.equal(totalVendido(ventas), 4300);
+});
+
+test('editar un evento conserva lo que guardaron otras pantallas', () => {
+  const guardado = { ...eventoBueno, id: 'e1', estado: 'planificado', carga: { elegida: [] }, stockInicial: { palta: 500 }, cargaConfirmadaEn: '2027-01-09T12:00:00Z' };
+  // El formulario se abrió antes de confirmar la carga: no trae stockInicial.
+  const editado = { ...eventoBueno, id: 'e1', lugar: 'Parque Bustamante' };
+  const resultado = conCambiosDelFormulario(guardado, editado);
+  assert.equal(resultado.lugar, 'Parque Bustamante');
+  assert.deepEqual(resultado.stockInicial, { palta: 500 });
+  assert.equal(resultado.cargaConfirmadaEn, guardado.cargaConfirmadaEn);
+  assert.equal(guardado.lugar, 'Plaza Ñuñoa');  // no cambia el original
+});
+
+test('no se elimina un evento con el camión cargado ni uno cerrado', () => {
+  assert.equal(motivoParaNoEliminar(eventoBueno), '');
+  assert.match(motivoParaNoEliminar({ ...eventoBueno, cargaConfirmadaEn: '2027-01-09T12:00:00Z' }), /deshaz la carga/);
+  assert.match(motivoParaNoEliminar({ ...eventoBueno, cargaConfirmadaEn: 'x', cierre: {} }), /ya se cerró/);
 });

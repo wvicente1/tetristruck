@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listaDeCompras, actualizarCompras, revisarPrecio, marcarComprado, desmarcarComprado, resumenCompras,
+  revisarDeshacer, esLaMismaCompra,
 } from './compras.js';
 import { insumos } from '../../datos-simulados/catalogo.js';
 
@@ -82,4 +83,20 @@ test('resumen: cuántos comprados, cuánto se pagó y cuánto falta (estimado)',
   assert.deepEqual(resumenCompras(undefined), {
     total: 0, comprados: 0, pagado: 0, estimadoComprado: 0, estimadoPendiente: 0,
   });
+});
+
+test('deshacer una compra: solo si lo comprado sigue completo en la bodega', () => {
+  const compra = { insumoId: 'panCompleto', cantidad: 70, comprado: true };
+  assert.equal(revisarDeshacer(compra, 70), '');
+  assert.equal(revisarDeshacer(compra, 95), '');
+  assert.match(revisarDeshacer(compra, 2), /No se puede deshacer/);  // los panes ya subieron al camión
+  assert.match(revisarDeshacer(compra, undefined), /No se puede deshacer/);
+});
+
+test('una compra que cambió en otra ventana no es la misma', () => {
+  const vista = { insumoId: 'papas', cantidad: 5000, comprado: false };
+  assert.equal(esLaMismaCompra(vista, { ...vista }), true);
+  assert.equal(esLaMismaCompra(vista, { ...vista, comprado: true }), false);
+  assert.equal(esLaMismaCompra(vista, { ...vista, insumoId: 'vaso' }), false);
+  assert.equal(esLaMismaCompra(vista, undefined), false);
 });

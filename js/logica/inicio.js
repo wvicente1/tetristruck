@@ -20,13 +20,16 @@ export function textoCuandoFalta(dias) {
 }
 
 // Qué tan preparado está un evento planificado:
-// { carga: true/false, compras: { total, comprados, estimadoPendiente } o null, listo: true/false }
+// { carga: true/false, compras: { total, comprados, estimadoPendiente } o null, listo: true/false,
+//   cargado: true/false }
 // "listo" = carga elegida y todo comprado (lo que sigue es cargar el camión, en Inventario).
+// "cargado" = la carga ya se confirmó en Inventario (lo que sigue es atender).
 export function preparacion(evento) {
   const carga = Boolean(evento.carga);
-  if (!carga) return { carga, compras: null, listo: false };
+  const cargado = Boolean(evento.cargaConfirmadaEn);
+  if (!carga) return { carga, compras: null, listo: false, cargado };
   // Una carga guardada antes de que existiera la lista de compras todavía no tiene lista.
-  if (!evento.compras) return { carga, compras: null, listo: false };
+  if (!evento.compras) return { carga, compras: null, listo: false, cargado };
   const { total, comprados, estimadoPendiente } = resumenCompras(evento.compras);
-  return { carga, compras: { total, comprados, estimadoPendiente }, listo: comprados === total };
+  return { carga, compras: { total, comprados, estimadoPendiente }, listo: comprados === total, cargado };
 }

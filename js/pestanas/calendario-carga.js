@@ -11,11 +11,13 @@
 //   }
 // y también su lista de compras (evento.compras, ver js/logica/compras.js).
 //
-// Datos PROVISORIOS de datos-simulados/ (catálogo, tipos de evento e historial) y bodega de prueba
-// (bodega-prueba.js), hasta que existan Menú, Inventario y Ajustes (Simon) y los eventos cerrados
-// de verdad (Caja, Matias).
+// Cuando la carga se confirma en Inventario, los insumos ya salieron de la bodega: aquí solo se
+// puede mirar. Para cambiarla, primero hay que deshacerla en Inventario.
+//
+// Datos PROVISORIOS de datos-simulados/ (catálogo, tipos de evento e historial), hasta conectar
+// Menú y Ajustes (Simon) y los eventos cerrados de verdad (Caja, Matias).
 
-import { guardarEvento } from '../datos.js';
+import { leerEvento, guardarEvento } from '../datos.js';
 import {
   sugerirCarga, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, MAXIMO_POR_PRODUCTO,
 } from '../logica/newsvendor.js';
@@ -24,7 +26,8 @@ import { duracionEnHoras, textoHorario } from '../logica/eventos.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
-import { leerBodega } from './bodega-prueba.js';
+import { leerBodega } from '../logica/stock.js';
+import { cargaConfirmada } from '../logica/inventario.js';
 import {
   formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero,
 } from './calendario-ayudantes.js';
@@ -79,6 +82,20 @@ function comoCarga(lista) {
 async function guardarCarga() {
   mensaje = problemasAlGuardar();
   if (mensaje) return;
+  // Se lee de nuevo justo antes de guardar: el evento o la bodega pueden haber cambiado en otra
+  // ventana, y guardar la copia de esta pantalla borraría esos cambios (ej.: el stock inicial).
+  const actual = await leerEvento(evento.id);
+  if (!actual) {
+    mensaje = '⚠️ Este evento ya no existe: se eliminó en otra ventana.';
+    return;
+  }
+  evento = actual;
+  bodega = await leerBodega();
+  if (cargaConfirmada(evento)) {
+    elegidos = elegidosAlPartir();
+    mensaje = '⚠️ No se guardó: la carga de este evento ya se confirmó en Inventario.';
+    return;
+  }
   const productosCarga = sugerencia.productos.map(({ productoId, unidades }, i) => ({
     productoId, sugerido: unidades, elegido: unidadesElegidas()[i].unidades,
   }));
@@ -170,6 +187,7 @@ function textoRevision(productoId) {
 }
 
 function dibujarProducto(s) {
+  const confirmada = cargaConfirmada(evento);
   const producto = buscar(productos, s.productoId);
   const conProblema = Boolean(revision(s.productoId).problema);
   return `
@@ -187,7 +205,7 @@ function dibujarProducto(s) {
           <small>Llevar</small>
           <input type="text" inputmode="numeric" maxlength="${String(MAXIMO_POR_PRODUCTO).length}"
             data-elegido="${s.productoId}" value="${escaparHtml(elegidos[s.productoId])}"
-            aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}">
+            aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}" ${confirmada ? 'disabled' : ''}>
         </label>
       </div>
       <div data-revision="${s.productoId}">${textoRevision(s.productoId)}</div>
@@ -222,6 +240,33 @@ function dibujarInsumos() {
     <ul class="carga-lista">${filas}</ul>`;
 }
 
+// Con la carga confirmada se muestra lo que subió de verdad al camión, no lo que falta comprar.
+function dibujarLoQueSubio() {
+  const filas = Object.entries(evento.stockInicial ?? {}).filter(([, cantidad]) => cantidad > 0);
+  return `
+    <section class="tarjeta">
+      <h2>Lo que subió al camión</h2>
+      <ul class="carga-lista">${filas.map(([insumoId, cantidad]) => {
+        const insumo = buscar(insumos, insumoId);
+        return `
+          <li class="carga-insumo carga-subio">
+            <strong>${escaparHtml(insumo?.nombre ?? insumoId)}</strong>
+            <span>${formatoCantidad(cantidad, escaparHtml(insumo?.unidad ?? ''))}</span>
+          </li>`;
+      }).join('')}</ul>
+    </section>`;
+}
+
+function dibujarAvisoConfirmada() {
+  return `
+    <section class="tarjeta carga-confirmada">
+      <h2>🚚 Carga confirmada</h2>
+      <p>Los insumos ya salieron de la bodega, por eso aquí no se puede cambiar. Para corregirla,
+        primero deshazla en Inventario → Cargar camión.</p>
+      <a class="boton boton-secundario carga-ir-inventario" href="#inventario">Ir a Inventario</a>
+    </section>`;
+}
+
 function dibujarMensaje() {
   if (!mensaje) return '';
   const botonCompras = evento.carga && mensaje.startsWith('✓')
@@ -233,6 +278,7 @@ function dibujarMensaje() {
 
 function dibujar() {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
+  const confirmada = cargaConfirmada(evento);
   zona.innerHTML = `
     ${dibujarMensaje()}
     <section class="tarjeta">
@@ -241,13 +287,15 @@ function dibujar() {
       <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${textoHorario(evento)}
         · asistencia ${evento.asistencia}</p>
       <p class="texto-suave">Cuánto llevar de cada producto para no quedarte corto ni botar de más.
-        Puedes cambiar la cantidad en "Llevar".</p>
+        ${confirmada ? '' : 'Puedes cambiar la cantidad en "Llevar".'}</p>
     </section>
+    ${confirmada ? dibujarAvisoConfirmada() : ''}
     <section class="tarjeta">
       <h2>Productos</h2>
       <ul class="carga-lista">${sugerencia.productos.map(dibujarProducto).join('')}</ul>
-      <button class="boton boton-secundario carga-restaurar" data-carga="restaurar">Volver a lo sugerido</button>
+      ${confirmada ? '' : '<button class="boton boton-secundario carga-restaurar" data-carga="restaurar">Volver a lo sugerido</button>'}
     </section>
+    ${confirmada ? dibujarLoQueSubio() : `
     <section class="tarjeta">
       <h2>Insumos</h2>
       <p class="texto-suave">Según lo que vas a llevar. Se resta lo que hay en bodega y se redondea a como se compra.</p>
@@ -255,7 +303,7 @@ function dibujar() {
     </section>
     <div class="cal-botones">
       <button class="boton" data-carga="guardar">Guardar carga</button>
-    </div>`;
+    </div>`}`;
 }
 
 // ---------- Escuchar ----------
@@ -309,6 +357,13 @@ function alEscribir(evento) {
   zona.querySelector('#carga-insumos').innerHTML = dibujarInsumos();
 }
 
+// Si ya se había guardado una carga, se parte de lo elegido esa vez; si no, de lo sugerido.
+function elegidosAlPartir() {
+  const guardados = Object.fromEntries((evento.carga?.productos ?? []).map((p) => [p.productoId, p.elegido]));
+  return Object.fromEntries(sugerencia.productos.map(({ productoId, unidades }) =>
+    [productoId, String(guardados[productoId] ?? unidades)]));
+}
+
 // Muestra la sugerencia de carga de un evento dentro de "contenedor".
 // "alVolver" se llama cuando el dueño toca "Volver a eventos" y "alIrACompras(evento)" cuando toca
 // "Ver lista de compras" después de guardar.
@@ -319,10 +374,7 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   mensaje = '';
   bodega = await leerBodega();
   sugerencia = sugerirCarga({ evento, historial: eventosPasados, productos, insumos, negocio, bodega });
-  // Si ya se había guardado una carga, se parte de lo elegido esa vez; si no, de lo sugerido.
-  const guardados = Object.fromEntries((evento.carga?.productos ?? []).map((p) => [p.productoId, p.elegido]));
-  elegidos = Object.fromEntries(sugerencia.productos.map(({ productoId, unidades }) =>
-    [productoId, String(guardados[productoId] ?? unidades)]));
+  elegidos = elegidosAlPartir();
 
   zona = document.createElement('div');
   zona.className = 'carga';
@@ -361,6 +413,10 @@ export const ESTILOS_CARGA = `
   .carga-porque ul { margin: 6px 0 0; padding-left: 1.2rem; }
   .carga-porque li { margin-bottom: 4px; }
   .carga-restaurar { width: 100%; margin-top: 12px; }
+  .carga-elegido input:disabled { border-color: var(--color-borde); background: var(--color-fondo); color: var(--color-texto); opacity: 1; }
+  .carga-confirmada { background: #e6f4ea; }
+  .carga-ir-inventario { display: grid; place-items: center; width: 100%; }
+  .carga-subio { grid-template-columns: minmax(0, 1fr) auto; }
   .carga-total { margin: 8px 0; font-size: 1.05rem; }
   .carga-insumo { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--color-borde); overflow-wrap: anywhere; }
   .carga-insumo .texto-suave { font-size: 0.9rem; }

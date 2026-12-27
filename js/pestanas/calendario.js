@@ -11,7 +11,7 @@
 import { leerEventos, leerEvento, guardarEvento, eliminarEvento } from '../datos.js';
 import {
   ASISTENCIAS, fechaComoTexto, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
-  terminaAlDiaSiguiente, textoHorario,
+  terminaAlDiaSiguiente, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
 } from '../logica/eventos.js';
 import { productos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
@@ -20,6 +20,7 @@ import { formatoPesos, escaparHtml, partesDeFecha, leerNumero, limpiarEntero } f
 import { mostrarCarga, ESTILOS_CARGA } from './calendario-carga.js';
 import { mostrarCompras, ESTILOS_COMPRAS } from './calendario-compras.js';
 import { resumenCompras } from '../logica/compras.js';
+import { cargaConfirmada } from '../logica/inventario.js';
 
 const ORDEN_CATEGORIAS = ['Comida', 'Empanadas', 'Papas', 'Bebidas', 'Jugos naturales'];
 
@@ -104,15 +105,26 @@ async function guardar() {
   problemas = revisarEvento(evento, fechaComoTexto());
   if (problemas.length > 0) return;
   const nuevo = !evento.id;
-  await guardarEvento(evento);
+  // Se lee de nuevo el evento: otra pantalla pudo guardarle la carga o las compras mientras se editaba.
+  const guardado = nuevo ? null : await leerEvento(evento.id);
+  await guardarEvento(guardado ? conCambiosDelFormulario(guardado, evento) : evento);
   volverALaLista(nuevo ? '✓ Evento creado.' : '✓ Cambios guardados.');
 }
 
 async function eliminar(id) {
   const evento = await leerEvento(id);
   if (!evento) return;
+  const motivo = motivoParaNoEliminar(evento);
+  if (motivo) {
+    mensaje = `⚠️ ${motivo}`;
+    return;
+  }
   const { dia, mes } = partesDeFecha(evento.fecha);
-  if (!confirm(`¿Eliminar el evento "${evento.tipo}" del ${dia} de ${mes}? No se puede deshacer.`)) return;
+  const { comprados } = resumenCompras(evento.compras);
+  const avisoCompras = comprados > 0
+    ? ' Lo que ya compraste sigue en la bodega, pero esas compras dejan de contar en Contabilidad.'
+    : '';
+  if (!confirm(`¿Eliminar el evento "${evento.tipo}" del ${dia} de ${mes}?${avisoCompras} No se puede deshacer.`)) return;
   await eliminarEvento(id);
   mensaje = '🗑️ Evento eliminado.';
 }
@@ -128,10 +140,15 @@ function botonCompras(evento) {
   return `<button class="boton cal-boton-ancho ${listo ? 'cal-carga-lista' : ''}" data-accion="compras" data-id="${evento.id}">${texto}</button>`;
 }
 
+function textoBotonCarga(evento) {
+  if (cargaConfirmada(evento)) return '🚚 Camión cargado · ver carga';
+  return evento.carga ? '✓ Carga elegida · ver o cambiar' : 'Sugerencia de carga';
+}
+
 function dibujarEventoProximo(evento) {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
   const cantidad = evento.productos.length;
-  const textoCarga = evento.carga ? '✓ Carga elegida · ver o cambiar' : 'Sugerencia de carga';
+  const textoCarga = textoBotonCarga(evento);
   return `
     <li class="cal-evento">
       <div class="cal-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
@@ -175,7 +192,7 @@ async function dibujarLista() {
     : '<p class="texto-suave">No hay eventos planificados. Crea el próximo para preparar la carga.</p>';
 
   raiz.innerHTML = `
-    ${mensaje ? `<p class="cal-mensaje" role="status">${mensaje}</p>` : ''}
+    ${mensaje ? `<p class="cal-mensaje ${mensaje.startsWith('⚠️') ? 'cal-mensaje-error' : ''}" role="status">${mensaje}</p>` : ''}
     <section class="tarjeta">
       <div class="cal-cabeza">
         <h2>Próximos eventos</h2>
@@ -257,6 +274,8 @@ function dibujarFormulario() {
     <section class="tarjeta">
       <h2>${borrador.id ? 'Editar evento' : 'Nuevo evento'}</h2>
       ${dibujarProblemas()}
+      ${cargaConfirmada(borrador)
+        ? '<p class="cal-nota">🚚 El camión ya está cargado. Si agregas productos, sus insumos no van en la carga.</p>' : ''}
       <label class="cal-campo">Tipo de evento
         <select data-campo="tipo"><option value="">Elige un tipo…</option>${opcionesTipo}</select>
       </label>
@@ -352,7 +371,7 @@ async function alHacerClic(clic) {
     }
   }
   await dibujar();
-  if (accion !== 'eliminar') document.getElementById('contenido')?.scrollTo(0, 0);
+  if (accion !== 'eliminar' || mensaje.startsWith('⚠️')) document.getElementById('contenido')?.scrollTo(0, 0);
 }
 
 // Al escribir: se guarda en el borrador sin redibujar, para no perder el cursor.

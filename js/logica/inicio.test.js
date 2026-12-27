@@ -22,13 +22,13 @@ test('cuánto falta, en palabras', () => {
 const compra = (comprado) => ({ costoEstimado: 1000, comprado, precio: comprado ? 900 : null });
 
 test('preparación: sin carga elegida', () => {
-  assert.deepEqual(preparacion({}), { carga: false, compras: null, listo: false });
+  assert.deepEqual(preparacion({}), { carga: false, compras: null, listo: false, cargado: false });
 });
 
 test('preparación: con carga y compras a medias', () => {
   const evento = { carga: {}, compras: [compra(true), compra(false), compra(false)] };
   assert.deepEqual(preparacion(evento), {
-    carga: true, compras: { total: 3, comprados: 1, estimadoPendiente: 2000 }, listo: false,
+    carga: true, compras: { total: 3, comprados: 1, estimadoPendiente: 2000 }, listo: false, cargado: false,
   });
 });
 
@@ -38,5 +38,10 @@ test('preparación: todo comprado (o nada que comprar) = listo', () => {
 });
 
 test('preparación: carga guardada antes de que existiera la lista de compras', () => {
-  assert.deepEqual(preparacion({ carga: {} }), { carga: true, compras: null, listo: false });
+  assert.deepEqual(preparacion({ carga: {} }), { carga: true, compras: null, listo: false, cargado: false });
+});
+
+test('preparación: carga confirmada en Inventario = camión cargado', () => {
+  assert.equal(preparacion({ carga: {}, compras: [compra(true)], cargaConfirmadaEn: '2027-01-09T12:00:00Z' }).cargado, true);
+  assert.equal(preparacion({ carga: {}, compras: [compra(true)] }).cargado, false);
 });
