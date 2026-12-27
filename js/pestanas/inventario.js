@@ -22,6 +22,7 @@ import {
   conCargaConfirmada, sinCargaConfirmada,
 } from '../logica/inventario.js';
 import { formatoPesos, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
+import { textoANumero, numeroATexto } from './numeros.js';
 
 const NOMBRE_DESTINO = { bota: 'Se bota', proximo: 'Sirve para el próximo evento' };
 const UNIDADES_SUGERIDAS = ['g', 'ml', 'unid.', 'lámina'];
@@ -96,19 +97,7 @@ function unidadDe(insumoId) {
   return buscarInsumo(insumoId)?.unidad ?? '';
 }
 
-// 2.5 → "2,5" (para mostrar en un campo de texto o en pantalla)
-function numeroATexto(numero) {
-  return Number.isFinite(numero) ? String(Math.round(numero * 1000) / 1000).replace('.', ',') : '';
-}
-
-// "2,5" → 2.5. Vacío o con letras → NaN.
-function textoANumero(texto) {
-  const limpio = String(texto).trim().replace(',', '.');
-  return limpio === '' ? NaN : Number(limpio);
-}
-
-// 2500 → "2.500"; 1.2 → "1,2" (solo para mostrar: en los campos va sin punto de miles,
-// porque "2.500" se leería como 2,5).
+// 2500 → "2.500"; 1.2 → "1,2" (solo para mostrar: en los campos se usa numeroATexto).
 function formatoNumero(numero) {
   return Number(numero).toLocaleString('es-CL', { maximumFractionDigits: 2 });
 }
