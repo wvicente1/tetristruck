@@ -194,10 +194,13 @@ function filaInsumo(insumo) {
 // ---------- Vista: editar un insumo ----------
 
 function abrirEditor(insumo) {
+  const compraVacia = { nombre: '', cantidad: NaN };
+  // Un insumo guardado sin "compra" (ej.: de una carta antigua) parte con esos campos vacíos:
+  // al guardar, revisarInsumo pide completarlos.
   borrador = insumo
-    ? { ...structuredClone(insumo), esNuevo: false }
+    ? { ...structuredClone(insumo), compra: { ...compraVacia, ...insumo.compra }, esNuevo: false }
     : {
-      id: null, nombre: '', unidad: 'g', costo: NaN, compra: { nombre: '', cantidad: NaN },
+      id: null, nombre: '', unidad: 'g', costo: NaN, compra: compraVacia,
       factorRendimiento: 1, clave: false, destino: 'proximo', esNuevo: true,
     };
   errores = [];

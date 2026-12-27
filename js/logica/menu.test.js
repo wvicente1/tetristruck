@@ -142,8 +142,8 @@ function cartaDePrueba() {
     nombre: 'Carrito de prueba',
     insumos: [
       { id: 'pan', nombre: 'Pan', unidad: 'unid.', costo: 100, compra: { nombre: 'bolsa de 10', cantidad: 10 }, destino: 'proximo' },
-      { id: 'queso', nombre: 'Queso', unidad: 'g', costo: 9.5, factorRendimiento: 1, destino: 'bota' },
-      { id: 'vaso', nombre: 'Vaso', unidad: 'unid.', costo: 50 },
+      { id: 'queso', nombre: 'Queso', unidad: 'g', costo: 9.5, compra: { nombre: 'kg', cantidad: 1000 }, factorRendimiento: 1, destino: 'bota' },
+      { id: 'vaso', nombre: 'Vaso', unidad: 'unid.', costo: 50, compra: { nombre: 'paquete de 50', cantidad: 50 } },
     ],
     productos: [
       { id: 'sandwich', categoria: 'Sándwiches', nombre: 'Sándwich', precioBase: 3000, insumos: [{ insumoId: 'pan', cantidad: 1 }, { insumoId: 'queso', cantidad: 40 }] },
@@ -202,6 +202,22 @@ test('revisarCarta detecta números malos en insumos y productos', () => {
   carta.productos[1].minutosPreparacion = 'rápido';
   const { errores } = revisarCarta(carta);
   assert.equal(errores.length, 5);
+});
+
+test('revisarCarta exige cómo se compra cada insumo', () => {
+  const erroresCon = (compra) => {
+    const carta = cartaDePrueba();
+    carta.insumos[2].compra = compra;
+    return revisarCarta(carta).errores;
+  };
+  for (const compra of [undefined, null, 'paquete']) {
+    assert.equal(erroresCon(compra).length, 1);
+    assert.match(erroresCon(compra)[0], /"Vaso": falta cómo se compra/);
+  }
+  assert.match(erroresCon({ nombre: ' ', cantidad: 50 }).join(' '), /falta el nombre de cómo se compra/);
+  assert.match(erroresCon({ nombre: 'paquete' }).join(' '), /cantidad que trae cada compra/);
+  assert.match(erroresCon({ nombre: 'paquete', cantidad: 0 }).join(' '), /cantidad que trae cada compra/);
+  assert.equal(erroresCon({}).length, 2);
 });
 
 test('revisarCarta no se cae con elementos vacíos', () => {
