@@ -6,9 +6,11 @@
 // anota agotamientos y, si el producto elegido está agotado, lo anota como no atendido.
 
 import {
-  productos, evento, ventas, cajaEvento, noAtendidos, MEDIOS_PAGO,
-  descontarPorReceta, registrarAgotamientos, unidadesQueAlcanzan,
+  buscarProducto, evento, ventas, cajaEvento, noAtendidos, MEDIOS_PAGO,
+  stock, registrarAgotamientos, unidadesQueAlcanzan,
 } from './evento-en-curso.js';
+import { guardarAvance } from './evento-guardado.js';
+import { descontarPorReceta } from '../logica/stock.js';
 
 // Velocidades: cada cuántos segundos llega un cliente (más o menos).
 export const VELOCIDADES = {
@@ -25,6 +27,12 @@ const NOMBRES = [
 
 // Qué tan seguido se pide cada categoría (la comida se pide más que el café).
 const PESO_CATEGORIA = { Comida: 5, Empanadas: 3, Papas: 3, Bebidas: 3, 'Jugos naturales': 2 };
+
+// El simulador solo existe si la app se abre con ?simulador en la dirección
+// (ej: http://localhost:8000/?simulador#cocina). Así nadie crea ventas falsas en un evento real.
+export function simuladorDisponible() {
+  return new URLSearchParams(location.search).has('simulador');
+}
 
 let temporizador = null;
 let velocidad = 'normal';
@@ -47,7 +55,7 @@ function probabilidad(porcentaje) {
 function productoAlAzar() {
   const bolsa = [];
   for (const { productoId } of evento.productos) {
-    const producto = productos.find((p) => p.id === productoId);
+    const producto = buscarProducto(productoId);
     for (let i = 0; i < (PESO_CATEGORIA[producto.categoria] ?? 1); i += 1) bolsa.push(producto);
   }
   return alAzar(bolsa);
@@ -81,7 +89,7 @@ function armarItems() {
       noAtendidos.push({ eventoId: evento.id, productoId: producto.id, hora: new Date().toISOString() });
       continue;
     }
-    descontarPorReceta(producto, cantidad);
+    descontarPorReceta(producto, cantidad, stock);
     const precio = evento.productos.find((p) => p.productoId === producto.id).precio;
     items.push({ productoId: producto.id, cantidad, precio });
   }
@@ -93,7 +101,10 @@ export function simularUnPedido() {
   if (!cajaEvento.iniciado || cajaEvento.cerrado) return null;
   const items = armarItems();
   registrarAgotamientos();
-  if (items.length === 0) return null;  // todo lo que pidió estaba agotado
+  if (items.length === 0) {  // todo lo que pidió estaba agotado
+    guardarAvance();
+    return null;
+  }
 
   const esWhatsApp = probabilidad(30);
   const porPagar = esWhatsApp && probabilidad(50);
@@ -115,6 +126,7 @@ export function simularUnPedido() {
     listo: null,
   };
   ventas.push(venta);
+  guardarAvance();
   console.log(`Pedido simulado #${venta.numero} (${MEDIOS_PAGO[medio] ?? 'por pagar'}):`, venta);
   return venta;
 }
@@ -123,6 +135,7 @@ export function simularUnPedido() {
 
 // Si el evento no está iniciado, lo inicia con $30.000 de sencillo para poder simular.
 export function prenderSimulador(nuevaVelocidad = velocidad) {
+  if (!simuladorDisponible()) return;
   velocidad = nuevaVelocidad;
   if (!cajaEvento.iniciado) Object.assign(cajaEvento, { iniciado: true, sencilloInicial: 30000 });
   clearInterval(temporizador);

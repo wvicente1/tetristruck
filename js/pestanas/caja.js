@@ -5,6 +5,8 @@
 // en el medio de pago. Al cobrar se descuentan los insumos según la receta.
 //
 // Antes de vender se inicia el evento con el sencillo (dinero para dar vuelto).
+// El evento viene del Calendario: solo se muestran sus productos, con el precio de ese evento
+// (qué evento se abre: caja-evento.js).
 // Los datos del evento, el stock y las ventas están en evento-en-curso.js (los comparte con Cierre).
 
 import { dibujoProducto, iconoSeCayo } from './caja-dibujos.js';
@@ -13,16 +15,27 @@ import {
   iniciarAmbiente, detenerAmbiente, alternarAmbiente, ambienteEncendido,
 } from './caja-efectos.js';
 import {
-  stock, productos, evento, descontarPorReceta, devolverPorReceta, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
-  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, fechaDeHoy,
+  stock, productos, evento, cargarMenu, buscarInsumo, hayCarga, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
+  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, buscarProducto, usarEvento,
   empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
+  unidadesQueAlcanzan, cierres,
 } from './evento-en-curso.js';
+import { agruparPorCategoria, esParaHoy, estiloDeCategoria, eventosParaCaja, yaTermino } from './caja-evento.js';
+import {
+  dibujarEscena, dibujarEntradas, dibujarPizarra, dibujarCarretera, dibujarCamionDormido, dibujoMisterioso,
+  actualizarTiempo, subirPersiana, jugar, sonarAmbiente, ESTILOS_DECORACION,
+} from './caja-decoracion.js';
+import { textoHorario } from '../logica/eventos.js';
+import { descontarPorReceta, devolverPorReceta } from '../logica/stock.js';
+import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
+import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
+import { guardarAvance, recuperarEvento, actualizarCarga } from './evento-guardado.js';
+import { limpiarEntero } from './calendario-ayudantes.js';
 
 // ---------- Estado de la pantalla ----------
 
 let pedido = {};                   // pedido actual: { productoId: cantidad }
-const usosMedioPago = { efectivo: 0, tarjeta: 0, transferencia: 0 };
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
 let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
@@ -34,13 +47,11 @@ let canal = 'ventanilla';          // "ventanilla" o "whatsapp" (los de WhatsApp
 let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo antes posible
 let cocinaAbierta = false;         // lista "En cocina" desplegada (para marcar listos desde la caja)
 let mensajeCocina = '';            // aviso del último pedido marcado listo desde la caja
+let eventosDisponibles = [];       // eventos del Calendario que se pueden abrir
+let relojEvento = null;            // cada 20 s mueve el camión de la carretera
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
 // ---------- Cálculos ----------
-
-function buscarProducto(productoId) {
-  return productos.find((p) => p.id === productoId);
-}
 
 function precioEvento(productoId) {
   return evento.productos.find((p) => p.productoId === productoId).precio;
@@ -69,11 +80,7 @@ function consumoDelPedido() {
 // Manda el insumo que alcanza para menos (si no hay palta, no hay completo).
 // Con descontarPedido = true, también resta lo que ya está en el pedido actual.
 function unidadesPosibles(producto, descontarPedido = true) {
-  const consumo = descontarPedido ? consumoDelPedido() : {};
-  return Math.min(...producto.insumos.map((insumo) => {
-    const queda = stock[insumo.insumoId].cantidad - (consumo[insumo.insumoId] ?? 0);
-    return Math.floor(queda / insumo.cantidad);
-  }));
+  return unidadesQueAlcanzan(producto, descontarPedido ? consumoDelPedido() : {});
 }
 
 // ¿Alcanza el stock para agregar una unidad más de este producto al pedido?
@@ -94,9 +101,10 @@ function horaCorta(fechaIso) {
 
 // El medio más usado queda destacado (si hay empate, gana el primero: efectivo).
 function medioMasUsado() {
+  const usos = (medio) => ventas.filter((venta) => venta.medioPago === medio).length;
   let elegido = 'efectivo';
   for (const medio of Object.keys(MEDIOS_PAGO)) {
-    if (usosMedioPago[medio] > usosMedioPago[elegido]) elegido = medio;
+    if (usos(medio) > usos(elegido)) elegido = medio;
   }
   return elegido;
 }
@@ -138,7 +146,7 @@ function cobrar(medio) {
   }
 
   for (const item of items) {
-    descontarPorReceta(buscarProducto(item.productoId), item.cantidad);
+    descontarPorReceta(buscarProducto(item.productoId), item.cantidad, stock);
   }
   registrarAgotamientos();
 
@@ -160,7 +168,6 @@ function cobrar(medio) {
     listo: null,  // Cocina pone la hora cuando lo termina
   };
   ventas.push(venta);
-  if (!porPagar) usosMedioPago[medio] += 1;
 
   const quien = ` · ${escaparHtml(venta.nombre)}`;
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
@@ -185,7 +192,6 @@ function cobrar(medio) {
   medioElegido = null;
   canal = 'ventanilla';
   cliente = { nombre: '', telefono: '', retiro: '' };
-  console.log('Venta guardada (en memoria):', venta);
 }
 
 // ---------- WhatsApp (sin API: solo abre el chat con el mensaje escrito) ----------
@@ -214,18 +220,60 @@ function pagarPedido(indice, medio) {
   venta.pagado = true;
   venta.verificada = medio !== 'transferencia';
   venta.horaPago = new Date().toISOString();
-  usosMedioPago[medio] += 1;
   mensaje = `✅ Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
+}
+
+// Busca en el Calendario los eventos que se pueden abrir y propone el que corresponde ahora.
+// Si el cajero ya había elegido otro, se respeta (con sus datos al día).
+async function prepararInicio() {
+  // Si la página se recargó a mitad del evento, se sigue donde se quedó.
+  if (await recuperarEvento()) {
+    mensaje = `Seguimos con el evento: ${ventas.length} ${ventas.length === 1 ? 'pedido guardado' : 'pedidos guardados'}.`;
+    return;
+  }
+  await cargarMenu();
+  const eventos = await leerEventos();
+  if (cajaEvento.iniciado) return;  // se inició mientras se leía
+  eventosDisponibles = eventosParaCaja(eventos, cierres.map((cierre) => cierre.eventoId));
+  usarEvento(eventosDisponibles.find((e) => e.id === evento.id) ?? eventosDisponibles[0] ?? null);
+}
+
+// Cambiar de evento no debe borrar el sencillo que ya se escribió ni mover la fila de entradas.
+function cambiarEvento(eventoId) {
+  const sencillo = raiz.querySelector('#caja-sencillo').value;
+  const corrido = raiz.querySelector('.deco-entradas').scrollLeft;
+  usarEvento(eventosDisponibles.find((e) => e.id === eventoId));
+  dibujar();
+  const entradas = raiz.querySelector('.deco-entradas');
+  const elegida = entradas.querySelector('[aria-pressed="true"]');
+  entradas.scrollLeft = corrido;  // parte donde estaba y se desliza hasta centrar la elegida
+  entradas.scrollTo({ left: elegida.offsetLeft - (entradas.clientWidth - elegida.offsetWidth) / 2, behavior: 'smooth' });
+  elegida.focus({ preventScroll: true });
+  sonarAmbiente(evento.tipo);
+  raiz.querySelector('#caja-sencillo').value = sencillo;
+}
+
+// Deja la pantalla sin nada del evento anterior.
+function limpiarPedido() {
+  pedido = {};
+  recibido = 0;
+  medioElegido = null;
+  canal = 'ventanilla';
+  cliente = { nombre: '', telefono: '', retiro: '' };
+  panelIncidente = false;
+  mensajeIncidente = '';
+  mensajeCocina = '';
 }
 
 // El sencillo se escribe en pesos; si queda vacío se parte con $0.
 function iniciarEvento() {
-  if (eventoEsDeOtroDia()
+  if (!evento.id) return;
+  if (!esParaHoy(evento)
     && !confirm(`Este evento es para el ${textoFecha(fechaDelEvento())}, no para hoy. ¿Iniciarlo igual?`)) {
     return;
   }
-  const campo = raiz.querySelector('#caja-sencillo');
-  cajaEvento.sencilloInicial = Math.max(0, Math.round(Number(campo.value) || 0));
+  limpiarPedido();
+  cajaEvento.sencilloInicial = leerPesos(raiz.querySelector('#caja-sencillo').value);
   cajaEvento.iniciado = true;
   mensaje = `Evento iniciado con ${formatoPesos(cajaEvento.sencilloInicial)} de sencillo.`;
 }
@@ -247,7 +295,7 @@ function anularVenta(indice, motivo, devolverStock) {
     return;
   }
   for (const item of venta.items) {
-    devolverPorReceta(buscarProducto(item.productoId), item.cantidad);
+    devolverPorReceta(buscarProducto(item.productoId), item.cantidad, stock);
   }
   // Si con lo devuelto un producto vuelve a alcanzar, deja de estar agotado.
   for (const productoId of Object.keys(agotamientos)) {
@@ -292,6 +340,14 @@ function alHacerClic(clic) {
   if (!boton) return;
 
   const { accion, id } = boton.dataset;
+  if (accion === 'deco') {  // decoración: solo suena y se mueve
+    jugar(boton);
+    return;
+  }
+  if (accion === 'elegir-evento') {
+    cambiarEvento(id);
+    return;
+  }
   if (accion === 'ver-pedido') {
     document.getElementById('caja-pedido').scrollIntoView({ behavior: 'smooth' });
     return;
@@ -360,12 +416,24 @@ function alHacerClic(clic) {
   }
   if (accion === 'nuevo-evento') {
     empezarNuevoEvento();
-    pedido = {};
-    mensajeCocina = '';
+    abrirCaja();
+    return;
   }
   dibujar();
   mostrarAvisoFlotante();
   aplicarEfectos(accion, id, antes);
+  if (ACCIONES_QUE_GUARDAN.includes(accion)) guardarYAvisar();
+}
+
+// Lo que cambia ventas, incidentes o la caja se guarda al tiro. Armar el pedido no se guarda.
+const ACCIONES_QUE_GUARDAN = [
+  'iniciar', 'cobrar', 'pagar', 'verificar', 'anular', 'no-vino', 'cocina-listo', 'no-atendido', 'anotar-incidente',
+];
+
+async function guardarYAvisar() {
+  if (await guardarAvance()) return;
+  avisoFlotante = '⚠️ No se pudo guardar en este celular. No cierres ni recargues la app.';
+  mostrarAvisoFlotante();
 }
 
 // ---------- Efectos: sonido, vibración y animación según lo que se tocó ----------
@@ -398,7 +466,10 @@ function aplicarEfectos(accion, id, antes) {
   if (accion === 'no-atendido') efectoError(botonDeProducto(id));
   if (accion === 'quitar' || accion === 'vaciar') sonar('quitar');
   if (accion === 'billete' || accion === 'justo') sonar('billete');
-  if (accion === 'iniciar' && !antes.iniciado && cajaEvento.iniciado) sonar('inicio');
+  if (accion === 'iniciar' && !antes.iniciado && cajaEvento.iniciado) {
+    sonar('persiana');
+    subirPersiana();
+  }
   if (accion === 'verificar' || accion === 'cocina-listo') sonar('listo');
   if ((accion === 'anular' || accion === 'no-vino')
     && ventas.filter((venta) => venta.anulada).length > antes.anuladas) sonar('quitar');
@@ -450,18 +521,16 @@ const CATEGORIAS = [
 ];
 
 // Si el dueño inventa una categoría que Caja no conoce (ej: "Ensaladas"), sus productos
-// salen en esta sección, para que nunca desaparezca un producto del evento.
-const CATEGORIA_OTROS = { nombre: 'Otros', emoji: '✨' };
-
-function esCategoriaConocida(nombreCategoria) {
-  return CATEGORIAS.some((c) => c.nombre === nombreCategoria);
+// salen en una sección con ese nombre, después de las conocidas. Su emoji y colores: estiloDeCategoria().
+function emojiDeCategoria(nombre) {
+  return CATEGORIAS.find((c) => c.nombre === nombre)?.emoji ?? estiloDeCategoria(nombre).emoji;
 }
 
 // Imagen del producto: la elige caja-dibujos.js (dibujo propio, biblioteca por nombre o
 // genérico de la categoría). Si nada calza, el emoji de la categoría.
 function imagenDe(producto) {
-  const categoria = CATEGORIAS.find((c) => c.nombre === producto.categoria);
-  return dibujoProducto(producto) ?? categoria?.emoji ?? CATEGORIA_OTROS.emoji;
+  if (producto.sinDatos) return dibujoMisterioso();
+  return dibujoProducto(producto) ?? emojiDeCategoria(producto.categoria);
 }
 
 // Un producto agotado se puede tocar igual: así se anota el pedido no atendido.
@@ -485,7 +554,7 @@ function dibujarBotonProducto({ productoId, precio }) {
     <button class="caja-producto ${agotado ? 'caja-agotado' : ''}" data-accion="${agotado ? 'no-atendido' : 'agregar'}"
       data-id="${productoId}">
       <span class="caja-emoji" aria-hidden="true">${imagenDe(producto)}</span>
-      <span class="caja-nombre">${producto.nombre}</span>
+      <span class="caja-nombre">${escaparHtml(producto.nombre)}</span>
       <strong class="caja-precio">${agotado ? 'Agotado' : formatoPesos(precio)}</strong>
       ${etiqueta}
       ${enPedido ? `<span class="caja-contador">${enPedido}</span>` : ''}
@@ -499,8 +568,8 @@ function dibujarAlertaStock() {
   for (const { productoId } of evento.productos) {
     const producto = buscarProducto(productoId);
     const quedan = unidadesPosibles(producto, false);
-    if (quedan <= 0) agotados.push(`${producto.nombre}${agotamientos[productoId] ? ` (${horaCorta(agotamientos[productoId])})` : ''}`);
-    else if (quedan <= AVISO_QUEDAN_POCOS) pocos.push(`${producto.nombre} (${quedan})`);
+    if (quedan <= 0) agotados.push(`${escaparHtml(producto.nombre)}${agotamientos[productoId] ? ` (${horaCorta(agotamientos[productoId])})` : ''}`);
+    else if (quedan <= AVISO_QUEDAN_POCOS) pocos.push(`${escaparHtml(producto.nombre)} (${quedan})`);
   }
   if (pocos.length === 0 && agotados.length === 0) return '';
   return `
@@ -510,18 +579,21 @@ function dibujarAlertaStock() {
     </section>`;
 }
 
-// Las categorías sin productos en el evento no se muestran.
+// Solo lo que se vende en este evento: las categorías sin productos no se muestran.
+function dibujarCategorias() {
+  const orden = CATEGORIAS.map((categoria) => categoria.nombre);
+  return agruparPorCategoria(evento.productos, buscarProducto, orden).map(dibujarCategoria).join('');
+}
+
 function dibujarCategoria(categoria) {
-  const esOtros = categoria === CATEGORIA_OTROS;
-  const delEvento = evento.productos.filter((p) => {
-    const categoriaProducto = buscarProducto(p.productoId).categoria;
-    return esOtros ? !esCategoriaConocida(categoriaProducto) : categoriaProducto === categoria.nombre;
-  });
-  if (delEvento.length === 0) return '';
+  const nombre = escaparHtml(categoria.nombre);
+  const conocida = CATEGORIAS.some((c) => c.nombre === categoria.nombre);
+  const { fondo, borde, texto } = estiloDeCategoria(categoria.nombre);
+  const colores = conocida ? '' : `style="--cat-fondo: ${fondo}; --cat-borde: ${borde}; --cat-texto: ${texto}"`;
   return `
-    <section class="tarjeta caja-seccion" data-categoria="${categoria.nombre}">
-      <h2 class="caja-categoria"><span aria-hidden="true">${categoria.emoji}</span> ${categoria.nombre}</h2>
-      <div class="caja-productos">${delEvento.map(dibujarBotonProducto).join('')}</div>
+    <section class="tarjeta caja-seccion" data-categoria="${nombre}" ${colores}>
+      <h2 class="caja-categoria"><span aria-hidden="true">${emojiDeCategoria(categoria.nombre)}</span> ${nombre}</h2>
+      <div class="caja-productos">${categoria.productos.map(dibujarBotonProducto).join('')}</div>
     </section>`;
 }
 
@@ -543,7 +615,7 @@ function dibujarLineaPedido([productoId, cantidad]) {
   const producto = buscarProducto(productoId);
   return `
     <li class="caja-linea">
-      <span>${producto.nombre}</span>
+      <span>${escaparHtml(producto.nombre)}</span>
       <button class="boton boton-secundario caja-mini" data-accion="quitar" data-id="${productoId}" aria-label="Quitar uno">−</button>
       <span>${cantidad}</span>
       <button class="boton boton-secundario caja-mini" data-accion="agregar" data-id="${productoId}" aria-label="Agregar uno"
@@ -616,7 +688,7 @@ function dibujarVuelto(hayPedido) {
       <p class="caja-subtitulo">💵 ¿Con cuánto paga?</p>
       <div class="caja-billetes">${billetes}</div>
       <div class="caja-vuelto-fila">
-        <input id="caja-recibido" type="number" inputmode="numeric" min="0" step="100" placeholder="O escribe el monto"
+        <input id="caja-recibido" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="O escribe el monto"
           value="${recibido || ''}" aria-label="Monto que paga el cliente">
         <button class="boton boton-secundario" data-accion="justo">Justo</button>
         <button class="boton boton-secundario" data-accion="borrar-recibido" aria-label="Borrar el monto que pagó el cliente">↺ Borrar monto</button>
@@ -720,12 +792,18 @@ function dibujarEnCocina() {
 }
 
 function dibujarStock() {
+  if (!hayCarga()) {
+    return `
+    <section class="tarjeta">
+      <p class="texto-suave">📦 Sin control de stock: no se confirmó la carga del camión en Inventario. ${ventas.length} ventas.</p>
+    </section>`;
+  }
   const filas = Object.values(stock)
-    .map((insumo) => `<li>${insumo.nombre}: ${insumo.cantidad} ${insumo.unidad}</li>`)
+    .map((insumo) => `<li>${escaparHtml(insumo.nombre)}: ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</li>`)
     .join('');
   return `
     <details class="tarjeta">
-      <summary>Stock en el camión (datos de prueba) · ${ventas.length} ventas</summary>
+      <summary>Stock en el camión · ${ventas.length} ventas</summary>
       <ul>${filas}</ul>
     </details>`;
 }
@@ -738,7 +816,6 @@ const SENCILLOS_RAPIDOS = [20000, 30000, 50000];
 
 // "2026-12-20" → fecha local (sin el desfase de zona horaria que da new Date("2026-12-20")).
 function fechaDelEvento() {
-  if (!evento.fecha) return new Date();  // mientras el evento no tenga fecha, se muestra hoy
   const [anio, mes, dia] = evento.fecha.split('-').map(Number);
   return new Date(anio, mes - 1, dia);
 }
@@ -747,38 +824,69 @@ function textoFecha(fecha) {
   return fecha.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
-function eventoEsDeOtroDia() {
-  return Boolean(evento.fecha) && evento.fecha !== fechaDeHoy();
+// Ej: "Feria · lunes, 14 de diciembre · 12:00–18:00"
+function textoCuandoEsElEvento() {
+  return `${escaparHtml(evento.tipo)} · ${textoFecha(fechaDelEvento())} · ${textoHorario(evento)}`;
 }
 
-// Ej: "Feria · lunes, 14 de diciembre · 12:00 a 18:00"
-function textoCuandoEsElEvento() {
-  const horario = evento.horaInicio ? ` · ${evento.horaInicio}${evento.horaFin ? ` a ${evento.horaFin}` : ''}` : '';
-  return `${evento.tipo} · ${textoFecha(fechaDelEvento())}${horario}`;
+function avisoDeFecha() {
+  if (!esParaHoy(evento)) {
+    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento es para el <strong>${textoFecha(fechaDelEvento())}</strong>, no para hoy.</p>`;
+  }
+  if (yaTermino(evento)) {
+    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento terminaba a las <strong>${evento.horaFin}</strong>.</p>`;
+  }
+  return '';
+}
+
+// Sin carga confirmada se puede vender igual (decisión de Matias), pero se avisa.
+function avisoDeCarga() {
+  if (hayCarga()) return '';
+  const enOperacion = document.body.classList.contains('modo-operacion');
+  return `<p class="caja-inicio-aviso" role="alert">📦 Falta <strong>confirmar la carga</strong> del camión.
+    Puedes vender igual, pero la app no sabrá cuándo se agota algo ni calculará las mermas.
+    ${enOperacion ? 'La confirma el dueño en Inventario.' : '<a href="#inventario">Ir a Inventario</a>'}</p>`;
+}
+
+// Sin eventos en el Calendario no hay qué vender. En modo operación no se puede entrar al Calendario.
+function dibujarSinEventos() {
+  const enOperacion = document.body.classList.contains('modo-operacion');
+  return `
+    <section class="caja-inicio">
+      <div class="caja-inicio-toldo" aria-hidden="true"></div>
+      ${dibujarCamionDormido()}
+      <div class="caja-inicio-caja caja-inicio-vacio">
+        <h2>El camión está descansando</h2>
+        <p>No hay un evento para atender. ${enOperacion ? 'Pídele al dueño que lo cree.' : 'Créalo y aquí aparecerán sus productos y precios.'}</p>
+        ${enOperacion ? '' : '<a class="boton" href="#calendario">📅 Crear evento</a>'}
+      </div>
+    </section>`;
 }
 
 // Antes de vender: el food truck "abre la ventanilla" con un toldo, el camión y el sencillo.
 function dibujarInicio() {
-  const avisoOtroDia = eventoEsDeOtroDia() ? `
-    <p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento es para el <strong>${textoFecha(fechaDelEvento())}</strong>, no para hoy.</p>` : '';
   const rapidos = SENCILLOS_RAPIDOS.map((monto) => `
     <button class="caja-inicio-rapido" data-accion="sencillo-rapido" data-id="${monto}">${formatoPesos(monto)}</button>`).join('');
   return `
     <section class="caja-inicio">
       <div class="caja-inicio-toldo" aria-hidden="true"></div>
-      <div class="caja-inicio-cielo">
-        <div class="caja-inicio-camion" aria-hidden="true">${ICONO_VENTANILLA}</div>
+      ${dibujarEscena(evento)}
+      <div class="caja-inicio-letrero">
         <h2>¡A abrir la ventanilla!</h2>
         <p>${textoCuandoEsElEvento()}</p>
+        ${evento.lugar ? `<p>📍 ${escaparHtml(evento.lugar)}</p>` : ''}
       </div>
       <div class="caja-inicio-caja">
-        ${avisoOtroDia}
+        ${eventosDisponibles.length > 1 ? dibujarEntradas(eventosDisponibles, evento.id) : ''}
+        ${avisoDeFecha()}
+        ${avisoDeCarga()}
         <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
           <span class="texto-suave">Es el dinero para dar vuelto.</span>
-          <input id="caja-sencillo" type="number" inputmode="numeric" min="0" step="100" placeholder="Ej: 30000">
+          <input id="caja-sencillo" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="Ej: 30000">
         </label>
         <div class="caja-inicio-rapidos">${rapidos}</div>
         <button class="boton caja-inicio-boton" data-accion="iniciar">▶ Iniciar evento</button>
+        ${dibujarPizarra(evento)}
       </div>
     </section>`;
 }
@@ -818,7 +926,7 @@ function dibujarTransferenciasPendientes() {
 function dibujarEncabezadoEvento() {
   return `
     <div class="caja-evento">
-      <span>🟢 ${evento.tipo} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
+      <span>🟢 ${escaparHtml(evento.tipo)} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
       <span class="caja-evento-botones">
         <button class="caja-boton-sonido" data-accion="ambiente" aria-pressed="${ambienteEncendido()}"
           aria-label="${ambienteEncendido() ? 'Apagar música de ambiente' : 'Encender música de ambiente'}">🎵</button>
@@ -827,6 +935,7 @@ function dibujarEncabezadoEvento() {
         <button class="caja-boton-incidente" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">💥 Incidente</button>
         <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
       </span>
+      ${dibujarCarretera(evento)}
     </div>`;
 }
 
@@ -845,7 +954,7 @@ function buscarMotivo(motivoId) {
 
 function anotarIncidente() {
   const insumoId = raiz.querySelector('#caja-incidente-insumo').value;
-  const cantidad = Number(raiz.querySelector('#caja-incidente-cantidad').value);
+  const cantidad = leerCantidad(raiz.querySelector('#caja-incidente-cantidad').value);
   if (!insumoId || !(cantidad > 0)) {
     avisoFlotante = '💥 Elige el insumo y cuánto se perdió';
     return;
@@ -853,22 +962,32 @@ function anotarIncidente() {
   const incidente = registrarIncidente(evento.id, insumoId, cantidad, motivoIncidente);
   const insumo = stock[insumoId];
   registrarAgotamientos();  // si por el incidente se acabó algo, queda la hora
-  mensajeIncidente = `Anotado: ${incidente.cantidad} ${insumo.unidad} de ${insumo.nombre} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
+  mensajeIncidente = `Anotado: ${escribirCantidad(incidente.cantidad)} ${escaparHtml(insumo.unidad)} de ${escaparHtml(insumo.nombre)} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
   motivoIncidente = 'se-cayo';
 }
 
 // Panel tipo "parte de accidente": qué insumo, cuánto y por qué.
 function dibujarPanelIncidente() {
   if (!panelIncidente) return '';
+  if (!hayCarga()) {
+    return `
+    <section class="caja-incidente">
+      <div class="caja-incidente-cabeza">
+        <h2>💥 ¿Pasó un accidente?</h2>
+        <button class="caja-incidente-cerrar" data-accion="cerrar-incidente" aria-label="Cerrar">✕</button>
+      </div>
+      <p>Para anotar pérdidas primero hay que confirmar la carga del camión en Inventario.</p>
+    </section>`;
+  }
   const opciones = Object.entries(stock)
     .filter(([, insumo]) => insumo.cantidad > 0)
-    .map(([id, insumo]) => `<option value="${id}">${insumo.nombre} · quedan ${insumo.cantidad} ${insumo.unidad}</option>`)
+    .map(([id, insumo]) => `<option value="${id}">${escaparHtml(insumo.nombre)} · quedan ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</option>`)
     .join('');
   const motivos = MOTIVOS_INCIDENTE.map(({ id, emoji, texto }) => `
     <button class="caja-motivo ${motivoIncidente === id ? 'caja-motivo-activo' : ''}" data-accion="motivo-incidente"
       data-id="${id}" aria-pressed="${motivoIncidente === id}"><span aria-hidden="true">${emoji}</span>${texto}</button>`).join('');
   const anotados = incidentes.filter((i) => i.eventoId === evento.id).map((i) => `
-    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${i.cantidad} ${stock[i.insumoId].unidad} de ${stock[i.insumoId].nombre}
+    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${escribirCantidad(i.cantidad)} ${escaparHtml(buscarInsumo(i.insumoId).unidad)} de ${escaparHtml(buscarInsumo(i.insumoId).nombre)}
       <small class="texto-suave">· ${horaCorta(i.hora)}</small></li>`).join('');
   return `
     <section class="caja-incidente">
@@ -884,7 +1003,7 @@ function dibujarPanelIncidente() {
           <select id="caja-incidente-insumo"><option value="">Elige un insumo…</option>${opciones}</select></label>
         <label>¿Cuánto?
           <span class="caja-incidente-cantidad">
-            <input id="caja-incidente-cantidad" type="number" inputmode="decimal" min="0" step="any" placeholder="Ej: 500">
+            <input id="caja-incidente-cantidad" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 500">
             <span id="caja-incidente-unidad" class="caja-incidente-unidad"></span>
           </span></label>
       </div>
@@ -900,7 +1019,7 @@ function dibujar() {
     return;
   }
   if (!cajaEvento.iniciado) {
-    raiz.innerHTML = avisoMensaje + dibujarInicio();
+    raiz.innerHTML = avisoMensaje + (evento.id ? dibujarInicio() : dibujarSinEventos());
     return;
   }
 
@@ -915,7 +1034,7 @@ function dibujar() {
     ${dibujarTransferenciasPendientes()}
     ${dibujarEnCocina()}
     ${dibujarAlertaStock()}
-    ${[...CATEGORIAS, CATEGORIA_OTROS].map(dibujarCategoria).join('')}
+    ${dibujarCategorias()}
     ${dibujarBarraTotal()}
     <section class="tarjeta caja-pedido" id="caja-pedido">
       <h2>🧾 Pedido actual</h2>
@@ -940,7 +1059,7 @@ function dibujar() {
 export function mostrar(contenedor) {
   // Se dibuja dentro de un div propio: así el "clic" no queda pegado al <main>
   // cuando se cambia de pestaña.
-  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}${ESTILOS_DECORACION}</style>`;
   mensaje = '';  // el aviso de la última venta no se repite al volver a la pestaña
   raiz = document.createElement('div');
   raiz.addEventListener('click', alHacerClic);
@@ -948,8 +1067,13 @@ export function mostrar(contenedor) {
   raiz.addEventListener('input', (evento) => {
     const campo = evento.target.dataset.cliente;
     if (campo) cliente[campo] = evento.target.value;
+    // En los campos de pesos quedan solo los números: "30.000" → "30000".
+    if ('pesos' in evento.target.dataset) {
+      const limpio = limpiarEntero(evento.target.value);
+      if (limpio !== evento.target.value) evento.target.value = limpio;
+    }
     if (evento.target.id === 'caja-recibido') {
-      recibido = Math.max(0, Math.round(Number(evento.target.value) || 0));
+      recibido = leerPesos(evento.target.value);
       actualizarVuelto();
     }
   });
@@ -965,8 +1089,26 @@ export function mostrar(contenedor) {
   });
   contenedor.appendChild(raiz);
   vigilarSalidaDeCaja();
+  clearInterval(relojEvento);
+  relojEvento = setInterval(() => {
+    if (location.hash !== '#caja') clearInterval(relojEvento);
+    else actualizarTiempo(raiz, evento);
+  }, 20000);
   iniciarAmbiente();  // si ya se tocó algo antes en la app, la música vuelve al entrar
-  dibujar();
+  abrirCaja();
+}
+
+// Con el evento ya iniciado se dibuja de inmediato. Si no, primero se lee el Calendario
+// (leer es asíncrono, así que un error aquí no lo alcanza a atrapar app.js).
+async function abrirCaja() {
+  try {
+    if (!cajaEvento.iniciado) await prepararInicio();
+    else await actualizarCarga();
+    dibujar();
+  } catch (error) {
+    console.error('Error al abrir la Caja:', error);
+    raiz.innerHTML = '<section class="tarjeta"><h2>No se pudo abrir el evento</h2><p>Vuelve a entrar a Caja para intentarlo de nuevo.</p></section>';
+  }
 }
 
 // La música de ambiente suena solo mientras se está en Caja:
@@ -993,7 +1135,6 @@ const ESTILOS = `
   .caja-seccion[data-categoria="Bebidas"] { --cat-fondo: #e7f2ff; --cat-borde: #a9cbf2; --cat-texto: #1d4f8a; }
   .caja-seccion[data-categoria="Jugos naturales"] { --cat-fondo: #ffecf1; --cat-borde: #f2b0c2; --cat-texto: #9b2348; }
   .caja-seccion[data-categoria="Dulces"] { --cat-fondo: #f6ecff; --cat-borde: #d4b3f0; --cat-texto: #6a2c91; }
-  .caja-seccion[data-categoria="Otros"] { --cat-fondo: #eef6f4; --cat-borde: #a9d6cb; --cat-texto: #1f6b5a; }
 
   .caja-seccion { border-top: 4px solid var(--cat-borde); }
   .tarjeta .caja-categoria { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--cat-texto); }
@@ -1133,19 +1274,26 @@ const ESTILOS = `
             mask: radial-gradient(14px at 14px 12px, #000 98%, #0000) 0 0 / 28px 100% repeat-x,
       linear-gradient(#000 0 0) 0 0 / 100% 12px no-repeat;
   }
-  .caja-inicio-cielo {
-    margin-top: -26px; padding: 40px var(--espacio) 20px; text-align: center; color: #fff;
-    background: linear-gradient(180deg, #ff922b 0%, #f76707 60%, #d9480f 100%);
+  .caja-inicio-letrero {
+    padding: 18px var(--espacio); text-align: center; color: #fff; background-color: #7a2606;
+    /* fila de ampolletas arriba y abajo, como letrero de feria */
+    background-image: radial-gradient(circle, #ffe066 3px, rgb(255 224 102 / 0.3) 4px, transparent 6px),
+      radial-gradient(circle, #ffe066 3px, rgb(255 224 102 / 0.3) 4px, transparent 6px);
+    background-size: 20px 14px; background-repeat: repeat-x; background-position: 0 0, 10px 100%;
   }
-  .caja-inicio-cielo h2 { margin: 6px 0 2px; font-size: 1.5rem; text-shadow: 0 2px 4px rgb(0 0 0 / 0.2); }
-  .caja-inicio-cielo p { margin: 0; opacity: 0.95; }
-  .caja-inicio-cielo p::first-letter { text-transform: uppercase; }
-  .caja-inicio-camion svg {
-    width: 110px; height: 80px; padding: 8px; border-radius: 50%;
-    background: rgb(255 255 255 / 0.25); animation: caja-rebote 2.4s ease-in-out infinite;
+  .caja-inicio-toldo { position: relative; z-index: 3; }
+  .caja-inicio .deco-escena { margin-top: -26px; }
+  .caja-inicio-vacio { text-align: center; }
+  .caja-inicio-vacio .boton { text-decoration: none; }
+  .caja-boton-sonido[data-accion="ambiente"][aria-pressed="true"] {
+    background: linear-gradient(120deg, #ffd6e8, #d0ebff, #fff3bf); background-size: 200% 100%;
+    animation: caja-bailar 0.54s ease-in-out infinite alternate;  /* al pulso de la música */
   }
-  @keyframes caja-rebote { 50% { transform: translateY(-4px); } }
-  @media (prefers-reduced-motion: reduce) { .caja-inicio-camion svg { animation: none; } }
+  @keyframes caja-bailar { from { transform: rotate(-5deg); } to { transform: rotate(5deg) scale(1.08); background-position: 100% 0; } }
+  @media (prefers-reduced-motion: reduce) { .caja-boton-sonido { animation: none !important; } }
+  .caja-inicio-letrero h2 { margin: 6px 0 2px; font-size: 1.5rem; text-shadow: 0 2px 4px rgb(0 0 0 / 0.2); }
+  .caja-inicio-letrero p { margin: 0; opacity: 0.95; }
+  .caja-inicio-letrero p::first-letter { text-transform: uppercase; }
   .caja-inicio-caja {
     padding: var(--espacio); background-color: #fff8ef;
     background-image: radial-gradient(circle at 10px 10px, rgb(232 89 12 / 0.08) 2px, transparent 3px);

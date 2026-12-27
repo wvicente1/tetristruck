@@ -15,6 +15,7 @@ import {
   categoriasDelMenu, idDesdeNombre, revisarProducto, revisarCarta,
 } from '../logica/menu.js';
 import { formatoPesos, escaparHtml, limpiarEntero } from './calendario-ayudantes.js';
+import { textoANumero, numeroATexto } from './numeros.js';
 
 const NOMBRE_POPULARIDAD = { mucho: 'Se vende mucho', normal: 'Normal', poco: 'Se vende poco' };
 const MAXIMO_ERRORES_A_MOSTRAR = 12;
@@ -69,17 +70,6 @@ function dibujar() {
 
 function buscarInsumo(insumoId) {
   return menu.insumos.find((insumo) => insumo.id === insumoId);
-}
-
-// 2.5 → "2,5" (para mostrar en un campo de texto)
-function numeroATexto(numero) {
-  return Number.isFinite(numero) ? String(numero).replace('.', ',') : '';
-}
-
-// "2,5" → 2.5. Vacío o con letras → NaN.
-function textoANumero(texto) {
-  const limpio = String(texto).trim().replace(',', '.');
-  return limpio === '' ? NaN : Number(limpio);
 }
 
 function textoMargen(producto) {

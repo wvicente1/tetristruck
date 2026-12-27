@@ -119,8 +119,13 @@ function revisarInsumo(insumo) {
   if (!esTexto(insumo.nombre)) errores.push('falta el nombre');
   if (!esTexto(insumo.unidad)) errores.push('falta la unidad');
   if (!esNumero(insumo.costo) || insumo.costo < 0) errores.push('el costo debe ser 0 o más');
-  if (insumo.compra !== undefined && (!esNumero(insumo.compra?.cantidad) || insumo.compra.cantidad <= 0)) {
-    errores.push('la cantidad de compra debe ser mayor que 0');
+  if (!insumo.compra || typeof insumo.compra !== 'object') {
+    errores.push('falta cómo se compra ("compra", con "nombre" y "cantidad")');
+  } else {
+    if (!esTexto(insumo.compra.nombre)) errores.push('falta el nombre de cómo se compra (ej.: bolsa de 10)');
+    if (!esNumero(insumo.compra.cantidad) || insumo.compra.cantidad <= 0) {
+      errores.push('la cantidad que trae cada compra debe ser mayor que 0');
+    }
   }
   if (insumo.factorRendimiento !== undefined
     && (!esNumero(insumo.factorRendimiento) || insumo.factorRendimiento <= 0)) {

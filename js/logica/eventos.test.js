@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fechaComoTexto, duracionEnHoras, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
-  terminaAlDiaSiguiente, diaSiguiente, fechaDeTermino, textoHorario,
+  terminaAlDiaSiguiente, diaSiguiente, fechaDeTermino, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
+  separarPorMenu, nombresDeTipos,
 } from './eventos.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 
@@ -119,4 +120,49 @@ test('separa próximos (cercano primero) y pasados (reciente primero)', () => {
 test('total vendido no cuenta las ventas anuladas', () => {
   const ventas = [{ total: 2800 }, { total: 5900, anulada: true }, { total: 1500 }];
   assert.equal(totalVendido(ventas), 4300);
+});
+
+test('editar un evento conserva lo que guardaron otras pantallas', () => {
+  const guardado = { ...eventoBueno, id: 'e1', estado: 'planificado', carga: { elegida: [] }, stockInicial: { palta: 500 }, cargaConfirmadaEn: '2027-01-09T12:00:00Z' };
+  // El formulario se abrió antes de confirmar la carga: no trae stockInicial.
+  const editado = { ...eventoBueno, id: 'e1', lugar: 'Parque Bustamante' };
+  const resultado = conCambiosDelFormulario(guardado, editado);
+  assert.equal(resultado.lugar, 'Parque Bustamante');
+  assert.deepEqual(resultado.stockInicial, { palta: 500 });
+  assert.equal(resultado.cargaConfirmadaEn, guardado.cargaConfirmadaEn);
+  assert.equal(guardado.lugar, 'Plaza Ñuñoa');  // no cambia el original
+});
+
+test('no se elimina un evento con el camión cargado ni uno cerrado', () => {
+  assert.equal(motivoParaNoEliminar(eventoBueno), '');
+  assert.match(motivoParaNoEliminar({ ...eventoBueno, cargaConfirmadaEn: '2027-01-09T12:00:00Z' }), /deshaz la carga/);
+  assert.match(motivoParaNoEliminar({ ...eventoBueno, cargaConfirmadaEn: 'x', cierre: {} }), /ya se cerró/);
+});
+
+test('no se elimina un evento que se está atendiendo (sus ventas están dentro del evento)', () => {
+  assert.match(motivoParaNoEliminar({ ...eventoBueno, estado: 'en-curso', ventas: [{}] }), /se pierden sus ventas/);
+  assert.equal(motivoParaNoEliminar({ ...eventoBueno, estado: 'planificado' }), '');
+});
+
+test('un evento cerrado en Caja es pasado, aunque sea de hoy', () => {
+  const deHoy = { ...eventoBueno, fecha: HOY };
+  const { proximos, pasados } = separarPorFecha([
+    { ...deHoy, id: 'cerrado', estado: 'cerrado' }, { ...deHoy, id: 'abierto', estado: 'en-curso' },
+  ], HOY);
+  assert.deepEqual(proximos.map((e) => e.id), ['abierto']);
+  assert.deepEqual(pasados.map((e) => e.id), ['cerrado']);
+});
+
+test('productos del evento que el dueño ya borró del Menú', () => {
+  const delEvento = [{ productoId: 'completo-italiano', precio: 2800 }, { productoId: 'churros', precio: 900 }];
+  const { vigentes, borrados } = separarPorMenu(delEvento, [{ id: 'completo-italiano' }, { id: 'cafe' }]);
+  assert.deepEqual(vigentes, [delEvento[0]]);
+  assert.deepEqual(borrados, [delEvento[1]]);
+});
+
+test('tipos de evento: los de Ajustes más los que usan los eventos, sin repetir', () => {
+  const ajustes = { tiposEvento: [{ nombre: 'Feria costumbrista' }, { nombre: 'Concierto' }] };
+  const eventos = [{ tipo: 'Feria' }, { tipo: 'Concierto' }, { tipo: 'Feria' }, { tipo: '' }];
+  assert.deepEqual(nombresDeTipos(ajustes, eventos), ['Feria costumbrista', 'Concierto', 'Feria']);
+  assert.deepEqual(nombresDeTipos(ajustes), ['Feria costumbrista', 'Concierto']);
 });

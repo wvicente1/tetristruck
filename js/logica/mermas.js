@@ -16,7 +16,8 @@ export function consumoPorVentas(ventas, productos) {
     if (venta.anulada) continue;
     for (const item of venta.items) {
       const producto = productos.find((p) => p.id === item.productoId);
-      for (const insumo of producto.insumos) {
+      // Si el producto ya no existe en el menú no se conoce su receta: no suma consumo.
+      for (const insumo of producto?.insumos ?? []) {
         consumo[insumo.insumoId] = (consumo[insumo.insumoId] ?? 0) + insumo.cantidad * item.cantidad;
       }
     }
@@ -57,11 +58,21 @@ export function calcularMermas(insumos, stockInicial, consumo, conteo) {
   });
 }
 
+// Lo que vuelve a bodega sin contarlo: insumos que no son clave (pan, papas, latas) y sirven para el
+// próximo evento, con la cantidad que debería quedar. Sin esto se perderían, porque al confirmar la
+// carga Inventario descuenta todo de la bodega.
+// - stock: { insumoId: { clave, destino, cantidad } }, lo que queda en el camión.
+export function sobranteSinContar(stock) {
+  return Object.entries(stock)
+    .filter(([, insumo]) => !insumo.clave && insumo.destino === 'proximo' && insumo.cantidad > 0)
+    .map(([insumoId, { cantidad }]) => ({ insumoId, cantidad }));
+}
+
 // Costo de los insumos que se fueron en lo vendido.
 export function costoDeLoVendido(consumo, insumos) {
   let total = 0;
   for (const [insumoId, cantidad] of Object.entries(consumo)) {
-    total += cantidad * (insumos[insumoId].costo ?? 0);
+    total += cantidad * (insumos[insumoId]?.costo ?? 0);
   }
   return Math.round(total);
 }

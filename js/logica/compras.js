@@ -20,6 +20,14 @@ function buscar(lista, id) {
   return lista.find((elemento) => elemento.id === id);
 }
 
+// Insumos listos para calcular compras. Si uno no dice cómo se compra (ej.: una carta importada
+// sin ese dato), se compra de a una unidad (1 g, 1 unid.).
+export function conFormaDeCompra(insumos) {
+  return insumos.map((insumo) => (
+    insumo.compra?.cantidad > 0 ? insumo : { ...insumo, compra: { nombre: insumo.unidad, cantidad: 1 } }
+  ));
+}
+
 // Lista de compras desde lo elegido en la carga ([{ insumoId, cantidad }]) y la bodega.
 // Solo quedan los insumos que hay que comprar (los que alcanzan con la bodega no aparecen).
 export function listaDeCompras(elegida, insumos, bodega) {
@@ -57,6 +65,21 @@ export function marcarComprado(compras, indice, precio, fecha) {
 // Devuelve una lista nueva con la compra número "indice" otra vez pendiente.
 export function desmarcarComprado(compras, indice) {
   return compras.map((compra, i) => (i === indice ? { ...compra, comprado: false, precio: null, fecha: null } : compra));
+}
+
+// ¿Se puede deshacer esta compra? Devuelve el problema en palabras, o '' si se puede.
+// Deshacer saca de la bodega lo que entró al comprar. Si ya no está (subió al camión o se usó),
+// no se deja: la bodega no baja de 0 y quedaría descuadrada.
+export function revisarDeshacer(compra, enBodega = 0) {
+  if (enBodega >= compra.cantidad) return '';
+  return 'No se puede deshacer: lo comprado ya no está completo en la bodega (subió al camión o se usó).';
+}
+
+// ¿La compra sigue igual que cuando se abrió la pantalla? Si cambió en otra ventana,
+// marcarla de nuevo sumaría dos veces a la bodega.
+export function esLaMismaCompra(vista, guardada) {
+  return Boolean(vista && guardada) && vista.insumoId === guardada.insumoId
+    && vista.cantidad === guardada.cantidad && vista.comprado === guardada.comprado;
 }
 
 // Totales para mostrar arriba de la lista.

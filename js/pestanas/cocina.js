@@ -18,15 +18,17 @@
 // Un pedido está listo cuando tiene "listo" con la hora en que se terminó.
 
 import { dibujoProducto } from './caja-dibujos.js';
+import { dibujoMisterioso, relojDeRetiro, ESTILOS_DECORACION } from './caja-decoracion.js';
+import { guardarAvance, recuperarEvento } from './evento-guardado.js';
 import {
   sonar, vibrar, animar, destello, confeti, estaEnSilencio, alternarSilencio, detenerAmbiente, ESTILOS_EFECTOS,
 } from './caja-efectos.js';
-import { ventas, productos, cajaEvento, escaparHtml, linkAvisarListo } from './evento-en-curso.js';
+import { ventas, productos, evento, cajaEvento, escaparHtml, linkAvisarListo, buscarProducto } from './evento-en-curso.js';
 import {
-  pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho,
+  pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho, retiraManana,
 } from './cocina-calculos.js';
 import {
-  VELOCIDADES, prenderSimulador, apagarSimulador, simuladorPrendido, velocidadSimulador,
+  VELOCIDADES, simuladorDisponible, prenderSimulador, apagarSimulador, simuladorPrendido, velocidadSimulador,
 } from './simulador.js';
 
 const MINUTOS_ATRASADO = 10;      // desde aquí la comanda se pone naranja
@@ -44,12 +46,9 @@ let sonidoActivado = false;  // alguien ya tocó la pantalla en Cocina (ver dibu
 const pedidosVistos = new Set();   // números de pedido que ya estaban en la cola (para la campanita)
 const avisadosAtraso = new Set();  // pedidos que ya hicieron sonar el aviso de atraso
 const tachados = new Map();        // número de pedido → índices de productos tachados en la comanda
+let eventoVisto = null;            // evento al que corresponden las tres listas de arriba
 
 // ---------- Cálculos ----------
-
-function buscarProducto(productoId) {
-  return productos.find((producto) => producto.id === productoId);
-}
 
 // Los últimos pedidos terminados, el más reciente primero (por si se marcó uno por error).
 function pedidosListos() {
@@ -93,10 +92,12 @@ function firmaActual() {
 
 function marcarListo(indice) {
   ventas[indice].listo = new Date().toISOString();
+  guardarAvance();
 }
 
 function volverALaCola(indice) {
   ventas[indice].listo = null;
+  guardarAvance();
 }
 
 // "Canta" el pedido en voz alta, como en la ventanilla: "¡Pedido 12, Camila!".
@@ -310,7 +311,7 @@ function dibujarItem({ productoId, cantidad }, posicion, numero) {
       <button class="cocina-item ${tachado ? 'cocina-item-tachado' : ''}" data-accion="tachar" data-id="${numero}:${posicion}"
         aria-pressed="${tachado}">
         <span class="cocina-item-check" aria-hidden="true">✓</span>
-        <span class="cocina-item-dibujo" aria-hidden="true">${dibujoProducto(producto) ?? '🍽️'}</span>
+        <span class="cocina-item-dibujo" aria-hidden="true">${producto.sinDatos ? dibujoMisterioso() : dibujoProducto(producto) ?? '🍽️'}</span>
         <strong class="cocina-item-cantidad">${cantidad}×</strong>
         <span class="cocina-item-nombre">${escaparHtml(producto.nombre)}</span>
       </button>
@@ -402,11 +403,13 @@ function dibujarProgramados() {
   const filas = programados.map(({ venta, entrada }) => {
     const faltan = Math.max(1, Math.ceil((entrada - Date.now()) / 60000));
     const avance = Math.max(5, 100 - (faltan / 45) * 100);
+    const manana = retiraManana(venta);
     return `
-      <li class="cocina-programado">
+      <li class="cocina-programado ${manana ? 'cocina-programado-noche' : ''}">
+        ${relojDeRetiro(venta.retiro, manana)}
         <span class="cocina-programado-numero">#${venta.numero}</span>
         <span class="cocina-programado-datos">
-          <strong>${escaparHtml(venta.nombre)}</strong> · retira <strong>${venta.retiro}</strong>
+          <strong>${escaparHtml(venta.nombre)}</strong> · retira <strong>${venta.retiro}</strong>${manana ? ' <span class="cocina-luna">🌙 pasada la medianoche</span>' : ''}
           <span class="cocina-barra cocina-barra-azul"><i style="width: ${avance}%"></i></span>
         </span>
         <span class="cocina-programado-faltan">entra en<br><strong>${faltan} min</strong></span>
@@ -445,7 +448,9 @@ function dibujarMostrador() {
 }
 
 // Panel de prueba: hace llegar clientes falsos para ver la cola funcionando.
+// Solo aparece si la app se abre con ?simulador (ver simulador.js).
 function dibujarSimulador() {
+  if (!simuladorDisponible()) return '';
   const prendido = simuladorPrendido();
   const botones = Object.entries(VELOCIDADES).map(([id, { texto }]) => {
     const activo = prendido && velocidadSimulador() === id;
@@ -504,8 +509,7 @@ function dibujar() {
       <section class="cocina-tablero cocina-tablero-apagado">
         <div class="cocina-tablero-cabeza"><h2>🍳 Pase de cocina</h2><span class="cocina-reloj" id="cocina-reloj">${horaConSegundos()}</span></div>
         <p>${cajaEvento.cerrado ? 'El evento ya se cerró. ¡Buen trabajo!' : 'No hay un evento en curso. Cuando la Caja inicie el evento, aquí aparecerán los pedidos.'}</p>
-      </section>
-      ${cajaEvento.cerrado ? '' : dibujarSimulador()}`;
+      </section>`;
     return;
   }
   const cola = pedidosEnCola(ventas, productos);
@@ -614,20 +618,38 @@ function alPasarUnSegundo() {
   }
 }
 
+// Los pedidos de cada evento parten del #1: sin esto, el #1 de hoy heredaría lo tachado del anterior.
+function olvidarEventoAnterior() {
+  if (evento.id === eventoVisto) return;
+  eventoVisto = evento.id;
+  pedidosVistos.clear();
+  avisadosAtraso.clear();
+  tachados.clear();
+}
+
 export function mostrar(contenedor) {
-  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}</style>`;
+  contenedor.innerHTML = `<style>${ESTILOS}${ESTILOS_EFECTOS}${ESTILOS_DECORACION}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'cocina';
   raiz.addEventListener('click', alHacerClic);
   contenedor.appendChild(raiz);
+  empezarAMirar();
+  // Si la página se recargó a mitad del evento, se recupera la cola guardada.
+  recuperarEvento()
+    .then((recuperado) => { if (recuperado) empezarAMirar(); })
+    .catch((error) => console.error('No se pudo recuperar el evento:', error));
+  clearInterval(reloj);
+  reloj = setInterval(alPasarUnSegundo, 1000);
+}
+
+function empezarAMirar() {
+  olvidarEventoAnterior();
   marcarColaComoVista();  // lo que llegó mientras no se miraba Cocina no suena al entrar
   // Los atrasos que ya existían al entrar no vuelven a sonar.
   for (const { venta, entrada } of pedidosEnCola(ventas, productos)) {
     if (minutosDesde(entrada) >= MINUTOS_MUY_ATRASADO) avisadosAtraso.add(venta.numero);
   }
   dibujar();
-  clearInterval(reloj);
-  reloj = setInterval(alPasarUnSegundo, 1000);
 }
 
 // Estilos solo de Cocina (para no tocar css/estilos.css, que es compartido).
@@ -837,6 +859,14 @@ const ESTILOS = `
 
   .cocina-programados { background: linear-gradient(180deg, #e7f5ff, #fff 60%); }
   .cocina-programado { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #d0ebff; }
+  .cocina-programado .deco-reloj { flex: none; }
+  /* Retiro pasada la medianoche: fila de cielo nocturno con estrellas */
+  .cocina-programado-noche {
+    color: #fff; box-shadow: none;
+    background: radial-gradient(#fff 1px, transparent 2px) 0 0 / 44px 30px, linear-gradient(120deg, #1e1b4b, #4c3fa8);
+  }
+  .cocina-programado-noche .cocina-programado-numero, .cocina-programado-noche .cocina-programado-faltan { color: #ffe066; }
+  .cocina-luna { display: inline-block; font-size: 0.78rem; color: #ffe066; }
   .cocina-programado-numero { font: 800 1.2rem ui-monospace, Consolas, monospace; color: #1864ab; }
   .cocina-programado-datos { flex: 1; min-width: 0; }
   .cocina-programado-faltan { text-align: right; font-size: 0.75rem; color: #1864ab; line-height: 1.2; }

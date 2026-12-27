@@ -3,24 +3,23 @@
 //
 // Muestra qué comprar para el evento (sale de lo elegido en la sugerencia de carga, menos lo que
 // hay en bodega). Al marcar un insumo como comprado se anota cuánto se pagó y lo comprado entra
-// a la bodega con agregarStock. Los cálculos están en js/logica/compras.js.
-//
-// PROVISORIO: agregarStock y la bodega son de prueba (bodega-prueba.js) hasta que existan
-// js/logica/stock.js e Inventario (Simon).
+// a la bodega con agregarStock (js/logica/stock.js, de Simon). Los cálculos están en
+// js/logica/compras.js.
 
-import { guardarEvento } from '../datos.js';
+import { leerEvento, guardarEvento, leerMenu, leerBodega, agregarStock } from '../datos.js';
 import {
   listaDeCompras, revisarPrecio, marcarComprado, desmarcarComprado, resumenCompras,
+  revisarDeshacer, esLaMismaCompra, conFormaDeCompra,
 } from '../logica/compras.js';
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
-import { insumos } from '../../datos-simulados/catalogo.js';
-import { leerBodega, agregarStock } from './bodega-prueba.js';
+import { cargaConfirmada } from '../logica/inventario.js';
 import {
   formatoPesos, formatoCantidad, escaparHtml, partesDeFecha, leerNumero, limpiarEntero,
 } from './calendario-ayudantes.js';
 
 let zona = null;           // donde se dibuja esta pantalla
 let evento = null;         // el evento con su lista de compras
+let insumos = [];          // los de Inventario
 let preciosEscritos = {};  // { número de fila: texto escrito en "Pagaste" }
 let problema = null;       // { indice, texto } si un precio está mal escrito
 let mensaje = '';
@@ -31,11 +30,29 @@ function comoTexto(monto) {
   return monto.toLocaleString('es-CL');
 }
 
+// Si el insumo se borró de Inventario después de armar la lista, la compra igual se puede ver.
 function buscarInsumo(insumoId) {
-  return insumos.find((insumo) => insumo.id === insumoId);
+  return insumos.find((insumo) => insumo.id === insumoId)
+    ?? { nombre: `${insumoId} (ya no está en Inventario)`, unidad: '', compra: { nombre: 'compra', cantidad: 1 } };
 }
 
 // ---------- Acciones ----------
+
+// Lee el evento de nuevo antes de cambiarlo, por si se modificó en otra ventana. Devuelve false
+// (y muestra la lista al día) si esa compra ya no está como se ve en la pantalla.
+async function ponerAlDia(indice) {
+  const vista = evento.compras[indice];
+  const actual = await leerEvento(evento.id);
+  if (!actual) {
+    mensaje = '⚠️ Este evento ya no existe: se eliminó en otra ventana.';
+    return false;
+  }
+  evento = await conListaDeCompras(actual);
+  if (esLaMismaCompra(vista, evento.compras[indice])) return true;
+  preciosEscritos = preciosEstimados();
+  mensaje = '⚠️ La lista cambió en otra ventana. Ya está al día: revisa y vuelve a intentarlo.';
+  return false;
+}
 
 async function comprar(indice) {
   const precio = leerNumero(preciosEscritos[indice]);
@@ -44,6 +61,7 @@ async function comprar(indice) {
     problema = { indice, texto };
     return;
   }
+  if (!(await ponerAlDia(indice))) return;
   const compra = evento.compras[indice];
   evento = await guardarEvento({ ...evento, compras: marcarComprado(evento.compras, indice, precio, fechaComoTexto()) });
   await agregarStock(compra.insumoId, compra.cantidad);
@@ -52,8 +70,14 @@ async function comprar(indice) {
 }
 
 async function deshacer(indice) {
+  if (!(await ponerAlDia(indice))) return;
   const compra = evento.compras[indice];
   const insumo = buscarInsumo(compra.insumoId);
+  const motivo = revisarDeshacer(compra, (await leerBodega())[compra.insumoId]);
+  if (motivo) {
+    mensaje = `⚠️ ${escaparHtml(insumo.nombre)}: ${motivo}`;
+    return;
+  }
   if (!confirm(`¿Deshacer la compra de ${insumo.nombre}? Se saca de la bodega lo que se había sumado.`)) return;
   evento = await guardarEvento({ ...evento, compras: desmarcarComprado(evento.compras, indice) });
   await agregarStock(compra.insumoId, -compra.cantidad);
@@ -62,6 +86,11 @@ async function deshacer(indice) {
 }
 
 // ---------- Pantalla ----------
+
+function dibujarTodoComprado() {
+  if (cargaConfirmada(evento)) return '<p class="compras-listo">✓ Todo comprado y ya cargado en el camión.</p>';
+  return '<p class="compras-listo">✓ Todo comprado. <a href="#inventario">Cargar el camión en Inventario →</a></p>';
+}
 
 function dibujarResumen() {
   const r = resumenCompras(evento.compras);
@@ -80,7 +109,7 @@ function dibujarResumen() {
     <p>Pagado: <strong>${formatoPesos(r.pagado)}</strong>${comparacion}</p>
     ${r.comprados < r.total
       ? `<p>Falta comprar (estimado): <strong>${formatoPesos(r.estimadoPendiente)}</strong></p>`
-      : '<p class="compras-listo">✓ Todo comprado. ¡Listo para cargar el camión!</p>'}`;
+      : dibujarTodoComprado()}`;
 }
 
 function textoCuanto(compra, insumo) {
@@ -177,6 +206,7 @@ async function alHacerClic(clic) {
     mensaje = '⚠️ No se pudo guardar en este navegador. Revisa que no esté en modo incógnito.';
   }
   dibujar();
+  if (mensaje.startsWith('⚠️')) document.getElementById('contenido')?.scrollTo(0, 0);  // el aviso sale arriba
   if (problema) zona.querySelector(`[data-precio-compra="${problema.indice}"]`)?.focus();
 }
 
@@ -194,19 +224,25 @@ function alEscribir(evento) {
 // (por ejemplo, si la carga se guardó antes de que existiera esta pantalla).
 async function conListaDeCompras(eventoPlanificado) {
   if (eventoPlanificado.compras) return eventoPlanificado;
-  const compras = listaDeCompras(eventoPlanificado.carga.elegida, insumos, await leerBodega());
+  // Con el camión ya cargado no falta comprar nada (la bodega está vacía porque ya se usó).
+  const compras = cargaConfirmada(eventoPlanificado) ? [] : listaDeCompras(eventoPlanificado.carga.elegida, insumos, await leerBodega());
   return guardarEvento({ ...eventoPlanificado, compras });
+}
+
+// "Pagaste" parte con lo estimado; el dueño lo cambia si pagó otra cosa.
+function preciosEstimados() {
+  return Object.fromEntries(evento.compras.map((compra, i) => [i, comoTexto(compra.costoEstimado)]));
 }
 
 // Muestra la lista de compras de un evento dentro de "contenedor".
 // "alVolver" se llama cuando el dueño toca "Volver a eventos".
 export async function mostrarCompras(contenedor, eventoPlanificado, alVolver) {
+  insumos = conFormaDeCompra((await leerMenu()).insumos);
   evento = await conListaDeCompras(eventoPlanificado);
   volver = alVolver;
   mensaje = '';
   problema = null;
-  // "Pagaste" parte con lo estimado; el dueño lo cambia si pagó otra cosa.
-  preciosEscritos = Object.fromEntries(evento.compras.map((compra, i) => [i, comoTexto(compra.costoEstimado)]));
+  preciosEscritos = preciosEstimados();
 
   zona = document.createElement('div');
   zona.className = 'compras';

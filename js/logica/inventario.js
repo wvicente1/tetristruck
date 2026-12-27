@@ -135,9 +135,10 @@ export function sePuedeConfirmar(evento) {
   return Array.isArray(evento?.carga?.elegida) && !cargaConfirmada(evento);
 }
 
-// Se puede deshacer si está confirmada y el evento todavía no se cerró.
+// Se puede deshacer si está confirmada y Caja todavía no inicia ni cierra el evento (los estados los
+// guarda js/pestanas/evento-guardado.js). Si no, volvería a la bodega algo que ya se vendió.
 export function sePuedeDeshacer(evento) {
-  return cargaConfirmada(evento) && !evento.cierre;
+  return cargaConfirmada(evento) && !['en-curso', 'cerrado'].includes(evento.estado) && !evento.cierre;
 }
 
 // El evento con la carga confirmada (copia, sin cambiar el original).

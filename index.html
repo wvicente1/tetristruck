@@ -17,8 +17,12 @@
 </head>
 <body>
   <header class="barra-superior">
-    <span class="marca">TetrisTruck</span>
-    <h1 id="titulo-pantalla">Inicio</h1>
+    <div class="titulo">
+      <span class="marca">TetrisTruck</span>
+      <h1 id="titulo-pantalla">Inicio</h1>
+    </div>
+    <!-- Cambia entre modo dueño y operación (js/modo.js) -->
+    <button type="button" id="boton-modo" class="boton-modo"></button>
   </header>
 
   <!-- Aquí cada pestaña dibuja su contenido (lo hace js/app.js) -->
@@ -33,6 +37,9 @@
     <h2>Más opciones</h2>
     <div id="lista-mas" class="lista-mas"></div>
   </section>
+
+  <!-- Pide la contraseña para volver a modo dueño (js/modo.js) -->
+  <dialog id="dialogo-modo" class="dialogo-modo" aria-label="Volver al modo dueño"></dialog>
 
   <noscript>
     <p class="aviso-sin-js">TetrisTruck necesita JavaScript activado para funcionar.</p>

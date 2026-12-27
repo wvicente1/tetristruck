@@ -9,6 +9,7 @@
 import { leerEventos } from '../datos.js';
 import { fechaComoTexto, separarPorFecha, textoHorario } from '../logica/eventos.js';
 import { diasHasta, textoCuandoFalta, preparacion } from '../logica/inicio.js';
+import { historialParaAprender } from '../logica/historial.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { abrirEnCalendario } from './calendario.js';
 import { formatoPesos, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
@@ -43,7 +44,7 @@ function pasoCarga(evento, estado) {
       boton('Ver sugerencia de carga', 'carga', evento, true));
   }
   const unidades = evento.carga.productos.reduce((suma, { elegido }) => suma + elegido, 0);
-  return paso(1, 'listo', 'Carga elegida', `${unidades} unidades en total.`, boton('Ver o cambiar', 'carga', evento, false));
+  return paso(1, 'listo', 'Carga elegida', `${unidades} unidades en total.`, boton(estado.cargado ? 'Ver carga' : 'Ver o cambiar', 'carga', evento, false));
 }
 
 function pasoCompras(evento, estado) {
@@ -53,6 +54,10 @@ function pasoCompras(evento, estado) {
       boton('Ir a la lista de compras', 'compras', evento, true));
   }
   const { total, comprados, estimadoPendiente } = estado.compras;
+  // Con el camión cargado ya no se apura: lo pendiente se puede ver igual.
+  if (estado.cargado && !estado.listo) {
+    return paso(2, 'listo', `Comprado: ${comprados} de ${total}`, 'El camión se cargó sin esperar el resto.', boton('Ver compras', 'compras', evento, false));
+  }
   if (total === 0) return paso(2, 'listo', 'Nada que comprar', 'Alcanza con lo que hay en bodega.');
   if (estado.listo) {
     return paso(2, 'listo', 'Todo comprado', `${total} de ${total} insumos.`, boton('Ver compras', 'compras', evento, false));
@@ -63,6 +68,24 @@ function pasoCompras(evento, estado) {
   return paso(2, 'ahora', `Comprar: ${comprados} de ${total}`,
     `Falta comprar unos ${formatoPesos(estimadoPendiente)}.${barra}`,
     boton('Ir a la lista de compras', 'compras', evento, true));
+}
+
+function pasoCamion(estado) {
+  const titulo = 'Cargar el camión';
+  const enlace = (texto, principal) => `<a class="boton ${principal ? '' : 'boton-secundario'} ini-boton" href="#inventario">${texto}</a>`;
+  if (estado.cargado) return paso(3, 'listo', 'Camión cargado', 'La carga está confirmada.', enlace('Ver en Inventario', false));
+  if (estado.listo) return paso(3, 'ahora', titulo, 'Marca lo que sube, en Inventario → Cargar camión.', enlace('Ir a Inventario', true));
+  return paso(3, 'despues', titulo, 'Después de comprar, en Inventario.');
+}
+
+function pasoAtender(evento, estado) {
+  if (evento.estado === 'en-curso') {
+    return paso(4, 'ahora', 'Se está atendiendo', 'Cuando termine, ciérralo desde Caja.',
+      '<a class="boton ini-boton" href="#caja">Seguir en Caja</a>');
+  }
+  const clase = estado.cargado ? '' : 'boton-secundario';
+  return paso(4, estado.cargado ? 'ahora' : 'despues', 'Atender', 'El día del evento, abre la Caja.',
+    `<a class="boton ${clase} ini-boton" href="#caja">Ir a Caja</a>`);
 }
 
 function dibujarProximo(evento) {
@@ -86,8 +109,8 @@ function dibujarProximo(evento) {
       <ol class="ini-pasos">
         ${pasoCarga(evento, estado)}
         ${pasoCompras(evento, estado)}
-        ${paso(3, estado.listo ? 'ahora' : 'despues', 'Cargar el camión', 'Revisar lo que sube al camión, en Inventario (todavía no existe).')}
-        ${paso(4, 'despues', 'Atender', 'El día del evento, abre la Caja.', '<a class="boton boton-secundario ini-boton" href="#caja">Ir a Caja</a>')}
+        ${pasoCamion(estado)}
+        ${pasoAtender(evento, estado)}
       </ol>
     </section>`;
 }
@@ -106,6 +129,7 @@ function dibujarSinEventos() {
 function textoEstado(evento) {
   const estado = preparacion(evento);
   if (!estado.carga) return 'Falta elegir la carga';
+  if (estado.cargado) return '🚚 Camión cargado';
   if (estado.listo) return '✓ Todo comprado';
   if (!estado.compras) return 'Falta revisar las compras';
   return `Compras: ${estado.compras.comprados} de ${estado.compras.total}`;
@@ -132,10 +156,12 @@ function dibujarOtros(otros) {
 
 // ---------- Último evento (Aprender) ----------
 
-function dibujarUltimo() {
-  const ultimo = [...eventosPasados].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha))[0];
+// El último evento cerrado en Caja. Si todavía no hay ninguno, el último simulado.
+function dibujarUltimo(eventos) {
+  const historial = historialParaAprender(eventos, eventosPasados);
+  const ultimo = historial.find((registro) => !registro.ejemplo) ?? historial[0];
   if (!ultimo) return '';
-  const { evento, cierre } = ultimo;
+  const { evento, cierre, ejemplo } = ultimo;
   const { dia, mes } = partesDeFecha(evento.fecha);
   return `
     <section class="tarjeta">
@@ -143,9 +169,9 @@ function dibujarUltimo() {
       <p><strong>${escaparHtml(evento.tipo)}</strong> · ${dia} ${mes} · ${escaparHtml(evento.lugar)}</p>
       <div class="ini-cifras">
         <div><small>Vendiste</small><strong>${formatoPesos(cierre.totalVendido)}</strong></div>
-        <div><small>Ganaste</small><strong>${formatoPesos(cierre.ganancia)}</strong></div>
+        <div><small>${cierre.ganancia < 0 ? 'Perdiste' : 'Ganaste'}</small><strong>${formatoPesos(Math.abs(cierre.ganancia))}</strong></div>
       </div>
-      <p class="texto-suave ini-nota">Evento simulado, para la feria.</p>
+      <p class="texto-suave ini-nota">${ejemplo ? 'Evento de ejemplo. Aquí verás el tuyo al cerrarlo en Caja.' : 'Antes de permisos, gas y sueldos.'}</p>
       <a class="ini-enlace" href="#reportes">Ver reportes →</a>
     </section>`;
 }
@@ -154,12 +180,13 @@ function dibujarUltimo() {
 
 async function dibujar() {
   try {
-    const { proximos } = separarPorFecha(await leerEventos(), fechaComoTexto());
+    const eventos = await leerEventos();
+    const { proximos } = separarPorFecha(eventos, fechaComoTexto());
     const [proximo, ...otros] = proximos;
     raiz.innerHTML = `
       ${proximo ? dibujarProximo(proximo) : dibujarSinEventos()}
       ${dibujarOtros(otros)}
-      ${dibujarUltimo()}`;
+      ${dibujarUltimo(eventos)}`;
   } catch (error) {
     console.error('Error en Inicio:', error);
     raiz.innerHTML = `

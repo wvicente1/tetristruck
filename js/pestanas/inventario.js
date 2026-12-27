@@ -23,6 +23,7 @@ import {
   conCargaConfirmada, sinCargaConfirmada,
 } from '../logica/inventario.js';
 import { formatoPesos, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
+import { textoANumero, numeroATexto } from './numeros.js';
 
 const NOMBRE_DESTINO = { bota: 'Se bota', proximo: 'Sirve para el próximo evento' };
 const UNIDADES_SUGERIDAS = ['g', 'ml', 'unid.', 'lámina'];
@@ -102,19 +103,7 @@ function unidadDe(insumoId) {
   return buscarInsumo(insumoId)?.unidad ?? '';
 }
 
-// 2.5 → "2,5" (para mostrar en un campo de texto o en pantalla)
-function numeroATexto(numero) {
-  return Number.isFinite(numero) ? String(Math.round(numero * 1000) / 1000).replace('.', ',') : '';
-}
-
-// "2,5" → 2.5. Vacío o con letras → NaN.
-function textoANumero(texto) {
-  const limpio = String(texto).trim().replace(',', '.');
-  return limpio === '' ? NaN : Number(limpio);
-}
-
-// 2500 → "2.500"; 1.2 → "1,2" (solo para mostrar: en los campos va sin punto de miles,
-// porque "2.500" se leería como 2,5).
+// 2500 → "2.500"; 1.2 → "1,2" (solo para mostrar: en los campos se usa numeroATexto).
 function formatoNumero(numero) {
   return Number(numero).toLocaleString('es-CL', { maximumFractionDigits: 2 });
 }
@@ -211,10 +200,13 @@ function filaInsumo(insumo) {
 // ---------- Vista: editar un insumo ----------
 
 function abrirEditor(insumo) {
+  const compraVacia = { nombre: '', cantidad: NaN };
+  // Un insumo guardado sin "compra" (ej.: de una carta antigua) parte con esos campos vacíos:
+  // al guardar, revisarInsumo pide completarlos.
   borrador = insumo
-    ? { ...structuredClone(insumo), esNuevo: false }
+    ? { ...structuredClone(insumo), compra: { ...compraVacia, ...insumo.compra }, esNuevo: false }
     : {
-      id: null, nombre: '', unidad: 'g', costo: NaN, compra: { nombre: '', cantidad: NaN },
+      id: null, nombre: '', unidad: 'g', costo: NaN, compra: compraVacia,
       factorRendimiento: 1, clave: false, destino: 'proximo', esNuevo: true,
     };
   errores = [];
@@ -502,9 +494,15 @@ function vistaCargaConfirmada(evento) {
     </section>`;
 }
 
+function motivoNoDeshacer(evento) {
+  if (!cargaConfirmada(evento)) return 'La carga ya no está confirmada.';
+  if (evento.estado === 'en-curso') return 'No se puede deshacer: Caja ya empezó a vender con esta carga.';
+  return 'El evento ya se cerró: la carga no se puede deshacer.';
+}
+
 function zonaDeshacer(evento) {
   if (!sePuedeDeshacer(evento)) {
-    return '<p class="texto-suave">El evento ya se cerró: la carga no se puede deshacer.</p>';
+    return `<p class="texto-suave">${motivoNoDeshacer(evento)}</p>`;
   }
   if (confirmar === 'deshacer') {
     return cajaConfirmar('¿Deshacer la carga? Todo lo cargado vuelve a la bodega y se borra el stock inicial del evento.',
@@ -609,7 +607,7 @@ async function confirmarCarga() {
 async function deshacerCarga() {
   const evento = await leerEvento(eventoId);
   if (!sePuedeDeshacer(evento)) {
-    aviso = 'Esta carga no se puede deshacer (ya no está confirmada o el evento se cerró).';
+    aviso = motivoNoDeshacer(evento);
     await recargarEventos();
     return;
   }

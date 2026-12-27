@@ -2,18 +2,14 @@
 // Responsable: Persona 1 (Simon).
 //
 // Vistas:
-// - resumen:    tarjetas con todo lo configurado (y la entrada a Contabilidad).
+// - resumen:    tarjetas con todo lo configurado.
 // - negocio:    formulario con nombre, comuna y horario habitual.
 // - tipo:       formulario de un tipo de evento (nuevo o existente).
 // - contrasena: crear o cambiar la contraseña.
 // - cuenta:     entrar o crear la cuenta del dueño en Firebase.
 // - asistente:  los 5 pasos de la configuración inicial. Aparece solo la primera vez.
 // Las revisiones están en js/logica/ajustes.js; leer y guardar, en ajustes-datos.js.
-//
-// También abre la Contabilidad (js/pestanas/contabilidad.js), hasta que tenga su propia
-// pantalla en js/app.js (de Vicente).
 
-import * as contabilidad from './contabilidad.js';
 import {
   existeNegocio, leerNegocio, guardarNegocio, leerContrasena, guardarContrasena, leerModo, guardarModo,
   CLAVE_CONTRASENA, revisarSubida, subirDatosDelNavegador,
@@ -215,11 +211,6 @@ function botonesFormulario(accionGuardar) {
 function vistaResumen() {
   return `
     ${cajaMensaje()}
-    <section class="tarjeta">
-      <h2>Contabilidad</h2>
-      <p class="texto-suave">Ganancia de cada evento, balance de cada mes, gastos y compras de insumos.</p>
-      <button type="button" class="boton" data-abrir-contabilidad>Abrir contabilidad</button>
-    </section>
     ${tarjetaCuenta()}
     ${tarjetaNegocio()}
     <section class="tarjeta">
@@ -311,11 +302,13 @@ function tarjetaModo() {
     <section class="tarjeta">
       <h2>Modo operación</h2>
       <p class="texto-suave">Deja a la vista solo Caja y Cocina, para atender.</p>
-      <p class="texto-suave"><strong>Por ahora no pide la contraseña para volver:</strong> basta con abrir la app sin
-        <code>?modo=operacion</code> en la dirección. El botón para volver con contraseña todavía no está hecho.</p>
+      <p class="texto-suave">Para volver, toca <strong>🔒 Dueño</strong> arriba a la derecha.
+        ${contrasena ? 'Te pedirá la contraseña.' : 'Como todavía no hay contraseña, cualquiera puede volver: créala antes de atender.'}</p>
+      <p class="aju-aviso"><strong>Anota tu contraseña</strong> en un lugar seguro antes de cambiar de modo. Los pasos para
+        recuperarla están aquí, en Ajustes, y no se ven desde el modo operación.</p>
       ${confirmar === 'operacion'
-        ? cajaConfirmar(`La página se va a recargar. Si ya iniciaste un evento en Caja, puedes perder sus ventas.
-            ${contrasena ? '' : 'Además, todavía no has creado tu contraseña.'} ¿Pasar a modo operación?`,
+        ? cajaConfirmar(`La página se va a recargar. Si ya iniciaste un evento en Caja, sus ventas quedan guardadas.
+            ${contrasena ? '' : 'Ojo: todavía no has creado tu contraseña.'} ¿Pasar a modo operación?`,
           'confirmar-operacion', 'Sí, atender')
         : '<button type="button" class="boton aju-ancho" data-accion="pedir-operacion">Pasar a modo operación (Atender)</button>'}
     </section>`;
@@ -324,21 +317,6 @@ function tarjetaModo() {
 function pasarAOperacion() {
   guardarModo('operacion');
   location.href = '?modo=operacion#caja';
-}
-
-// ---------- Contabilidad ----------
-
-// Dibuja la contabilidad en el mismo contenedor, con un botón para volver a Ajustes.
-function abrirContabilidad() {
-  contenedor.innerHTML = `
-    <button type="button" class="boton boton-secundario" data-volver-ajustes
-      style="display: block; width: 100%; margin-bottom: var(--espacio);">← Volver a Ajustes</button>
-    <div data-zona-contabilidad></div>`;
-  contenedor.querySelector('[data-volver-ajustes]').addEventListener('click', () => {
-    mostrar(contenedor);
-    contenedor.scrollTop = 0;
-  });
-  contabilidad.mostrar(contenedor.querySelector('[data-zona-contabilidad]'));
 }
 
 // ---------- Cuenta del dueño (Firebase) ----------
@@ -950,7 +928,6 @@ const ACCIONES = {
 };
 
 async function alHacerClic(evento) {
-  if (evento.target.closest('[data-abrir-contabilidad]')) { abrirContabilidad(); return; }
   const boton = evento.target.closest('[data-accion]');
   if (!boton || ocupado) return;
   ocupado = true;

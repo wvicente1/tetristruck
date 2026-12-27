@@ -20,6 +20,9 @@ import { duracionEnHoras } from './eventos.js';
 
 export const MINIMO_EVENTOS_PARECIDOS = 3;
 const MILISEGUNDOS_POR_HORA = 60 * 60 * 1000;
+// Si algo se agota apenas parte el evento, el ritmo no se puede medir en tan poco tiempo (5 vendidos
+// en 1 minuto no son 300 por hora). Se calcula como si hubiera durado al menos media hora.
+const MINIMO_HORAS_DE_RITMO = 0.5;
 
 // ---------- Paso 1: eventos parecidos ----------
 
@@ -69,7 +72,8 @@ function horasDesdeElInicio(evento, horaISO) {
 //   a) al ritmo al que se vendía, durante el tiempo que estuvo agotado;
 //   b) los pedidos no atendidos que anotó el cajero.
 //   No se suman, porque las dos miden a los mismos clientes (los que llegaron tarde).
-// Devuelve null si el producto no se ofreció en ese evento.
+// Devuelve null si el producto no se ofreció en ese evento, o si estaba agotado desde el principio
+// (no se subió al camión) y nadie lo pidió: que no se vendiera no dice cuánto se habría vendido.
 export function demandaPorHora(registro, productoId) {
   const { evento, ventas, noAtendidos = [], agotamientos = [] } = registro;
   if (!evento.productos.some((p) => p.productoId === productoId)) return null;
@@ -78,11 +82,13 @@ export function demandaPorHora(registro, productoId) {
   const noAtendido = noAtendidos.filter((n) => n.productoId === productoId).length;
   const agotamiento = agotamientos.find((a) => a.productoId === productoId);
 
+  if (agotamiento && vendido === 0 && noAtendido === 0) return null;
+
   let faltante = noAtendido;
   if (agotamiento) {
     const horasConStock = horasDesdeElInicio(evento, agotamiento.hora);
     if (horasConStock > 0) {
-      const porRitmo = (vendido / horasConStock) * (horas - horasConStock);
+      const porRitmo = (vendido / Math.max(horasConStock, MINIMO_HORAS_DE_RITMO)) * (horas - horasConStock);
       faltante = Math.max(porRitmo, noAtendido);
     }
   }
