@@ -26,6 +26,12 @@ const NOMBRES = [
 // Qué tan seguido se pide cada categoría (la comida se pide más que el café).
 const PESO_CATEGORIA = { Comida: 5, Empanadas: 3, Papas: 3, Bebidas: 3, 'Jugos naturales': 2 };
 
+// El simulador solo existe si la app se abre con ?simulador en la dirección
+// (ej: http://localhost:8000/?simulador#cocina). Así nadie crea ventas falsas en un evento real.
+export function simuladorDisponible() {
+  return new URLSearchParams(location.search).has('simulador');
+}
+
 let temporizador = null;
 let velocidad = 'normal';
 
@@ -123,6 +129,7 @@ export function simularUnPedido() {
 
 // Si el evento no está iniciado, lo inicia con $30.000 de sencillo para poder simular.
 export function prenderSimulador(nuevaVelocidad = velocidad) {
+  if (!simuladorDisponible()) return;
   velocidad = nuevaVelocidad;
   if (!cajaEvento.iniciado) Object.assign(cajaEvento, { iniciado: true, sencilloInicial: 30000 });
   clearInterval(temporizador);
