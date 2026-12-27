@@ -64,12 +64,93 @@ a {
 /* ---------- Encabezado (arriba, a todo el ancho) ---------- */
 .barra-superior {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: calc(14px + var(--margen-seguro-arriba)) var(--espacio) 14px
+  min-height: 53px;
+  padding: calc(6px + var(--margen-seguro-arriba)) var(--espacio) 6px
            calc(var(--espacio) + var(--margen-seguro-izquierda));
   background: var(--color-principal);
   color: #fff;
+}
+
+/* Si no caben en una línea (celular angosto), la marca queda arriba y el nombre de la pantalla abajo */
+.barra-superior .titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  min-width: 0;
+}
+
+/* Botón "Atender" / "Dueño" */
+.boton-modo {
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgb(255 255 255 / 0.7);
+  border-radius: 20px;
+  background: rgb(0 0 0 / 0.15);
+  color: #fff;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.boton-modo:active {
+  background: rgb(0 0 0 / 0.3);
+}
+
+.boton-modo:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+/* Cuadro para volver a modo dueño */
+.dialogo-modo {
+  width: min(360px, calc(100vw - 24px));
+  padding: 16px;
+  border: none;
+  border-radius: 16px;
+  color: var(--color-texto);
+}
+
+.dialogo-modo::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.modo-formulario h2 {
+  margin: 0 0 12px;
+  font-size: 1.125rem;
+}
+
+.modo-formulario label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.modo-formulario input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--color-borde);
+  border-radius: var(--radio);
+  font: inherit;
+}
+
+.modo-problema {
+  min-height: 1.5em;
+  margin: 8px 0;
+  color: #b71c1c;
+  font-weight: 600;
+}
+
+.modo-botones {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
 .barra-superior .marca {
@@ -195,7 +276,8 @@ a {
 
 .lista-mas {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* dos columnas si caben nombres largos ("Contabilidad"); en un celular angosto, una sola */
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 8px;
 }
 
