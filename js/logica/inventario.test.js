@@ -155,6 +155,8 @@ test('una carga confirmada no se puede confirmar otra vez; se puede deshacer si 
   assert.equal(sePuedeConfirmar(confirmado), false);
   assert.equal(sePuedeDeshacer(confirmado), true);
   assert.equal(sePuedeDeshacer({ ...confirmado, cierre: {} }), false);
+  assert.equal(sePuedeDeshacer({ ...confirmado, estado: 'en-curso' }), false);   // Caja ya lo inició
+  assert.equal(sePuedeDeshacer({ ...confirmado, estado: 'cerrado' }), false);
 });
 
 test('deshacer borra stockInicial y cargaConfirmadaEn, y deja lo demás', () => {

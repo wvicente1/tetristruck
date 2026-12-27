@@ -10,19 +10,9 @@
 
 import { CATEGORIAS_GASTO, nombreEvento, preciosDelEvento } from '../logica/contabilidad.js';
 import { formatoPesos, escaparHtml, leerNumero, partesDeFecha } from './calendario-ayudantes.js';
+import { textoANumero, numeroATexto } from './numeros.js';
 
 // ---------- Ayudantes ----------
-
-// 2.5 → "2,5" (para un campo de texto; sin punto de miles, porque "2.500" se leería como 2,5)
-function numeroATexto(numero) {
-  return Number.isFinite(numero) ? String(Math.round(numero * 1000) / 1000).replace('.', ',') : '';
-}
-
-// "2,5" → 2.5. Vacío o con letras → NaN.
-function textoANumero(texto) {
-  const limpio = String(texto ?? '').trim().replace(',', '.');
-  return limpio === '' ? NaN : Number(limpio);
-}
 
 // "2026-12-05" → "sáb 5 dic"
 export function fechaCorta(fecha) {
