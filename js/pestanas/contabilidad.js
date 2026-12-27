@@ -14,8 +14,9 @@
 
 import { leerContabilidad, guardarContabilidad, crearId, textoRespaldo } from './contabilidad-datos.js';
 import { leerMenu, guardarMenu } from './menu-datos.js';
+import { tarjetaSinDatos } from './sin-datos.js';
 import { leerBodega, agregarStock } from '../logica/stock.js';
-import { usuarioActual } from '../firebase.js';
+import { usandoCuenta } from '../firebase.js';
 import { leerEventos } from '../datos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
@@ -69,7 +70,12 @@ export async function mostrar(elemento) {
   contenedor.appendChild(raiz);
   vista = 'mes';
   mensaje = '';
-  await recargar();
+  try {
+    await recargar();
+  } catch (error) {
+    raiz.innerHTML = tarjetaSinDatos(error);
+    return;
+  }
   dibujar();
 }
 
@@ -223,7 +229,7 @@ function vistaMes() {
 
 // Con sesión iniciada los datos van a la cuenta del dueño; sin sesión, solo a este navegador.
 function textoDondeSeGuarda() {
-  return usuarioActual()
+  return usandoCuenta()
     ? 'Tus datos de contabilidad se guardan en tu cuenta. Igual puedes descargar un respaldo de vez en cuando.'
     : 'Tus datos de contabilidad viven solo en este navegador: descarga un respaldo de vez en cuando.';
 }

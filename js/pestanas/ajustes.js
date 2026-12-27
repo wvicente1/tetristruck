@@ -20,7 +20,7 @@ import {
 } from './ajustes-datos.js';
 import {
   conectarFirebase, usuarioActual, iniciarSesionConCorreo, crearCuentaConCorreo, iniciarSesionConGoogle,
-  cerrarSesion, cambiosPendientes,
+  cerrarSesion, cambiosPendientes, usandoCuenta,
 } from '../firebase.js';
 import { mensajeDeError } from '../logica/cuenta.js';
 import {
@@ -83,7 +83,8 @@ export async function mostrar(elemento) {
   try {
     [configurado, negocio, menu, bodega, eventosCalendario, contrasena, subida] = await Promise.all([
       existeNegocio(), leerNegocio(), leerMenu(), leerBodega(), leerEventos(), leerContrasena(),
-      usuarioActual() ? revisarSubida() : { porSubir: [], yaEstan: [] },
+      // Subir necesita internet: sin señal no se revisa.
+      usuarioActual() && navigator.onLine ? revisarSubida() : { porSubir: [], yaEstan: [] },
     ]);
   } catch (error) {
     console.error('Ajustes no pudo leer los datos:', error);
@@ -91,7 +92,7 @@ export async function mostrar(elemento) {
     return;
   }
   if (raiz !== miRaiz) return;   // se volvió a abrir la pestaña mientras se leía
-  eventos = eventosQueCuentan(eventosCalendario, eventosPasados, usuarioActual() !== null);
+  eventos = eventosQueCuentan(eventosCalendario, eventosPasados, usandoCuenta());
   mensaje = '';
   if (asistente) irA('asistente');
   // Primero se ofrece subir los datos del navegador: si no, el asistente llenaría la cuenta antes.
@@ -725,7 +726,7 @@ function zonaEliminar() {
 
 async function eliminarTipo() {
   // Se leen los eventos de nuevo, por si se creó uno de este tipo en otra ventana.
-  eventos = eventosQueCuentan(await leerEventos(), eventosPasados, usuarioActual() !== null);
+  eventos = eventosQueCuentan(await leerEventos(), eventosPasados, usandoCuenta());
   const actual = negocioActual();
   if (motivoParaNoEliminar(borrador.nombreOriginal, actual.tiposEvento, eventos)) { dibujar(); return; }
   const tiposEvento = actual.tiposEvento.filter((_, i) => i !== borrador.indice);

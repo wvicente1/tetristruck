@@ -8,6 +8,7 @@
 // 2. El cambio se anota primero en este dispositivo (pendientes) y después se sube con una
 //    transacción: se vuelve a leer lo que hay en la cuenta ("suyo") y se le aplica solo el cambio.
 // 3. Sin internet el cambio queda pendiente, y se aplica igual cuando vuelve la señal.
+// 4. Cada dato leído o subido deja una copia en este dispositivo, para poder verlo sin internet.
 // Si los dos cambian el MISMO dato (ej.: el precio del mismo producto), queda lo último que se sube.
 
 // ---------- ¿En la cuenta o en el navegador? ----------
@@ -16,9 +17,9 @@
 // - fallo: no se pudo conectar con Firebase (ej.: sin internet).
 // - habiaSesion: este dispositivo ya había entrado a una cuenta.
 // Si había sesión y no se puede conectar, no se usan los datos del navegador: son otros, y lo que se
-// guardara ahí no llegaría a la cuenta. Es mejor avisar.
+// guardara ahí no llegaría a la cuenta. Se usa la copia de la cuenta que quedó en este dispositivo.
 export function elegirDestino({ conSesion, fallo, habiaSesion }) {
-  if (fallo) return habiaSesion ? 'error' : 'navegador';
+  if (fallo) return habiaSesion ? 'copia' : 'navegador';
   return conSesion ? 'cuenta' : 'navegador';
 }
 
@@ -178,6 +179,8 @@ export function tamanoDocumento(valor) {
 // ---------- Sincronizador ----------
 
 const CAMBIOS_RECORDADOS = 100;
+const SIN_COPIAS = { leer: () => null, escribir: () => {} };
+const SIN_PERMISO = ['permission-denied', 'unauthenticated'];
 const copiar = (valor) => JSON.parse(JSON.stringify(valor));   // también quita los campos undefined
 
 // Id al azar para cada cambio. (crypto.randomUUID no existe si la app se abre con http en la red.)
@@ -187,9 +190,16 @@ export function errorConCodigo(codigo) {
   return Object.assign(new Error(codigo), { code: codigo });
 }
 
+export function esSinInternet(error) {
+  return ['sin-conexion', 'unavailable'].includes(error?.code);
+}
+
 // Lee y guarda en la cuenta sin pisar a otros dispositivos. Recibe de afuera todo lo que usa internet
 // o el navegador, así se puede probar con versiones de mentira:
-// - nube.leer(ruta) → { contenido, cambios } o null si el documento no existe.
+// - nube.leer(ruta) → { contenido, cambios } o null si el documento no existe. Falla si no hay internet.
+// - nube.leerCache(ruta) → lo mismo, desde la copia que guarda Firestore, o null si no tiene.
+// - copias.leer(ruta) y copias.escribir(ruta, documento): la copia de la cuenta en este dispositivo.
+//   Es el documento como está en la cuenta, SIN los pendientes: si no, se aplicarían dos veces.
 // - nube.transaccion(ruta, funcion): vuelve a leer, llama a funcion(documento o null) y guarda lo que
 //   devuelve (null = no guardar nada).
 // - pendientes.leer() y pendientes.escribir(lista): los cambios que faltan por subir.
@@ -197,7 +207,9 @@ export function errorConCodigo(codigo) {
 //
 // En Firestore cada documento es { contenido, cambios }. "cambios" son los ids de los últimos ya
 // aplicados: si se corta la señal justo después de guardar, el mismo cambio no se aplica dos veces.
-export function crearSincronizador({ nube, pendientes, enLinea, alCambiar = () => {}, esperaMaxima = 8000 }) {
+export function crearSincronizador({
+  nube, pendientes, copias = SIN_COPIAS, enLinea, alCambiar = () => {}, esperaMaxima = 8000,
+}) {
   const enNube = new Map();   // ruta → último documento visto en la cuenta (o null si no existe)
   let cola = Promise.resolve();
 
@@ -217,14 +229,31 @@ export function crearSincronizador({ nube, pendientes, enLinea, alCambiar = () =
     return contenido && copiar(contenido);
   }
 
+  // Recuerda lo que hay en la cuenta, en memoria y en la copia de este dispositivo.
+  function recordar(ruta, documento) {
+    enNube.set(ruta, documento);
+    copias.escribir(ruta, documento);
+  }
+
   async function leer(ruta) {
     try {
-      enNube.set(ruta, await nube.leer(ruta));
+      recordar(ruta, await nube.leer(ruta));
     } catch (error) {
-      // Sin internet y sin copia: nunca se responde "vacío", porque se podría guardar encima.
-      if (!enNube.has(ruta) && !pendientes.leer().some((c) => c.ruta === ruta && c.completo)) throw error;
+      const copia = await leerCopia(ruta, error);
+      if (copia) enNube.set(ruta, copia);
+      // Sin copia nunca se responde "vacío": se mostraría el ejemplo y se podría guardar encima.
+      else if (!pendientes.leer().some((c) => c.ruta === ruta && c.completo)) {
+        throw esSinInternet(error) ? errorConCodigo('sin-copia') : error;
+      }
     }
     return conPendientes(ruta);
+  }
+
+  // Lo último que se vio de la cuenta, o null. Primero la copia, que se actualiza también al guardar;
+  // la de Firestore solo se actualiza al leer, así que puede ser más vieja.
+  async function leerCopia(ruta, error) {
+    if (SIN_PERMISO.includes(error?.code)) return enNube.get(ruta) ?? null;
+    return copias.leer(ruta) ?? enNube.get(ruta) ?? await nube.leerCache?.(ruta).catch(() => null) ?? null;
   }
 
   async function guardar(ruta, valor, base) {
@@ -272,7 +301,7 @@ export function crearSincronizador({ nube, pendientes, enLinea, alCambiar = () =
         final = { contenido, cambios: [...(documento?.cambios ?? []), cambio.id].slice(-CAMBIOS_RECORDADOS) };
         return final;
       });
-      enNube.set(cambio.ruta, final);
+      recordar(cambio.ruta, final);   // antes de quitarlo de pendientes: así nunca deja de verse
       pendientes.escribir(pendientes.leer().filter((c) => c.id !== cambio.id));
       return null;
     } catch (error) {
@@ -286,11 +315,13 @@ export function crearSincronizador({ nube, pendientes, enLinea, alCambiar = () =
     const contenido = copiar(valor);
     if (tamanoDocumento(contenido) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
     let creado = false;
+    let final;
     await nube.transaccion(ruta, (documento) => {
       creado = documento === null;
-      enNube.set(ruta, documento ?? { contenido, cambios: [] });
-      return creado ? { contenido, cambios: [] } : null;
+      final = documento ?? { contenido, cambios: [] };
+      return creado ? final : null;
     });
+    recordar(ruta, final);
     return creado;
   }
 
@@ -330,6 +361,7 @@ const SIN_INTERNET = 'No hay conexión con tu cuenta. Revisa internet y vuelve a
 const DATOS_INCORRECTOS = 'El correo o la contraseña no son correctos.';
 const MENSAJES = {
   'sin-conexion': SIN_INTERNET,
+  'sin-copia': 'Sin internet y sin copia en este celular: conéctate una vez para descargar tus datos.',
   'auth/network-request-failed': SIN_INTERNET,
   unavailable: SIN_INTERNET,
   'auth/invalid-credential': DATOS_INCORRECTOS,

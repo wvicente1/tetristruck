@@ -35,17 +35,24 @@ function nubeFalsa() {
 }
 
 function dispositivo(nube) {
-  const aparato = { internet: true, lista: [], estados: [] };
+  const aparato = { internet: true, lista: [], estados: [], copias: new Map() };
   const conInternet = (funcion) => (...datos) => {
     if (!aparato.internet) return Promise.reject(errorConCodigo('unavailable'));
     return funcion(...datos);
   };
-  aparato.sinc = crearSincronizador({
-    nube: { leer: conInternet((r) => nube.leer(r)), transaccion: conInternet((r, f) => nube.transaccion(r, f)) },
+  // Cerrar y volver a abrir la app: se pierde la memoria, pero quedan los pendientes y las copias.
+  aparato.recargar = () => { aparato.sinc = crearSincronizador({
+    nube: {
+      leer: conInternet((r) => nube.leer(r)),
+      leerCache: async (r) => aparato.cache?.[r] ?? null,
+      transaccion: conInternet((r, f) => nube.transaccion(r, f)),
+    },
+    copias: { leer: (r) => copia(aparato.copias.get(r) ?? null), escribir: (r, d) => aparato.copias.set(r, copia(d)) },
     pendientes: { leer: () => copia(aparato.lista), escribir: (lista) => { aparato.lista = copia(lista); } },
     enLinea: () => aparato.internet,
     alCambiar: (estado) => aparato.estados.push(estado),
-  });
+  }); };
+  aparato.recargar();
   return aparato;
 }
 
@@ -54,11 +61,11 @@ const contabilidad = (gastos = []) => ({ gastos, compras: [], ventas: [], estado
 
 // ---------- Destino y rutas ----------
 
-test('destino: la cuenta solo con sesión; si había sesión y no hay conexión, error', () => {
+test('destino: la cuenta solo con sesión; si había sesión y no hay conexión, su copia', () => {
   assert.equal(elegirDestino({ conSesion: true, fallo: false, habiaSesion: true }), 'cuenta');
   assert.equal(elegirDestino({ conSesion: false, fallo: false, habiaSesion: false }), 'navegador');
   assert.equal(elegirDestino({ conSesion: false, fallo: true, habiaSesion: false }), 'navegador');
-  assert.equal(elegirDestino({ conSesion: false, fallo: true, habiaSesion: true }), 'error');
+  assert.equal(elegirDestino({ conSesion: false, fallo: true, habiaSesion: true }), 'copia');
 });
 
 test('rutas: todo queda bajo negocios/{uid}, y la contabilidad en "privado"', () => {
@@ -187,9 +194,52 @@ test('si se corta la señal después de guardar, el cambio no se aplica dos vece
 test('sin internet y sin copia, leer falla: nunca dice que la cuenta está vacía', async () => {
   const aparato = dispositivo(nubeFalsa());
   aparato.internet = false;
-  await assert.rejects(aparato.sinc.leer(MENU));
+  await assert.rejects(aparato.sinc.leer(MENU), { code: 'sin-copia' });
   await assert.rejects(aparato.sinc.guardar(MENU, { productos: [], insumos: [] }, {}));
   assert.equal(aparato.lista.length, 0);
+});
+
+test('sin internet se lee la copia al volver a abrir la app, y los pendientes no se aplican dos veces', async () => {
+  const nube = nubeFalsa();
+  const celular = dispositivo(nube);
+  await celular.sinc.guardar(BODEGA, { pan: 10 }, {});
+  celular.internet = false;
+  celular.recargar();
+  assert.equal((await celular.sinc.leer(BODEGA)).pan, 10);   // se guardó, aunque nunca se leyó
+  await celular.sinc.guardar(BODEGA, { pan: 7 }, { pan: 10 });
+  celular.recargar();
+  assert.equal((await celular.sinc.leer(BODEGA)).pan, 7);
+  assert.equal(celular.copias.get(BODEGA).contenido.pan, 10);   // la copia no incluye lo pendiente
+  celular.internet = true;
+  await celular.sinc.subir();
+  assert.equal(nube.documentos.get(BODEGA).contenido.pan, 7);
+  celular.internet = false;
+  celular.recargar();
+  assert.equal((await celular.sinc.leer(BODEGA)).pan, 7);
+});
+
+test('sin internet gana la copia; la de Firestore se usa solo si no hay otra', async () => {
+  const aparato = dispositivo(nubeFalsa());
+  aparato.internet = false;
+  aparato.cache = { [BODEGA]: { contenido: { pan: 1 }, cambios: [] } };
+  assert.equal((await aparato.sinc.leer(BODEGA)).pan, 1);
+  aparato.copias.set(BODEGA, { contenido: { pan: 5 }, cambios: [] });
+  assert.equal((await aparato.sinc.leer(BODEGA)).pan, 5);
+});
+
+test('si la cuenta estaba vacía y se corta internet, leer falla en vez de responder "vacío"', async () => {
+  const aparato = dispositivo(nubeFalsa());
+  assert.equal(await aparato.sinc.leer(MENU), null);
+  aparato.internet = false;
+  await assert.rejects(aparato.sinc.leer(MENU), { code: 'sin-copia' });
+});
+
+test('sin permiso no se usa la copia: se informa el error', async () => {
+  const nube = nubeFalsa();
+  const aparato = dispositivo(nube);
+  aparato.copias.set(BODEGA, { contenido: { pan: 5 }, cambios: [] });
+  nube.leer = () => Promise.reject(errorConCodigo('permission-denied'));
+  await assert.rejects(aparato.sinc.leer(BODEGA), { code: 'permission-denied' });
 });
 
 test('dos cuentas nuevas parten del ejemplo: lo editado en una no lo pisa el ejemplo de la otra', async () => {
@@ -247,6 +297,8 @@ test('mensajes de error en español', () => {
   assert.match(mensajeDeError({ code: 'auth/wrong-password' }), /no son correctos/);
   assert.match(mensajeDeError({ code: 'auth/internal-error', message: 'x INVALID_LOGIN_CREDENTIALS' }), /no son correctos/);
   assert.match(mensajeDeError({ code: 'auth/network-request-failed' }), /internet/);
+  assert.equal(mensajeDeError({ code: 'sin-copia' }),
+    'Sin internet y sin copia en este celular: conéctate una vez para descargar tus datos.');
   assert.match(mensajeDeError({ code: 'auth/popup-blocked' }), /ventana/);
   assert.match(mensajeDeError({ code: 'otra-cosa' }), /Vuelve a intentarlo/);
   assert.match(mensajeDeError(undefined), /Vuelve a intentarlo/);

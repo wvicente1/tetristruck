@@ -6,22 +6,25 @@
 // - Con sesión, todo queda bajo negocios/{uid del dueño}/..., y las reglas (firestore.rules) hacen
 //   que cada dueño vea solo lo suyo.
 // - Dos dispositivos a la vez no se pisan: ver js/logica/cuenta.js.
+// - Sin internet, o si Firebase no carga, se usa la copia de la cuenta que quedó en este dispositivo.
 // - Firebase se importa directo desde Google (sin npm), y solo si hay configuración.
 
 import {
-  elegirDestino, partesDeRuta, crearSincronizador, errorConCodigo, mensajeDeError, tamanoDocumento, TAMANO_AVISO,
+  elegirDestino, partesDeRuta, crearSincronizador, errorConCodigo, esSinInternet, mensajeDeError, tamanoDocumento,
+  RUTAS, TAMANO_AVISO,
 } from './logica/cuenta.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
 const CLAVE_CUENTA = 'tetristruck-cuenta';           // uid con sesión en este dispositivo ('' = ninguno)
 const CLAVE_PENDIENTES = 'tetristruck-pendientes';   // + '-' + uid: cambios que faltan por subir
+const CLAVE_COPIA = 'tetristruck-copia';             // + '-' + uid + '-menu': lo último visto de la cuenta
 const REINTENTAR_CADA = 20000;
 
 // ---------- Conexión ----------
 
 let promesaConexion = null;
 let conexion = null;          // { auth, db, moduloAuth, moduloFirestore }
-let sincronizador = null;     // el de la cuenta con sesión, o null
+let sincronizador = null;     // el de la cuenta en uso (también sin internet, con su copia), o null
 
 // Conecta una sola vez. Devuelve null si este computador no tiene js/firebase-config.js.
 export function conectarFirebase() {
@@ -55,7 +58,8 @@ async function conectar() {
 
   await auth.authStateReady();   // espera a saber si ya había una sesión guardada
   moduloAuth.onAuthStateChanged(auth, cambioUsuario);
-  cambioUsuario(auth.currentUser);
+  if (auth.currentUser) cambioUsuario(auth.currentUser);
+  else olvidarSesion();   // la sesión ya no vale: tampoco se usa la copia
   return conexion;
 }
 
@@ -83,10 +87,24 @@ function cambioUsuario(usuario) {
   const uid = usuario?.uid ?? null;
   if (uid === uidActual) return;
   uidActual = uid;
-  guardarClave(CLAVE_CUENTA, uid ?? '');
-  sincronizador = uid ? sincronizadorDe(uid) : null;
-  sincronizador?.subir();   // lo que quedó pendiente de la vez anterior
+  if (uid) {
+    guardarClave(CLAVE_CUENTA, uid);
+    sincronizador = sincronizadorDe(uid);
+    sincronizador.subir();   // lo que quedó pendiente de la vez anterior
+  } else {
+    olvidarSesion();
+  }
   for (const funcion of avisarA) funcion(usuarioActual());
+}
+
+function olvidarSesion() {
+  guardarClave(CLAVE_CUENTA, '');
+  sincronizador = null;
+}
+
+// ¿Los datos son los de una cuenta? También es true sin internet, cuando se usa su copia.
+export function usandoCuenta() {
+  return sincronizador !== null;
 }
 
 export function usuarioActual() {
@@ -121,45 +139,94 @@ export function iniciarSesionConGoogle() {
 }
 
 // Lo que falte por subir queda anotado en el navegador y se sube al volver a entrar con la misma cuenta.
+// La copia se borra, para que no quede en un dispositivo donde ya nadie tiene la sesión abierta.
 export async function cerrarSesion() {
+  const uid = usuarioActual()?.uid;
   await conAuth((m, auth) => m.signOut(auth));
+  if (uid) borrarCopias(uid);
   quitarAviso('pendientes');
 }
 
 // ---------- Leer y guardar en la cuenta ----------
 
+const sincronizadores = new Map();   // uid → el suyo
+
+// Uno solo por cuenta, con o sin conexión: si Firebase carga después, la pantalla que ya estaba
+// abierta puede guardar sin problema.
 function sincronizadorDe(uid) {
-  const { db, moduloFirestore: m } = conexion;
-  const documento = (ruta) => m.doc(db, ...partesDeRuta(uid, ruta));
+  if (!sincronizadores.has(uid)) sincronizadores.set(uid, nuevoSincronizador(uid));
+  return sincronizadores.get(uid);
+}
+
+function nuevoSincronizador(uid) {
+  const documento = (ruta) => conexion.moduloFirestore.doc(conexion.db, ...partesDeRuta(uid, ruta));
+  const enLinea = () => conexion !== null && navigator.onLine;
   const datosDe = (foto) => (foto.exists() ? { contenido: foto.data().contenido, cambios: foto.data().cambios ?? [] } : null);
   const clave = `${CLAVE_PENDIENTES}-${uid}`;
-  return crearSincronizador({
+  const propio = crearSincronizador({
     nube: {
-      // Sin internet se lee la copia del dispositivo. Si no hay copia, falla (no dice "vacío").
-      leer: async (ruta) => datosDe(await (navigator.onLine ? m.getDoc : m.getDocFromCache)(documento(ruta))),
-      transaccion: (ruta, funcion) => m.runTransaction(db, async (transaccion) => {
-        const nuevo = funcion(datosDe(await transaccion.get(documento(ruta))));
-        if (nuevo) transaccion.set(documento(ruta), nuevo);
-      }),
+      // Siempre desde internet: getDoc puede responder con su copia sin avisar, y esa puede ser vieja.
+      async leer(ruta) {
+        if (!enLinea()) throw errorConCodigo('sin-conexion');
+        return datosDe(await conexion.moduloFirestore.getDocFromServer(documento(ruta)));
+      },
+      async leerCache(ruta) {
+        return conexion ? datosDe(await conexion.moduloFirestore.getDocFromCache(documento(ruta))) : null;
+      },
+      async transaccion(ruta, funcion) {
+        if (!conexion) throw errorConCodigo('sin-conexion');
+        await conexion.moduloFirestore.runTransaction(conexion.db, async (transaccion) => {
+          const nuevo = funcion(datosDe(await transaccion.get(documento(ruta))));
+          if (nuevo) transaccion.set(documento(ruta), nuevo);
+        });
+      },
     },
     pendientes: {
       leer: () => leerClave(clave) ?? [],
       escribir: (lista) => localStorage.setItem(clave, JSON.stringify(lista)),
     },
-    enLinea: () => navigator.onLine,
-    alCambiar: (estado) => { if (uid === uidActual) mostrarEstado(estado); },
+    copias: { leer: (ruta) => leerCopia(uid, ruta), escribir: (ruta, dato) => escribirCopia(uid, ruta, dato) },
+    enLinea,
+    alCambiar: (estado) => { if (propio === sincronizador) mostrarEstado(estado); },
   });
+  return propio;
+}
+
+// ('abc', 'datos/menu') → 'tetristruck-copia-abc-menu'
+function claveCopia(uid, ruta) {
+  return `${CLAVE_COPIA}-${uid}-${ruta.split('/').at(-1)}`;
+}
+
+function leerCopia(uid, ruta) {
+  const copia = leerClave(claveCopia(uid, ruta));
+  return copia?.contenido && Array.isArray(copia.cambios) ? copia : null;
+}
+
+// Si ya no existe en la cuenta, o no cabe en el navegador, se borra: es mejor sin copia que con una vieja.
+function escribirCopia(uid, ruta, documento) {
+  const clave = claveCopia(uid, ruta);
+  try {
+    if (documento) localStorage.setItem(clave, JSON.stringify(documento));
+    else localStorage.removeItem(clave);
+  } catch {
+    localStorage.removeItem(clave);
+  }
+}
+
+function borrarCopias(uid) {
+  for (const ruta of Object.values(RUTAS)) escribirCopia(uid, ruta, null);
 }
 
 // El sincronizador de la cuenta, o null si hay que usar el navegador.
 async function sesion() {
   let fallo = null;
   await conectarFirebase().catch((error) => { fallo = error; });
+  const uidGuardado = leerTexto(CLAVE_CUENTA);
   const destino = elegirDestino({
-    conSesion: sincronizador !== null, fallo: fallo !== null, habiaSesion: Boolean(leerTexto(CLAVE_CUENTA)),
+    conSesion: sincronizador !== null, fallo: fallo !== null, habiaSesion: Boolean(uidGuardado),
   });
-  if (destino === 'error') throw fallo;
-  return destino === 'cuenta' ? sincronizador : null;
+  if (destino === 'copia') sincronizador = sincronizadorDe(uidGuardado);
+  return destino === 'navegador' ? null : sincronizador;
 }
 
 async function sesionObligatoria() {
@@ -184,8 +251,15 @@ export function cambiosPendientes() {
 
 // Vuelve a intentar cuando regresa la señal, y cada cierto rato por si falló por otra cosa.
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => sincronizador?.subir());
-  setInterval(() => { if (cambiosPendientes() > 0) sincronizador.subir(); }, REINTENTAR_CADA);
+  window.addEventListener('online', reintentar);
+  setInterval(() => { if (cambiosPendientes() > 0) reintentar(); }, REINTENTAR_CADA);
+}
+
+// Si Firebase no había cargado, primero se conecta.
+async function reintentar() {
+  if (!sincronizador) return;
+  if (!conexion) await conectarFirebase().catch(() => {});
+  sincronizador?.subir();
 }
 
 // ---------- Almacén: el mismo dato, en la cuenta o en el navegador ----------
@@ -309,7 +383,7 @@ async function conAviso(hacer) {
 function mostrarEstado({ pendientes, error }) {
   if (pendientes === 0) { quitarAviso('pendientes'); return; }
   const cuantos = pendientes === 1 ? '1 cambio guardado solo en este dispositivo' : `${pendientes} cambios guardados solo en este dispositivo`;
-  const sinSenal = !error || ['sin-conexion', 'unavailable'].includes(error.code);
+  const sinSenal = !error || esSinInternet(error);
   const motivo = sinSenal ? 'Sin conexión.' : mensajeDeError(error);
   ponerAviso('pendientes', `${motivo} ${cuantos}: se suben cuando vuelva internet y la app esté abierta. `
     + 'Si en otro dispositivo cambian el mismo dato, queda lo último que se suba.');

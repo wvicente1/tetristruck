@@ -9,6 +9,7 @@
 // Los insumos se crean en Inventario: aquí solo se eligen de la lista.
 
 import { leerMenu, guardarMenu, menuDeEjemplo } from './menu-datos.js';
+import { tarjetaSinDatos } from './sin-datos.js';
 import {
   POPULARIDADES, minutosSugeridos, costoDelProducto, margenPorUnidad, agruparPorCategoria,
   categoriasDelMenu, idDesdeNombre, revisarProducto, revisarCarta,
@@ -42,7 +43,12 @@ export async function mostrar(elemento) {
   vista = 'lista';
   confirmar = null;
   mensaje = '';
-  menu = await leerMenu();
+  try {
+    menu = await leerMenu();
+  } catch (error) {
+    raiz.innerHTML = tarjetaSinDatos(error);
+    return;
+  }
   dibujar();
 }
 
