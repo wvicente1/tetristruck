@@ -7,9 +7,10 @@
 
 import {
   buscarProducto, evento, ventas, cajaEvento, noAtendidos, MEDIOS_PAGO,
-  descontarPorReceta, registrarAgotamientos, unidadesQueAlcanzan,
+  stock, registrarAgotamientos, unidadesQueAlcanzan,
 } from './evento-en-curso.js';
 import { guardarAvance } from './evento-guardado.js';
+import { descontarPorReceta } from '../logica/stock.js';
 
 // Velocidades: cada cuántos segundos llega un cliente (más o menos).
 export const VELOCIDADES = {
@@ -88,7 +89,7 @@ function armarItems() {
       noAtendidos.push({ eventoId: evento.id, productoId: producto.id, hora: new Date().toISOString() });
       continue;
     }
-    descontarPorReceta(producto, cantidad);
+    descontarPorReceta(producto, cantidad, stock);
     const precio = evento.productos.find((p) => p.productoId === producto.id).precio;
     items.push({ productoId: producto.id, cantidad, precio });
   }
