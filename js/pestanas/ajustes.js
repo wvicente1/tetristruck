@@ -6,6 +6,7 @@
 // - negocio:    formulario con nombre, comuna y horario habitual.
 // - tipo:       formulario de un tipo de evento (nuevo o existente).
 // - contrasena: crear o cambiar la contraseña.
+// - cuenta:     entrar o crear la cuenta del dueño en Firebase.
 // - asistente:  los 5 pasos de la configuración inicial. Aparece solo la primera vez.
 // Las revisiones están en js/logica/ajustes.js; leer y guardar, en ajustes-datos.js.
 //
@@ -15,10 +16,15 @@
 import * as contabilidad from './contabilidad.js';
 import {
   existeNegocio, leerNegocio, guardarNegocio, leerContrasena, guardarContrasena, leerModo, guardarModo,
-  CLAVE_CONTRASENA,
+  CLAVE_CONTRASENA, revisarSubida, subirDatosDelNavegador,
 } from './ajustes-datos.js';
 import {
-  revisarDatosNegocio, revisarTipo, juntarEventos, motivoParaNoEliminar, eventosQueSeSeparan,
+  conectarFirebase, usuarioActual, iniciarSesionConCorreo, crearCuentaConCorreo, iniciarSesionConGoogle,
+  cerrarSesion, cambiosPendientes,
+} from '../firebase.js';
+import { mensajeDeError } from '../logica/cuenta.js';
+import {
+  revisarDatosNegocio, revisarTipo, eventosQueCuentan, motivoParaNoEliminar, eventosQueSeSeparan,
   sePuedeUsarContrasena, revisarContrasenaNueva, crearContrasena, revisarContrasena, MINIMO_CONTRASENA,
 } from '../logica/ajustes.js';
 import { leerMenu } from './menu-datos.js';
@@ -37,7 +43,7 @@ let raiz;
 let negocio;                // el negocio guardado
 let menu = { productos: [], insumos: [] };
 let bodega = {};
-let eventos = [];           // del Calendario y simulados: solo para saber qué tipos están en uso
+let eventos = [];           // solo para saber qué tipos están en uso (ver eventosQueCuentan)
 let contrasena = null;      // { sal, hash } guardada, o null
 let vista = 'resumen';
 let campos = null;          // lo escrito en el formulario del negocio
@@ -47,7 +53,12 @@ let confirmar = null;       // 'renombrar', 'eliminar' u 'operacion' mientras se
 let mensaje = '';
 let ocupado = false;        // evita guardar dos veces mientras se calcula la contraseña
 
-// Asistente abierto: { paso: 0 a 4, negocio: copia con lo ya aceptado }, o null.
+// Cuenta del dueño (Firebase)
+let firebase = 'sin-configurar';   // 'sin-configurar', 'listo' o el texto del error al conectar
+let subida = { porSubir: [], yaEstan: [] };   // datos de este navegador que la cuenta no tiene
+let subidaRechazada = false;       // tocó "Ahora no": no se vuelve a ofrecer hasta recargar
+
+// Asistente abierto: { paso: 0 a 4, negocio: copia con lo ya aceptado, base: el negocio al abrirlo }, o null.
 // Vive en memoria: si se va a Menú o Inventario y se vuelve, sigue en el mismo paso.
 let asistente = null;
 
@@ -65,16 +76,26 @@ export async function mostrar(elemento) {
   // Ajustes solo se ve en modo dueño: si quedó guardado "operacion", ya se volvió.
   if (leerModo() !== 'dueno') guardarModo('dueno');
 
+  await revisarConexion();
+  if (raiz !== miRaiz) return;
   let configurado;
   let eventosCalendario;
-  [configurado, negocio, menu, bodega, eventosCalendario, contrasena] = await Promise.all([
-    existeNegocio(), leerNegocio(), leerMenu(), leerBodega(), leerEventos(), leerContrasena(),
-  ]);
+  try {
+    [configurado, negocio, menu, bodega, eventosCalendario, contrasena, subida] = await Promise.all([
+      existeNegocio(), leerNegocio(), leerMenu(), leerBodega(), leerEventos(), leerContrasena(),
+      usuarioActual() ? revisarSubida() : { porSubir: [], yaEstan: [] },
+    ]);
+  } catch (error) {
+    console.error('Ajustes no pudo leer los datos:', error);
+    if (raiz === miRaiz) raiz.innerHTML = vistaSinDatos(error);
+    return;
+  }
   if (raiz !== miRaiz) return;   // se volvió a abrir la pestaña mientras se leía
-  eventos = juntarEventos(eventosCalendario, eventosPasados);
+  eventos = eventosQueCuentan(eventosCalendario, eventosPasados, usuarioActual() !== null);
   mensaje = '';
   if (asistente) irA('asistente');
-  else if (!configurado) abrirAsistente();
+  // Primero se ofrece subir los datos del navegador: si no, el asistente llenaría la cuenta antes.
+  else if (!configurado && !hayQueOfrecerSubida()) abrirAsistente();
   else irA('resumen');
 }
 
@@ -91,6 +112,7 @@ const VISTAS = {
   negocio: vistaNegocio,
   tipo: vistaTipo,
   contrasena: vistaContrasena,
+  cuenta: vistaCuenta,
   asistente: vistaAsistente,
 };
 
@@ -193,6 +215,7 @@ function vistaResumen() {
       <p class="texto-suave">Ganancia de cada evento, balance de cada mes, gastos y compras de insumos.</p>
       <button type="button" class="boton" data-abrir-contabilidad>Abrir contabilidad</button>
     </section>
+    ${tarjetaCuenta()}
     ${tarjetaNegocio()}
     <section class="tarjeta">
       <h2>Tipos de evento</h2>
@@ -254,7 +277,7 @@ function avisoHonesto() {
   return `
     <p class="texto-suave">Evita que un trabajador entre al modo dueño por accidente o por curiosidad en este
       celular. <strong>No es seguridad de verdad:</strong> quien sepa abrir las herramientas del navegador puede ver
-      los datos o borrar la contraseña. La protección real llegará cuando entres con tu correo o con Google.</p>`;
+      los datos o borrar la contraseña, aunque hayas entrado con tu cuenta.</p>`;
 }
 
 function avisoSinCifrado() {
@@ -311,6 +334,176 @@ function abrirContabilidad() {
     contenedor.scrollTop = 0;
   });
   contabilidad.mostrar(contenedor.querySelector('[data-zona-contabilidad]'));
+}
+
+// ---------- Cuenta del dueño (Firebase) ----------
+
+async function revisarConexion() {
+  try {
+    firebase = await conectarFirebase() ? 'listo' : 'sin-configurar';
+  } catch (error) {
+    firebase = mensajeDeError(error);
+  }
+}
+
+function hayQueOfrecerSubida() {
+  return subida.porSubir.length > 0 && !subidaRechazada;
+}
+
+function tarjetaCuenta() {
+  return `
+    <section class="tarjeta">
+      <h2>Cuenta del dueño</h2>
+      ${cuerpoCuenta()}
+    </section>`;
+}
+
+function cuerpoCuenta() {
+  if (firebase === 'sin-configurar') {
+    return `<p class="texto-suave">En este computador no está la configuración de Firebase. Los datos se guardan solo
+      en este navegador.</p>`;
+  }
+  if (firebase !== 'listo') {
+    return `<p class="aju-aviso">${escaparHtml(firebase)}</p>
+      <button type="button" class="boton boton-secundario aju-ancho" data-accion="reintentar">Reintentar</button>`;
+  }
+  const usuario = usuarioActual();
+  if (!usuario) {
+    return `<p class="texto-suave">Todavía no has entrado: los datos se guardan solo en este navegador. Con tu cuenta
+      quedan en internet y los ves en todos tus dispositivos.</p>
+      <button type="button" class="boton aju-ancho" data-accion="abrir-cuenta">Entrar o crear cuenta</button>`;
+  }
+  return `
+    <p class="aju-texto">Entraste como <strong>${escaparHtml(usuario.correo ?? 'dueño')}</strong></p>
+    <p class="texto-suave">El negocio, el menú, la bodega y la contabilidad se guardan en tu cuenta. Los eventos del
+      Calendario y las ventas de Caja todavía quedan solo en este dispositivo.</p>
+    ${hayQueOfrecerSubida() ? cajaSubida() : ''}
+    ${detallesCuenta()}
+    ${confirmar === 'salir'
+      ? cajaConfirmar(textoSalir(), 'confirmar-salir', 'Sí, cerrar sesión')
+      : '<button type="button" class="boton boton-secundario aju-ancho" data-accion="pedir-salir">Cerrar sesión</button>'}`;
+}
+
+function cajaSubida() {
+  const { porSubir, yaEstan } = subida;
+  return `
+    <div class="aju-subida">
+      ${yaEstan.length > 0
+        ? `<p><strong>Tu cuenta ya tiene:</strong> ${yaEstan.join(', ')}. Eso no se toca.</p>
+          <p>En este navegador hay datos que a tu cuenta le faltan. ¿Los subo?</p>`
+        : '<p><strong>Tu cuenta está vacía</strong> y en este navegador hay datos:</p>'}
+      <ul>${porSubir.map(({ nombre, detalle }) => `<li><strong>${nombre}:</strong> ${escaparHtml(detalle)}</li>`).join('')}</ul>
+      <p class="texto-suave">Súbelos solo si son de este negocio. La copia de este navegador no se borra.</p>
+      <div class="aju-botones">
+        <button type="button" class="boton" data-accion="subir-datos">${yaEstan.length > 0
+          ? 'Subir solo lo que falta' : 'Subir los datos de este navegador a mi cuenta'}</button>
+        <button type="button" class="boton boton-secundario" data-accion="no-subir">Ahora no</button>
+      </div>
+    </div>`;
+}
+
+function detallesCuenta() {
+  return `
+    <details class="aju-detalles" data-seccion="cuenta">
+      <summary>Lo que conviene saber</summary>
+      <ul>
+        <li><strong>Trabajadores:</strong> quien use este dispositivo usa tu sesión. El modo operación solo esconde
+          pantallas: no impide de verdad ver la contabilidad.</li>
+        <li><strong>Dos dispositivos a la vez:</strong> lo que guardas en uno no borra lo que anotas en el otro. Si cambian
+          el mismo dato, queda lo último que se sube.</li>
+        <li><strong>Sin internet:</strong> los cambios quedan en este dispositivo y se suben cuando vuelve la señal y la app
+          está abierta. Hasta entonces no se ven en los otros.</li>
+      </ul>
+    </details>`;
+}
+
+function textoSalir() {
+  const faltan = cambiosPendientes();
+  const aviso = faltan > 0
+    ? `Hay ${plural(faltan, 'cambio', 'cambios')} sin subir: se subirá${faltan === 1 ? '' : 'n'} cuando vuelvas a entrar con esta cuenta en este dispositivo. ` : '';
+  return `${aviso}Al salir vuelves a ver los datos guardados en este navegador. ¿Cerrar sesión?`;
+}
+
+// Cuando no se pueden leer los datos no se muestra el ejemplo: se podría guardar encima de lo real.
+function vistaSinDatos(error) {
+  return `
+    <section class="tarjeta aju-con-errores" role="alert">
+      <h2>No se pudieron leer tus datos</h2>
+      <p>${escaparHtml(mensajeDeError(error))} No se borró nada.</p>
+      <button type="button" class="boton aju-ancho" data-accion="reintentar">Reintentar</button>
+    </section>`;
+}
+
+// Lo escrito queda solo en los campos de la pantalla, igual que con la contraseña local.
+function vistaCuenta() {
+  return `
+    <section class="tarjeta">
+      <h2>Entrar a tu cuenta</h2>
+      <button type="button" class="boton boton-secundario aju-ancho" data-accion="entrar-google">Entrar con Google</button>
+      <p class="aju-separador texto-suave">o con tu correo</p>
+      <label class="aju-campo">Correo
+        <input type="email" data-cuenta="correo" autocomplete="username" maxlength="120">
+      </label>
+      <label class="aju-campo">Contraseña de la cuenta
+        <input type="password" data-cuenta="contrasena" autocomplete="current-password" maxlength="100">
+      </label>
+      <p class="texto-suave">No es la misma que la contraseña del modo dueño. Para crear una cuenta, usa al menos 6 caracteres.</p>
+      <div data-errores-cuenta></div>
+      <div class="aju-botones">
+        <button type="button" class="boton" data-accion="entrar-correo">Entrar</button>
+        <button type="button" class="boton boton-secundario" data-accion="crear-cuenta">Crear cuenta</button>
+      </div>
+    </section>
+    <button type="button" class="boton boton-secundario aju-ancho" data-accion="volver">Cancelar</button>`;
+}
+
+// Entra y vuelve a abrir Ajustes con los datos de la cuenta.
+async function entrar(iniciar) {
+  try {
+    await iniciar();
+  } catch (error) {
+    console.warn('No se pudo entrar:', error.code);
+    const zona = raiz.querySelector('[data-errores-cuenta]');
+    if (zona) zona.innerHTML = `<p class="aju-aviso" role="alert">${escaparHtml(mensajeDeError(error))}</p>`;
+    return;
+  }
+  await reabrir();
+}
+
+function entrarConCorreo(iniciar) {
+  const escrito = (id) => raiz.querySelector(`[data-cuenta="${id}"]`).value;
+  return entrar(() => iniciar(escrito('correo'), escrito('contrasena')));
+}
+
+async function salir() {
+  await cerrarSesion();
+  await reabrir();
+}
+
+// Al entrar o salir cambian todos los datos: lo que quedó a medias era de la otra sesión.
+async function reabrir() {
+  asistente = null;
+  subidaRechazada = false;
+  await mostrar(contenedor);
+  contenedor.scrollTop = 0;
+}
+
+async function subirDatos() {
+  const boton = raiz.querySelector('[data-accion="subir-datos"]');
+  boton.disabled = true;
+  boton.textContent = 'Subiendo…';
+  try {
+    await subirDatosDelNavegador(subida.porSubir.map(({ parte }) => parte));
+  } catch (error) {
+    dibujar();
+    raiz.querySelector('.aju-subida').insertAdjacentHTML('beforeend',
+      `<p class="aju-aviso" role="alert">No se subió todo. ${escaparHtml(mensajeDeError(error))}</p>`);
+    return;
+  }
+  await mostrar(contenedor);
+  mensaje = '✓ Datos subidos a tu cuenta';
+  dibujar();
+  contenedor.scrollTop = 0;
 }
 
 // ---------- Vista: datos del negocio ----------
@@ -371,7 +564,7 @@ async function aplicarNegocio(nuevo, texto) {
     asistente.negocio = nuevo;
     return;
   }
-  await guardarNegocio(nuevo);
+  await guardarNegocio(nuevo, negocio);
   negocio = nuevo;
   mensaje = texto;
 }
@@ -532,7 +725,7 @@ function zonaEliminar() {
 
 async function eliminarTipo() {
   // Se leen los eventos de nuevo, por si se creó uno de este tipo en otra ventana.
-  eventos = juntarEventos(await leerEventos(), eventosPasados);
+  eventos = eventosQueCuentan(await leerEventos(), eventosPasados, usuarioActual() !== null);
   const actual = negocioActual();
   if (motivoParaNoEliminar(borrador.nombreOriginal, actual.tiposEvento, eventos)) { dibujar(); return; }
   const tiposEvento = actual.tiposEvento.filter((_, i) => i !== borrador.indice);
@@ -599,7 +792,7 @@ async function guardarNuevaContrasena() {
 // ---------- Vista: asistente ----------
 
 function abrirAsistente() {
-  asistente = { paso: 0, negocio: structuredClone(negocio) };
+  asistente = { paso: 0, negocio: structuredClone(negocio), base: structuredClone(negocio) };
   llenarCampos(asistente.negocio);
   mensaje = '';
   irA('asistente');
@@ -610,6 +803,7 @@ function vistaAsistente() {
   const ultimo = paso === PASOS.length - 1;
   const cuerpos = [pasoNegocio, pasoTipos, pasoMenu, pasoBodega, pasoContrasena];
   return `
+    ${cajaMensaje()}
     <p class="aju-progreso">Paso ${paso + 1} de ${PASOS.length}</p>
     <progress class="aju-barra" value="${paso + 1}" max="${PASOS.length}" aria-label="Avance del asistente"></progress>
     <section class="tarjeta">
@@ -628,6 +822,8 @@ function vistaAsistente() {
 
 function pasoNegocio() {
   return `
+    ${firebase === 'listo' && !usuarioActual() ? `
+      <button type="button" class="boton boton-secundario aju-ancho aju-ya-tengo" data-accion="abrir-cuenta">Ya tengo cuenta: entrar</button>` : ''}
     <p class="texto-suave">Partimos con lo que ya hay en la app. Cámbialo por lo tuyo.</p>
     ${camposNegocio()}`;
 }
@@ -665,6 +861,7 @@ function pasoContrasena() {
 }
 
 function cambiarPaso(cambio) {
+  mensaje = '';
   asistente.paso += cambio;
   irA('asistente');
 }
@@ -691,7 +888,7 @@ async function terminarAsistente() {
 }
 
 async function cerrarAsistente(texto) {
-  await guardarNegocio(asistente.negocio);
+  await guardarNegocio(asistente.negocio, asistente.base);
   negocio = asistente.negocio;
   asistente = null;
   mensaje = texto;
@@ -701,6 +898,15 @@ async function cerrarAsistente(texto) {
 // ---------- Eventos de la pantalla ----------
 
 const ACCIONES = {
+  'abrir-cuenta': () => { mensaje = ''; irA('cuenta'); },
+  'entrar-google': () => entrar(iniciarSesionConGoogle),
+  'entrar-correo': () => entrarConCorreo(iniciarSesionConCorreo),
+  'crear-cuenta': () => entrarConCorreo(crearCuentaConCorreo),
+  'pedir-salir': () => { mensaje = ''; pedirConfirmacion('salir'); },
+  'confirmar-salir': salir,
+  'subir-datos': subirDatos,
+  'no-subir': () => { subidaRechazada = true; return mostrar(contenedor); },
+  reintentar: () => mostrar(contenedor),
   'editar-negocio': () => { mensaje = ''; llenarCampos(negocio); irA('negocio'); },
   'guardar-negocio': guardarDatosNegocio,
   'nuevo-tipo': () => abrirTipo(null),
@@ -797,6 +1003,17 @@ const ESTILOS = `
   .boton.aju-ancho { width: 100%; padding: 8px 12px; text-align: center; }
   .aju-cuenta { font-size: 0.85rem; font-weight: 400; }
   .aju code { font-size: 0.9em; }
+  .aju-separador { text-align: center; }
+  .aju .aju-ya-tengo { margin-bottom: 12px; }
+  .aju .aju-separador { margin: 10px 0; }
+  .aju-subida {
+    margin-bottom: 12px; padding: 12px; border: 2px solid var(--color-principal); border-radius: var(--radio);
+    background: var(--color-principal-suave);
+  }
+  .aju-subida ul { margin-bottom: 8px; }
+  .aju-subida .boton-secundario { background: #fff; }
+  .aju-subida .boton { padding: 8px 12px; }
+  .boton:disabled { opacity: 0.6; }
 
   /* Lista de tipos de evento */
   .tarjeta .aju-lista { list-style: none; margin: 0 0 12px; padding: 0; }

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  revisarDatosNegocio, revisarTipo, juntarEventos, eventosDelTipo, motivoParaNoEliminar, eventosQueSeSeparan,
+  revisarDatosNegocio, revisarTipo, juntarEventos, eventosQueCuentan, eventosDelTipo, motivoParaNoEliminar, eventosQueSeSeparan,
   revisarContrasenaNueva, crearContrasena, revisarContrasena,
 } from './ajustes.js';
 import { negocio } from '../../datos-simulados/negocio.js';
@@ -61,6 +61,21 @@ test('los eventos simulados cuentan: ningún tipo de ejemplo se puede eliminar',
   for (const { nombre } of negocio.tiposEvento) {
     assert.match(motivoParaNoEliminar(nombre, negocio.tiposEvento, todos), /evento/);
   }
+});
+
+test('con sesión solo cuentan los eventos del Calendario, al eliminar y al cambiar el nombre', () => {
+  const { tiposEvento } = negocio;
+  const vacio = eventosQueCuentan([], eventosPasados, true);
+  assert.equal(motivoParaNoEliminar('Feria', tiposEvento, vacio), null);
+  assert.equal(eventosQueSeSeparan('Feria', 'Feria nueva', vacio), 0);
+
+  const conUno = eventosQueCuentan([{ tipo: 'Feria' }], eventosPasados, true);
+  assert.match(motivoParaNoEliminar('Feria', tiposEvento, conUno), /lo usa 1 evento\./);
+  assert.equal(eventosQueSeSeparan('Feria', 'Feria nueva', conUno), 1);
+
+  const sinSesion = eventosQueCuentan([], eventosPasados, false);
+  assert.match(motivoParaNoEliminar('Feria', tiposEvento, sinSesion), /lo usan 6 eventos/);
+  assert.equal(eventosQueSeSeparan('Feria', 'Feria nueva', sinSesion), 6);
 });
 
 test('no se elimina un tipo que usan eventos, ni el último que queda', () => {
