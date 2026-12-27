@@ -20,6 +20,7 @@ import * as contabilidad from './pestanas/contabilidad.js';
 import * as ajustes from './pestanas/ajustes.js';
 import * as cierre from './pestanas/cierre.js';
 import { prepararModo, modoActual } from './modo.js';
+import { registrarServiceWorker } from './registrar-sw.js';
 
 // Íconos de la barra: dibujos planos de un solo color (SVG de 24 × 24).
 // Toman el color del texto (currentColor), así la pestaña activa queda naranja o blanca.
@@ -216,3 +217,6 @@ document.addEventListener('keydown', (tecla) => {
 });
 window.addEventListener('hashchange', mostrarPantallaActual);
 mostrarPantallaActual();
+
+// Modo sin internet (sw.js, de Simon): guarda copias de los archivos para abrir la app sin señal.
+registrarServiceWorker();
