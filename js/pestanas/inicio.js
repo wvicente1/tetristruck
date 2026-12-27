@@ -9,6 +9,7 @@
 import { leerEventos } from '../datos.js';
 import { fechaComoTexto, separarPorFecha, textoHorario } from '../logica/eventos.js';
 import { diasHasta, textoCuandoFalta, preparacion } from '../logica/inicio.js';
+import { historialParaAprender } from '../logica/historial.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { abrirEnCalendario } from './calendario.js';
 import { formatoPesos, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
@@ -77,7 +78,11 @@ function pasoCamion(estado) {
   return paso(3, 'despues', titulo, 'Después de comprar, en Inventario.');
 }
 
-function pasoAtender(estado) {
+function pasoAtender(evento, estado) {
+  if (evento.estado === 'en-curso') {
+    return paso(4, 'ahora', 'Se está atendiendo', 'Cuando termine, ciérralo desde Caja.',
+      '<a class="boton ini-boton" href="#caja">Seguir en Caja</a>');
+  }
   const clase = estado.cargado ? '' : 'boton-secundario';
   return paso(4, estado.cargado ? 'ahora' : 'despues', 'Atender', 'El día del evento, abre la Caja.',
     `<a class="boton ${clase} ini-boton" href="#caja">Ir a Caja</a>`);
@@ -105,7 +110,7 @@ function dibujarProximo(evento) {
         ${pasoCarga(evento, estado)}
         ${pasoCompras(evento, estado)}
         ${pasoCamion(estado)}
-        ${pasoAtender(estado)}
+        ${pasoAtender(evento, estado)}
       </ol>
     </section>`;
 }
@@ -151,10 +156,12 @@ function dibujarOtros(otros) {
 
 // ---------- Último evento (Aprender) ----------
 
-function dibujarUltimo() {
-  const ultimo = [...eventosPasados].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha))[0];
+// El último evento cerrado en Caja. Si todavía no hay ninguno, el último simulado.
+function dibujarUltimo(eventos) {
+  const historial = historialParaAprender(eventos, eventosPasados);
+  const ultimo = historial.find((registro) => !registro.ejemplo) ?? historial[0];
   if (!ultimo) return '';
-  const { evento, cierre } = ultimo;
+  const { evento, cierre, ejemplo } = ultimo;
   const { dia, mes } = partesDeFecha(evento.fecha);
   return `
     <section class="tarjeta">
@@ -162,9 +169,9 @@ function dibujarUltimo() {
       <p><strong>${escaparHtml(evento.tipo)}</strong> · ${dia} ${mes} · ${escaparHtml(evento.lugar)}</p>
       <div class="ini-cifras">
         <div><small>Vendiste</small><strong>${formatoPesos(cierre.totalVendido)}</strong></div>
-        <div><small>Ganaste</small><strong>${formatoPesos(cierre.ganancia)}</strong></div>
+        <div><small>${cierre.ganancia < 0 ? 'Perdiste' : 'Ganaste'}</small><strong>${formatoPesos(Math.abs(cierre.ganancia))}</strong></div>
       </div>
-      <p class="texto-suave ini-nota">Evento simulado, para la feria.</p>
+      <p class="texto-suave ini-nota">${ejemplo ? 'Evento de ejemplo. Aquí verás el tuyo al cerrarlo en Caja.' : 'Antes de permisos, gas y sueldos.'}</p>
       <a class="ini-enlace" href="#reportes">Ver reportes →</a>
     </section>`;
 }
@@ -173,12 +180,13 @@ function dibujarUltimo() {
 
 async function dibujar() {
   try {
-    const { proximos } = separarPorFecha(await leerEventos(), fechaComoTexto());
+    const eventos = await leerEventos();
+    const { proximos } = separarPorFecha(eventos, fechaComoTexto());
     const [proximo, ...otros] = proximos;
     raiz.innerHTML = `
       ${proximo ? dibujarProximo(proximo) : dibujarSinEventos()}
       ${dibujarOtros(otros)}
-      ${dibujarUltimo()}`;
+      ${dibujarUltimo(eventos)}`;
   } catch (error) {
     console.error('Error en Inicio:', error);
     raiz.innerHTML = `

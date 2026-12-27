@@ -14,14 +14,15 @@
 // Cuando la carga se confirma en Inventario, los insumos ya salieron de la bodega: aquí solo se
 // puede mirar. Para cambiarla, primero hay que deshacerla en Inventario.
 //
-// Productos e insumos salen del Menú y los tipos de evento de Ajustes (Simon). El historial todavía
-// es PROVISORIO (datos-simulados/), hasta leer los eventos cerrados de verdad (Caja, Matias).
+// Productos e insumos salen del Menú y los tipos de evento de Ajustes (Simon). El historial son los
+// eventos cerrados en Caja (Matias) más los simulados (js/logica/historial.js).
 
-import { leerEvento, guardarEvento, leerMenu, leerNegocio, leerBodega } from '../datos.js';
+import { leerEvento, leerEventos, guardarEvento, leerMenu, leerNegocio, leerBodega } from '../datos.js';
 import {
-  sugerirCarga, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, MAXIMO_POR_PRODUCTO,
+  sugerirCarga, eventosParecidos, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, MAXIMO_POR_PRODUCTO,
 } from '../logica/newsvendor.js';
 import { listaDeCompras, actualizarCompras, conFormaDeCompra } from '../logica/compras.js';
+import { historialParaAprender, contarOrigen } from '../logica/historial.js';
 import { duracionEnHoras, textoHorario, separarPorMenu } from '../logica/eventos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { cargaConfirmada } from '../logica/inventario.js';
@@ -36,6 +37,7 @@ let elegidos = {};      // { productoId: texto escrito por el dueño }
 let productos = [];     // los del Menú
 let insumos = [];       // los de Inventario
 let bodega = {};        // { insumoId: cantidad } que hay en bodega
+let historial = [];     // eventos cerrados y simulados, para comparar
 let borrados = [];      // productos del evento que ya no están en el Menú
 let mensaje = '';
 let volver = () => {};
@@ -124,8 +126,17 @@ function unDecimal(numero) {
   return numero.toLocaleString('es-CL', { maximumFractionDigits: 1 });
 }
 
+// "3 de ejemplo": cuántos de los eventos parecidos que tenían este producto son simulados.
+function textoDeEjemplo(productoId) {
+  const usados = eventosParecidos(evento, historial)
+    .filter((registro) => registro.evento.productos.some((p) => p.productoId === productoId));
+  const { reales, deEjemplo } = contarOrigen(usados);
+  if (deEjemplo === 0) return '';
+  return reales === 0 ? ' (de ejemplo)' : ` (${deEjemplo} de ejemplo)`;
+}
+
 function explicacionCorta(s) {
-  if (s.metodo === 'historial') return `Según ${s.escenarios.length} eventos parecidos`;
+  if (s.metodo === 'historial') return `Según ${s.escenarios.length} eventos parecidos${textoDeEjemplo(s.productoId)}`;
   if (s.metodo === 'rango' && s.rango.origen === 'producto') return `Según tu rango de ${s.rango.min} a ${s.rango.max}`;
   if (s.metodo === 'rango') return 'Según lo que vendes en total';
   return 'Sin datos: escribe cuánto llevar';
@@ -159,7 +170,7 @@ function explicacionLarga(s) {
   if (s.metodo === 'historial') {
     return `
       <ul>
-        <li>Demanda real en los ${s.escenarios.length} eventos parecidos, llevada a ${horas} horas: <strong>${lista3(s.escenarios)}</strong> unidades (incluye lo que faltó cuando se agotó).</li>
+        <li>Demanda real en los ${s.escenarios.length} eventos parecidos, llevada a ${unDecimal(horas)} horas: <strong>${lista3(s.escenarios)}</strong> unidades (incluye lo que faltó cuando se agotó).</li>
         ${costos}
         <li>Se lleva la cantidad que alcanza en el ${formatoPorcentaje(s.fraccion)} de esos casos: <strong>${s.unidades}</strong>.</li>
       </ul>`;
@@ -384,7 +395,10 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   volver = alVolver;
   irACompras = alIrACompras;
   mensaje = '';
-  const [menu, negocio, enBodega] = await Promise.all([leerMenu(), leerNegocio(), leerBodega()]);
+  const [menu, negocio, enBodega, eventos] = await Promise.all([
+    leerMenu(), leerNegocio(), leerBodega(), leerEventos(),
+  ]);
+  historial = historialParaAprender(eventos, eventosPasados);
   productos = menu.productos;
   insumos = conFormaDeCompra(menu.insumos);
   bodega = enBodega;
@@ -392,7 +406,7 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   const separados = separarPorMenu(evento.productos, productos);
   borrados = separados.borrados;
   sugerencia = sugerirCarga({
-    evento: { ...evento, productos: separados.vigentes }, historial: eventosPasados, productos, insumos, negocio, bodega,
+    evento: { ...evento, productos: separados.vigentes }, historial, productos, insumos, negocio, bodega,
   });
   elegidos = elegidosAlPartir();
 

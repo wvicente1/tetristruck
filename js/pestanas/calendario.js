@@ -169,9 +169,11 @@ function dibujarEventoProximo(evento) {
     </li>`;
 }
 
-function dibujarEventoPasado({ evento, ventas }) {
+function dibujarEventoPasado({ evento, ventas, cierre }) {
   const { dia, mes } = partesDeFecha(evento.fecha);
-  const vendido = ventas ? formatoPesos(totalVendido(ventas)) : 'sin ventas';
+  let vendido = 'sin ventas';
+  if (cierre) vendido = formatoPesos(cierre.totalVendido);  // no cuenta los pedidos que quedaron por pagar
+  else if (ventas) vendido = `${formatoPesos(totalVendido(ventas))} · sin cerrar`;
   return `
     <li class="cal-pasado">
       <span class="cal-pasado-fecha">${dia} ${mes}</span>
@@ -187,7 +189,7 @@ async function dibujarLista() {
   // Pasados: los 15 simulados y los creados aquí que ya pasaron o se cerraron en Caja (con sus ventas).
   const pasados = [
     ...eventosPasados,
-    ...guardados.pasados.map((evento) => ({ evento, ventas: evento.ventas ?? null })),
+    ...guardados.pasados.map((evento) => ({ evento, ventas: evento.ventas ?? null, cierre: evento.cierre ?? null })),
   ].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha));
 
   const proximos = guardados.proximos.length
@@ -507,7 +509,7 @@ const ESTILOS = `
   .cal-pasado-fecha { color: var(--color-texto-suave); }
   .cal-pasado-info { min-width: 0; overflow-wrap: anywhere; }
   .cal-pasado-info small { display: block; }
-  .cal-pasado-total { font-weight: 700; }
+  .cal-pasado-total { max-width: 110px; font-weight: 700; text-align: right; }
 
   /* Formulario */
   .cal-problemas {
