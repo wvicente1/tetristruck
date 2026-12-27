@@ -15,7 +15,7 @@ import {
   CLAVE_CONTRASENA, revisarSubida, subirDatosDelNavegador,
 } from './ajustes-datos.js';
 import {
-  conectarFirebase, usuarioActual, iniciarSesionConCorreo, crearCuentaConCorreo, iniciarSesionConGoogle,
+  esperarConexion, volverAEsperar, recuperarContrasena, usuarioActual, iniciarSesionConCorreo, crearCuentaConCorreo, iniciarSesionConGoogle,
   cerrarSesion, cambiosPendientes, usandoCuenta,
 } from '../firebase.js';
 import { mensajeDeError } from '../logica/cuenta.js';
@@ -50,7 +50,8 @@ let mensaje = '';
 let ocupado = false;        // evita guardar dos veces mientras se calcula la contraseña
 
 // Cuenta del dueño (Firebase)
-let firebase = 'sin-configurar';   // 'sin-configurar', 'listo' o el texto del error al conectar
+let firebase = 'conectando';       // 'conectando', 'sin-configurar', 'listo' o el texto del error al conectar
+let conCuenta = null;              // ¿los datos que se ven son de la cuenta? null mientras se leen
 let subida = { porSubir: [], yaEstan: [] };   // datos de este navegador que la cuenta no tiene
 let errorDatos = null;             // por qué no se pudieron leer los datos (vista sinDatos)
 let subidaRechazada = false;       // tocó "Ahora no": no se vuelve a ofrecer hasta recargar
@@ -73,8 +74,9 @@ export async function mostrar(elemento) {
   // Ajustes solo se ve en modo dueño: si quedó guardado "operacion", ya se volvió.
   if (leerModo() !== 'dueno') guardarModo('dueno');
 
-  await revisarConexion();
-  if (raiz !== miRaiz) return;
+  // La tarjeta de la cuenta se completa sola cuando Firebase responde: no detiene la pantalla.
+  conCuenta = null;
+  revisarConexion(miRaiz);
   let configurado;
   let eventosCalendario;
   try {
@@ -90,6 +92,7 @@ export async function mostrar(elemento) {
     return;
   }
   const subidaRevisada = await buscarQueSubir();
+  conCuenta = usandoCuenta();
   if (raiz !== miRaiz) return;   // se volvió a abrir la pestaña mientras se leía
   eventos = eventosQueCuentan(eventosCalendario, eventosPasados, usandoCuenta());
   mensaje = '';
@@ -321,12 +324,25 @@ function pasarAOperacion() {
 
 // ---------- Cuenta del dueño (Firebase) ----------
 
-async function revisarConexion() {
+async function revisarConexion(miRaiz) {
+  if (firebase !== 'listo') firebase = 'conectando';
   try {
-    firebase = await conectarFirebase() ? 'listo' : 'sin-configurar';
+    firebase = await esperarConexion() ? 'listo' : 'sin-configurar';
   } catch (error) {
     firebase = mensajeDeError(error);
   }
+  if (raiz !== miRaiz || conCuenta === null) return;   // todavía no se dibuja, o ya se cambió de pestaña
+  // Resultó que la sesión no era la que se creía: los datos que se ven son de otro lado.
+  if (vista === 'resumen' && usandoCuenta() !== conCuenta) mostrar(contenedor);
+  else actualizarCuenta();
+}
+
+// Cambia solo la parte de la cuenta, sin tocar lo que se esté escribiendo en el resto.
+function actualizarCuenta() {
+  const tarjeta = raiz.querySelector('[data-zona-cuenta]');
+  if (tarjeta) tarjeta.innerHTML = cuerpoCuenta();
+  const entrada = raiz.querySelector('[data-zona-entrar]');
+  if (entrada) entrada.innerHTML = botonYaTengoCuenta();
 }
 
 // Devuelve false si no se pudo saber (ej.: sin internet y sin copia de algún dato).
@@ -350,7 +366,7 @@ function tarjetaCuenta() {
   return `
     <section class="tarjeta">
       <h2>Cuenta del dueño</h2>
-      ${cuerpoCuenta()}
+      <div data-zona-cuenta>${cuerpoCuenta()}</div>
     </section>`;
 }
 
@@ -358,6 +374,10 @@ function cuerpoCuenta() {
   if (firebase === 'sin-configurar') {
     return `<p class="texto-suave">En este computador no está la configuración de Firebase. Los datos se guardan solo
       en este navegador.</p>`;
+  }
+  if (firebase === 'conectando') {
+    return `<p class="texto-suave">Conectando con tu cuenta… Con mala señal puede demorar.
+      ${usandoCuenta() ? 'Mientras tanto ves la copia que quedó en este dispositivo.' : ''}</p>`;
   }
   if (firebase !== 'listo') {
     return `<p class="aju-aviso">${escaparHtml(firebase)}</p>
@@ -432,10 +452,15 @@ function vistaSinDatos() {
     ${tarjetaCuenta()}`;
 }
 
+function botonYaTengoCuenta() {
+  return firebase === 'listo' && !usuarioActual()
+    ? '<button type="button" class="boton boton-secundario aju-ancho aju-ya-tengo" data-accion="abrir-cuenta">Ya tengo cuenta: entrar</button>' : '';
+}
+
 // Lo escrito queda solo en los campos de la pantalla, igual que con la contraseña local.
 function vistaCuenta() {
   return `
-    <section class="tarjeta">
+    <section class="tarjeta" data-entrar>
       <h2>Entrar a tu cuenta</h2>
       <button type="button" class="boton boton-secundario aju-ancho" data-accion="entrar-google">Entrar con Google</button>
       <p class="aju-separador texto-suave">o con tu correo</p>
@@ -445,8 +470,9 @@ function vistaCuenta() {
       <label class="aju-campo">Contraseña de la cuenta
         <input type="password" data-cuenta="contrasena" autocomplete="current-password" maxlength="100">
       </label>
+      <button type="button" class="aju-saltar" data-accion="olvide-cuenta">Olvidé la contraseña de la cuenta</button>
       <p class="texto-suave">No es la misma que la contraseña del modo dueño. Para crear una cuenta, usa al menos 6 caracteres.</p>
-      <div data-errores-cuenta></div>
+      <div data-errores-cuenta aria-live="polite"></div>
       <div class="aju-botones">
         <button type="button" class="boton" data-accion="entrar-correo">Entrar</button>
         <button type="button" class="boton boton-secundario" data-accion="crear-cuenta">Crear cuenta</button>
@@ -455,22 +481,58 @@ function vistaCuenta() {
     <button type="button" class="boton boton-secundario aju-ancho" data-accion="volver">Cancelar</button>`;
 }
 
-// Entra y vuelve a abrir Ajustes con los datos de la cuenta.
-async function entrar(iniciar) {
+// Hace algo con la cuenta y muestra cómo va: puede demorar hasta 20 segundos con mala señal.
+// Mientras tanto se bloquean los botones, para no crear dos cuentas. Devuelve si resultó.
+async function conCuentaOcupada(hacer) {
+  const zona = raiz.querySelector('[data-errores-cuenta]');
+  const botones = [...raiz.querySelectorAll('[data-entrar] button')];
+  const bloquear = (si) => { for (const boton of botones) boton.disabled = si; };
+  bloquear(true);
+  zona.innerHTML = '<p class="texto-suave">Esperando la respuesta de tu cuenta…</p>';
   try {
-    await iniciar();
+    await hacer();
+    zona.innerHTML = '';
+    return true;
   } catch (error) {
-    console.warn('No se pudo entrar:', error.code);
-    const zona = raiz.querySelector('[data-errores-cuenta]');
-    if (zona) zona.innerHTML = `<p class="aju-aviso" role="alert">${escaparHtml(mensajeDeError(error))}</p>`;
-    return;
+    console.warn('La cuenta no respondió bien:', error.code);
+    zona.innerHTML = `<p class="aju-aviso">${escaparHtml(mensajeDeError(error))}</p>`;
+    return false;
+  } finally {
+    bloquear(false);
   }
-  await reabrir();
 }
 
+// Entra y vuelve a abrir Ajustes con los datos de la cuenta.
+async function entrar(iniciar) {
+  const miRaiz = raiz;
+  const zona = raiz.querySelector('[data-errores-cuenta]');
+  if (!await conCuentaOcupada(iniciar) || !miRaiz.isConnected) return;   // pudo irse a otra pestaña
+  // Si tocó "Cancelar" y ya está llenando otro formulario, no se lo borra.
+  if (zona.isConnected || vista === 'resumen') await reabrir();
+}
+
+// Para las acciones que pueden demorar: no se espera aquí, así "Cancelar" sigue funcionando.
+function porDetras(accion) {
+  return () => {
+    accion().catch((error) => {
+      console.error('Error en la cuenta:', error);
+      mostrarErrorGeneral();
+    });
+  };
+}
+
+const escritoEnCuenta = (id) => raiz.querySelector(`[data-cuenta="${id}"]`).value;
+
 function entrarConCorreo(iniciar) {
-  const escrito = (id) => raiz.querySelector(`[data-cuenta="${id}"]`).value;
-  return entrar(() => iniciar(escrito('correo'), escrito('contrasena')));
+  return entrar(() => iniciar(escritoEnCuenta('correo'), escritoEnCuenta('contrasena')));
+}
+
+// El mensaje es el mismo exista o no la cuenta.
+async function olvideContrasenaCuenta() {
+  const zona = raiz.querySelector('[data-errores-cuenta]');
+  if (await conCuentaOcupada(() => recuperarContrasena(escritoEnCuenta('correo')))) {
+    zona.innerHTML = '<p class="aju-texto">Si ese correo tiene una cuenta, te enviamos un enlace. Revisa también spam.</p>';
+  }
 }
 
 async function salir() {
@@ -491,6 +553,7 @@ async function subirDatos() {
   boton.disabled = true;
   boton.textContent = 'Subiendo…';
   try {
+    await esperarConexion();
     await subirDatosDelNavegador(subida.porSubir.map(({ parte }) => parte));
   } catch (error) {
     dibujar();
@@ -821,8 +884,7 @@ function vistaAsistente() {
 
 function pasoNegocio() {
   return `
-    ${firebase === 'listo' && !usuarioActual() ? `
-      <button type="button" class="boton boton-secundario aju-ancho aju-ya-tengo" data-accion="abrir-cuenta">Ya tengo cuenta: entrar</button>` : ''}
+    <div data-zona-entrar>${botonYaTengoCuenta()}</div>
     <p class="texto-suave">Partimos con lo que ya hay en la app. Cámbialo por lo tuyo.</p>
     ${camposNegocio()}`;
 }
@@ -898,14 +960,15 @@ async function cerrarAsistente(texto) {
 
 const ACCIONES = {
   'abrir-cuenta': () => { mensaje = ''; irA('cuenta'); },
-  'entrar-google': () => entrar(iniciarSesionConGoogle),
-  'entrar-correo': () => entrarConCorreo(iniciarSesionConCorreo),
-  'crear-cuenta': () => entrarConCorreo(crearCuentaConCorreo),
+  'entrar-google': porDetras(() => entrar(iniciarSesionConGoogle)),
+  'entrar-correo': porDetras(() => entrarConCorreo(iniciarSesionConCorreo)),
+  'olvide-cuenta': porDetras(olvideContrasenaCuenta),
+  'crear-cuenta': porDetras(() => entrarConCorreo(crearCuentaConCorreo)),
   'pedir-salir': () => { mensaje = ''; pedirConfirmacion('salir'); },
   'confirmar-salir': salir,
   'subir-datos': subirDatos,
   'no-subir': () => { subidaRechazada = true; return mostrar(contenedor); },
-  reintentar: () => mostrar(contenedor),
+  reintentar: () => { volverAEsperar(); mostrar(contenedor); },
   'editar-negocio': () => { mensaje = ''; llenarCampos(negocio); irA('negocio'); },
   'guardar-negocio': guardarDatosNegocio,
   'nuevo-tipo': () => abrirTipo(null),
