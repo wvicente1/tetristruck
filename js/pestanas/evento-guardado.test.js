@@ -14,13 +14,18 @@ globalThis.localStorage = {
 };
 
 const { guardarEvento, leerEvento, leerEventos } = await import('../datos.js');
-const { guardarAvance, guardarCierre, recuperarEvento, buscarEnCurso } = await import('./evento-guardado.js');
+const { guardarAvance, guardarCierre, recuperarEvento, buscarEnCurso, actualizarCarga } = await import('./evento-guardado.js');
 const enCurso = await import('./evento-en-curso.js');
 const { evento, ventas, cajaEvento, noAtendidos, agotamientos, incidentes, usarEvento, empezarNuevoEvento } = enCurso;
 
 const feria = {
   id: 'feria', tipo: 'Feria', fecha: '2027-01-09', horaInicio: '12:00', horaFin: '20:00', estado: 'planificado',
   productos: [{ productoId: 'completo-italiano', precio: 2500 }],
+};
+// Lo que deja Inventario al confirmar la carga (alcanza para 5 completos).
+const carga = {
+  cargaConfirmadaEn: '2027-01-09T14:00:00.000Z',
+  stockInicial: { panCompleto: 5, vienesa: 5, palta: 220, tomate: 1000, mayonesa: 1000 },
 };
 
 function venta(numero, cambios = {}) {
@@ -39,8 +44,9 @@ beforeEach(async () => {
   sinEspacio = false;
   recargarPagina();
   memoria.clear();
-  await guardarEvento(feria);
-  usarEvento(feria);
+  await enCurso.cargarMenu();
+  await guardarEvento({ ...feria, ...carga });
+  usarEvento({ ...feria, ...carga });
   Object.assign(cajaEvento, { iniciado: true, sencilloInicial: 30000, ultimoNumero: 2 });
 });
 
@@ -62,7 +68,6 @@ test('después de recargar, el evento sigue igual', async () => {
 });
 
 test('al recuperar, "No vino" no descuenta insumos y "No llegó" sí', async () => {
-  const inicial = enCurso.stockInicial.vienesa;
   ventas.push(
     venta(1),
     venta(2, { anulada: true, pagado: false, medioPago: null }),             // no vino
@@ -71,7 +76,7 @@ test('al recuperar, "No vino" no descuenta insumos y "No llegó" sí', async () 
   await guardarAvance();
   recargarPagina();
   await recuperarEvento();
-  assert.equal(enCurso.stock.vienesa.cantidad, inicial - 2);
+  assert.equal(enCurso.stock.vienesa.cantidad, 3);
 });
 
 test('guardar el avance no borra lo que otra pestaña cambió en el evento', async () => {
@@ -92,6 +97,31 @@ test('al cerrar quedan las ventas y el cierre, y el evento no se vuelve a abrir'
   assert.equal('enCurso' in guardado, false);
   recargarPagina();
   assert.equal(await recuperarEvento(), false);
+});
+
+test('Caja vende solo lo que se cargó', () => {
+  const completo = enCurso.buscarProducto('completo-italiano');
+  assert.equal(enCurso.unidadesQueAlcanzan(completo), 5);
+});
+
+test('lo que no está en la carga confirmada no se puede vender', () => {
+  usarEvento({ ...feria, ...carga, productos: [{ productoId: 'hamburguesa', precio: 4500 }] });
+  assert.equal(enCurso.unidadesQueAlcanzan(enCurso.buscarProducto('hamburguesa')), 0);
+});
+
+test('sin carga confirmada se vende sin límite y no hay stock', () => {
+  usarEvento(feria);
+  assert.equal(enCurso.hayCarga(), false);
+  assert.deepEqual(enCurso.stock, {});
+  assert.equal(enCurso.unidadesQueAlcanzan(enCurso.buscarProducto('completo-italiano')), Infinity);
+});
+
+test('si la carga se confirma con el evento ya iniciado, se descuenta lo vendido', async () => {
+  usarEvento(feria);
+  ventas.push(venta(1), venta(2));
+  assert.equal(await actualizarCarga(), true);
+  assert.equal(enCurso.stock.vienesa.cantidad, 3);
+  assert.equal(await actualizarCarga(), false);
 });
 
 test('si no se puede guardar, avisa', async () => {

@@ -10,6 +10,7 @@
 import { leerEvento, leerEventos, guardarEvento } from '../datos.js';
 import {
   evento, ventas, cajaEvento, noAtendidos, agotamientos, incidentes, usarEvento, recalcularStock,
+  cargarMenu, buscarProducto, unidadesQueAlcanzan, registrarAgotamientos,
 } from './evento-en-curso.js';
 
 // ---------- Qué se guarda (sin tocar el original) ----------
@@ -82,6 +83,8 @@ export async function recuperarEvento() {
   if (cajaEvento.iniciado) return false;
   const guardado = buscarEnCurso(await leerEventos());
   if (!guardado || cajaEvento.iniciado) return false;  // otra pantalla ya lo recuperó mientras se leía
+  await cargarMenu();
+  if (cajaEvento.iniciado) return false;
   const { enCurso, ventas: lista, ...datos } = structuredClone(guardado);
   usarEvento(datos);
   ventas.splice(0, ventas.length, ...lista);
@@ -94,5 +97,21 @@ export async function recuperarEvento() {
     sencilloInicial: enCurso.sencilloInicial, ultimoNumero: enCurso.ultimoNumero,
   });
   recalcularStock();
+  return true;
+}
+
+// Si la carga se confirmó (o se deshizo) en Inventario con el evento ya iniciado, se toma la nueva:
+// así lo que sobre vuelve bien a la bodega. Devuelve true si cambió.
+export async function actualizarCarga() {
+  if (!cajaEvento.iniciado || cajaEvento.cerrado) return false;
+  const guardado = await leerEvento(evento.id);
+  if (!guardado || guardado.cargaConfirmadaEn === evento.cargaConfirmadaEn) return false;
+  evento.stockInicial = guardado.stockInicial;
+  evento.cargaConfirmadaEn = guardado.cargaConfirmadaEn;
+  recalcularStock();
+  for (const productoId of Object.keys(agotamientos)) {
+    if (unidadesQueAlcanzan(buscarProducto(productoId)) > 0) delete agotamientos[productoId];
+  }
+  registrarAgotamientos();
   return true;
 }

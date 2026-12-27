@@ -7,16 +7,17 @@
 // 4. Al cerrar: merma por insumo (mermas.js), ganancia y lo que vuelve a bodega.
 
 import {
-  ventas, cajaEvento, evento, productos, stock, stockInicial, agregarStock, MEDIOS_PAGO, formatoPesos,
-  empezarNuevoEvento, noAtendidos, agotamientos, incidentes, insumosDelEvento, buscarProducto, escaparHtml,
+  ventas, cajaEvento, evento, productos, stock, stockInicial, insumos, MEDIOS_PAGO, formatoPesos,
+  empezarNuevoEvento, noAtendidos, agotamientos, incidentes, buscarInsumo, hayCarga, buscarProducto, escaparHtml,
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
 import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
-import { guardarCierre, recuperarEvento } from './evento-guardado.js';
+import { guardarCierre, recuperarEvento, actualizarCarga } from './evento-guardado.js';
+import { agregarStock } from '../logica/stock.js';
 import { limpiarEntero } from './calendario-ayudantes.js';
 import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
-  consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento,
+  consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento, sobranteSinContar,
 } from '../logica/mermas.js';
 
 const DESTINOS = { bota: 'Se bota', proximo: 'Vuelve a bodega' };
@@ -76,9 +77,9 @@ function textoDiferencia(diferencia) {
   return { clase: 'cierre-error', texto: `❌ Faltan ${formatoPesos(-diferencia)}` };
 }
 
-// Insumos que se cuentan al cierre: los clave que usan los productos del evento y se cargaron al camión.
+// Insumos que se cuentan al cierre: los clave que se cargaron al camión.
 function insumosClave() {
-  return insumosDelEvento().filter((insumoId) => stock[insumoId].clave && stockInicial[insumoId] > 0);
+  return Object.keys(stock).filter((insumoId) => stock[insumoId].clave && stockInicial[insumoId] > 0);
 }
 
 // 1500 g → "1.500 g"
@@ -174,12 +175,13 @@ async function cerrarEvento() {
   const conteo = leerConteo();
   const consumo = consumoPorVentas(ventas, productos);
   const mermas = calcularMermas(stock, stockInicial, consumo, conteo);
-  const costoVendido = costoDeLoVendido(consumo, stock);
+  const costoVendido = costoDeLoVendido(consumo, insumos);
   const { costoMermas, ganancia } = gananciaDelEvento(resumen.totalVendido, costoVendido, mermas);
 
   const vuelveABodega = Object.entries(conteo)
     .filter(([, { sobrante, destino }]) => destino === 'proximo' && sobrante > 0)
-    .map(([insumoId, { sobrante }]) => ({ insumoId, cantidad: sobrante }));
+    .map(([insumoId, { sobrante }]) => ({ insumoId, cantidad: sobrante }))
+    .concat(sobranteSinContar(stock));  // pan, papas, latas...: vuelve lo que debería quedar
 
   const cierre = {
     eventoId: evento.id,
@@ -213,7 +215,12 @@ async function cerrarEvento() {
     cerrando = false;
   }
   Object.assign(cajaEvento, { cerrado: true, cierre });
-  for (const { insumoId, cantidad } of vuelveABodega) agregarStock(insumoId, cantidad);
+  try {
+    for (const { insumoId, cantidad } of vuelveABodega) await agregarStock(insumoId, cantidad);
+  } catch (error) {
+    console.error('No se pudo devolver a bodega:', error);
+    alert('El evento se cerró, pero no se pudo actualizar la bodega. Revísala en Inventario.');
+  }
   dibujar();
   celebrarCierre();
 }
@@ -333,12 +340,21 @@ function filaConteo(insumoId) {
 }
 
 function dibujarConteo() {
+  if (!hayCarga()) {
+    return `
+    <section class="tarjeta cierre-tarjeta">
+      ${tituloPaso(2, 'Cuenta lo que sobró')}
+      <p class="cierre-nota cierre-nota-aviso">📦 No se confirmó la carga del camión en Inventario: no se pueden
+        calcular las mermas y nada vuelve solo a la bodega. Puedes cerrar igual.</p>
+    </section>`;
+  }
   // Ej: un evento donde solo se venden bebidas en lata.
   if (insumosClave().length === 0) {
     return `
     <section class="tarjeta cierre-tarjeta">
       ${tituloPaso(2, 'Cuenta lo que sobró')}
       <p class="cierre-nota cierre-nota-ok">✓ Este evento no usa insumos perecibles o caros: no hay nada que contar.</p>
+      ${dibujarVuelveSolo()}
     </section>`;
   }
   return `
@@ -349,7 +365,27 @@ function dibujarConteo() {
       <p class="cierre-claves"><span class="cierre-clave cierre-destino-bota">🗑️ Se bota</span>
         <span class="cierre-clave cierre-destino-proximo">📦 Vuelve a bodega</span></p>
       <ul class="cierre-lista">${insumosClave().map(filaConteo).join('')}</ul>
+      ${dibujarVuelveSolo()}
     </section>`;
+}
+
+// Etiquetas "Pan frica · 12 unid."
+function chipsDeInsumos(lista) {
+  return `<p class="cierre-chips">${lista.map(({ insumoId, cantidad }) => {
+    const { nombre, unidad } = buscarInsumo(insumoId);
+    return `<span class="cierre-chip">${escaparHtml(`${nombre} · ${formatoCantidad(cantidad, unidad)}`)}</span>`;
+  }).join('')}</p>`;
+}
+
+// Lo que no se cuenta (pan, papas, latas) vuelve a bodega con lo que debería quedar.
+function dibujarVuelveSolo() {
+  const lista = sobranteSinContar(stock);
+  if (lista.length === 0) return '';
+  return `
+      <details class="cierre-vuelve-solo">
+        <summary>📦 Vuelven solos a bodega, sin contarlos (${lista.length})</summary>
+        ${chipsDeInsumos(lista)}
+      </details>`;
 }
 
 function dibujarCuadratura(resumen) {
@@ -393,7 +429,7 @@ function dibujarIncidentes(lista = []) {
   const filas = lista.map((i) => `
     <li class="cierre-incidente">
       <span class="cierre-incidente-emoji" aria-hidden="true">${EMOJI_MOTIVO[i.motivo] ?? '❓'}</span>
-      <span><strong>${escaparHtml(`${formatoCantidad(i.cantidad, stock[i.insumoId].unidad)} de ${stock[i.insumoId].nombre}`)}</strong>
+      <span><strong>${escaparHtml(`${formatoCantidad(i.cantidad, buscarInsumo(i.insumoId).unidad)} de ${buscarInsumo(i.insumoId).nombre}`)}</strong>
         <small class="texto-suave">· ${TEXTO_MOTIVO[i.motivo] ?? i.motivo} ·
           ${new Date(i.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</small></span>
     </li>`).join('');
@@ -436,14 +472,13 @@ function dibujarCierreHecho() {
   const gano = c.ganancia >= 0;
   const bodega = c.vuelveABodega.length === 0
     ? '<p class="texto-suave">Nada vuelve a bodega.</p>'
-    : `<p class="cierre-chips">${c.vuelveABodega.map(({ insumoId, cantidad }) => `
-        <span class="cierre-chip">${escaparHtml(`${stock[insumoId].nombre} · ${formatoCantidad(cantidad, stock[insumoId].unidad)}`)}</span>`).join('')}</p>`;
+    : chipsDeInsumos(c.vuelveABodega);
 
   return `
     <section class="cierre-heroe ${gano ? 'cierre-heroe-gano' : 'cierre-heroe-perdio'}">
       <small>${gano ? '🎉 Ganancia del evento' : '⚠️ Pérdida del evento'}</small>
       <strong>${formatoPesos(c.ganancia)}</strong>
-      <small>Antes de gastos fijos (permiso, gas, sueldos)</small>
+      <small>Antes de gastos fijos (permiso, gas, sueldos)${hayCarga() ? '' : ' y sin contar mermas'}</small>
     </section>
     <div class="cierre-cuadros">
       <div class="cierre-cuadro"><span>🧾</span><small>Ventas</small><strong>${formatoPesos(c.totalVendido)}</strong></div>
@@ -462,7 +497,8 @@ function dibujarCierreHecho() {
     </section>
     <section class="tarjeta cierre-tarjeta">
       <h2>🗑️ ¿Dónde se perdió dinero?</h2>
-      ${barrasMerma(c.mermas)}
+      ${hayCarga() ? barrasMerma(c.mermas)
+    : '<p class="cierre-nota cierre-nota-aviso">No se puede saber: no se confirmó la carga del camión.</p>'}
       ${dibujarIncidentes(c.incidentes)}
     </section>
     <section class="tarjeta cierre-tarjeta">
@@ -527,7 +563,7 @@ export function mostrar(contenedor) {
 // Si la página se recargó a mitad del evento, primero se recupera lo guardado.
 async function abrirCierre() {
   try {
-    await recuperarEvento();
+    if (!await recuperarEvento()) await actualizarCarga();
   } catch (error) {
     console.error('No se pudo recuperar el evento:', error);
   }
@@ -674,6 +710,9 @@ const ESTILOS = `
   .cierre-chip {
     padding: 4px 10px; border-radius: 999px; background: #e8f5e9; color: #1b5e20; font-size: 0.85rem; font-weight: 600;
   }
+
+  .cierre-vuelve-solo { margin-top: 12px; }
+  .cierre-vuelve-solo summary { padding: 8px 0; font-weight: 600; cursor: pointer; }
 
   .cierre-nuevo { width: 100%; margin-bottom: var(--espacio); }
   .cierre-rojo { width: 100%; background: #c62828; }
