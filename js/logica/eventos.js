@@ -112,6 +112,20 @@ export function conCambiosDelFormulario(guardado, editado) {
   return { ...guardado, ...cambios };
 }
 
+// ¿Por qué no se puede editar este evento? Devuelve el motivo, o '' si se puede.
+// Caja cobra con una copia del evento: un cambio a mitad de la atención no le llega, y quitar un
+// producto ya vendido o mover la fecha descuadra el cierre.
+export function motivoParaNoEditar(evento) {
+  if (evento.cierre || evento.estado === 'cerrado') return 'Este evento ya se cerró: no se puede cambiar.';
+  if (evento.estado === 'en-curso') return 'Este evento se está atendiendo en Caja: no se puede cambiar hasta cerrarlo.';
+  return '';
+}
+
+// Eventos que quedaron abiertos en Caja y cuyo día ya pasó, el más reciente primero.
+export function eventosSinCerrar(eventos, hoy) {
+  return separarPorFecha(eventos, hoy).pasados.filter((evento) => evento.estado === 'en-curso');
+}
+
 // ¿Por qué no se puede eliminar este evento? Devuelve el motivo, o '' si se puede.
 // Con la carga confirmada, los insumos ya salieron de la bodega: borrar el evento los perdería.
 export function motivoParaNoEliminar(evento) {

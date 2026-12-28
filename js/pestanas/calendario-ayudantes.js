@@ -41,3 +41,9 @@ export function leerNumero(texto) {
 export function limpiarEntero(texto) {
   return String(texto ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
 }
+
+// Por qué hay que revisar la carga de un evento (ver porQueRevisarCarga en js/logica/reservas.js).
+export const TEXTO_REVISAR = {
+  cambio: 'Cambiaron los productos del evento',
+  'no-alcanza': 'La bodega ya no alcanza',
+};

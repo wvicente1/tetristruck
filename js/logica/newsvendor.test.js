@@ -263,3 +263,9 @@ test('un producto que no se subió al camión no enseña que nadie lo quiere', (
   // Si alguien lo pidió, esos pedidos sí cuentan: 16 en 8 horas = 2 por hora.
   assert.equal(demandaPorHora(eventoPasado({ vendidos: 0, agotadoA: '12:05', noAtendidos: 16 }), 'completo-italiano'), 2);
 });
+
+test('si la sugerencia pasa el tope, se puede guardar igual', () => {
+  assert.equal(revisarElegido('550', 550).problema, '');
+  assert.match(revisarElegido('551', 550).problema, /Máximo 550/);
+  assert.match(revisarElegido('501', 68).problema, /Máximo 500/);
+});

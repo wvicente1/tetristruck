@@ -45,3 +45,7 @@ test('preparación: carga confirmada en Inventario = camión cargado', () => {
   assert.equal(preparacion({ carga: {}, compras: [compra(true)], cargaConfirmadaEn: '2027-01-09T12:00:00Z' }).cargado, true);
   assert.equal(preparacion({ carga: {}, compras: [compra(true)] }).cargado, false);
 });
+
+test('preparación: si hay que revisar la carga, no está listo aunque todo esté comprado', () => {
+  assert.equal(preparacion({ carga: {}, compras: [compra(true)] }, 'no-alcanza').listo, false);
+});
