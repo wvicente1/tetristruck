@@ -21,6 +21,7 @@ import { mostrarCompras, ESTILOS_COMPRAS } from './calendario-compras.js';
 import { resumenCompras } from '../logica/compras.js';
 import { cargaConfirmada } from '../logica/inventario.js';
 import { agruparPorCategoria } from '../logica/menu.js';
+import { tarjetaDeError, textoNoSeGuardo } from './aviso-error.js';
 
 let raiz = null;
 let productos = [];           // los del Menú
@@ -362,11 +363,7 @@ async function dibujar() {
     else await dibujarLista();
   } catch (error) {
     console.error('Error en Calendario:', error);
-    raiz.innerHTML = `
-      <section class="tarjeta error-pantalla">
-        <h2>El Calendario tuvo un problema</h2>
-        <p>Revisa la consola del navegador (F12) para ver el detalle.</p>
-      </section>`;
+    raiz.innerHTML = tarjetaDeError(error);
   }
 }
 
@@ -392,7 +389,7 @@ async function alHacerClic(clic) {
       await guardar();
     } catch (error) {
       console.error('No se pudo guardar el evento:', error);
-      problemas = ['No se pudo guardar en este navegador. Revisa que no esté en modo incógnito.'];
+      problemas = [textoNoSeGuardo(error)];
     }
   }
   await dibujar();
@@ -463,6 +460,7 @@ export async function mostrar(contenedor) {
   raiz.addEventListener('change', alCambiar);
   contenedor.appendChild(raiz);
   volverALaLista();
+  // Si no se pueden leer, el error lo muestra app.js: no se usa el ejemplo en vez de los datos reales.
   [{ productos }, negocio] = await Promise.all([leerMenu(), leerNegocio()]);
   if (pedido) await atenderPedido();
   await dibujar();
