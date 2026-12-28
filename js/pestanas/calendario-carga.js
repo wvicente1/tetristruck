@@ -19,7 +19,7 @@
 
 import { leerEvento, leerEventos, guardarEvento, leerMenu, leerNegocio, leerBodega } from '../datos.js';
 import {
-  sugerirCarga, eventosParecidos, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, maximoPara,
+  sugerirCarga, eventosParecidos, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS,
 } from '../logica/newsvendor.js';
 import { listaDeCompras, actualizarCompras, conFormaDeCompra } from '../logica/compras.js';
 import { reservado, disponible, otrosEventos, porQueRevisarCarga } from '../logica/reservas.js';
@@ -224,7 +224,7 @@ function dibujarProducto(s) {
         </div>
         <label class="carga-numero carga-elegido">
           <small>Llevar</small>
-          <input type="text" inputmode="numeric" maxlength="${String(maximoPara(s.unidades)).length}"
+          <input type="text" inputmode="numeric" maxlength="6"
             data-elegido="${escaparHtml(s.productoId)}" value="${escaparHtml(elegidos[s.productoId])}"
             aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}" ${confirmada ? 'disabled' : ''}>
         </label>
