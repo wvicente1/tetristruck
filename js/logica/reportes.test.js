@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   eventosDelTipo, resumenDeEventos, productosQueSeAgotan, mermasPorInsumo, factorDesdeMerma,
-  sugerirFactores, detalleDeProductos, totalDeCompras, productosAgotados,
+  sugerirFactores, detalleDeProductos, totalDeCompras, productosAgotados, gananciaPorProducto,
 } from './reportes.js';
 import { insumos } from '../../datos-simulados/catalogo.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
@@ -121,9 +121,9 @@ test('detalle: llevó, vendió, sobró y a qué hora se agotó cada producto', (
     noAtendidos: [{ productoId: 'hamburguesa' }, { productoId: 'hamburguesa' }],
   };
   assert.deepEqual(detalleDeProductos(registroDetalle), [
-    { productoId: 'completo-italiano', llevo: 40, vendio: 32, sobro: 8, agotadoA: null, noAtendidos: 0 },
-    { productoId: 'hamburguesa', llevo: 20, vendio: 20, sobro: 0, agotadoA: '2026-10-03T21:00:00.000Z', noAtendidos: 2 },
-    { productoId: 'te', llevo: null, vendio: 0, sobro: null, agotadoA: null, noAtendidos: 0 },
+    { productoId: 'completo-italiano', llevo: 40, vendio: 32, sobro: 8, dejo: null, agotadoA: null, noAtendidos: 0 },
+    { productoId: 'hamburguesa', llevo: 20, vendio: 20, sobro: 0, dejo: null, agotadoA: '2026-10-03T21:00:00.000Z', noAtendidos: 2 },
+    { productoId: 'te', llevo: null, vendio: 0, sobro: null, dejo: null, agotadoA: null, noAtendidos: 0 },
   ]);
 });
 
@@ -132,7 +132,7 @@ test('detalle de un evento sin cierre: no hay ventas (vendió = null)', () => {
     evento: { productos: [{ productoId: 'completo-italiano' }], carga: { productos: [{ productoId: 'completo-italiano', elegido: 40 }] } },
     ventas: null,
   });
-  assert.deepEqual(fila, { productoId: 'completo-italiano', llevo: 40, vendio: null, sobro: null, agotadoA: null, noAtendidos: 0 });
+  assert.deepEqual(fila, { productoId: 'completo-italiano', llevo: 40, vendio: null, sobro: null, dejo: null, agotadoA: null, noAtendidos: 0 });
 });
 
 test('total de compras: cuenta solo lo comprado', () => {
@@ -185,4 +185,46 @@ test('factor: lo que se cayó no cuenta, porque es un accidente y no la receta',
 
 test('factor: no se sugiere para insumos que nadie cuenta al cerrar', () => {
   assert.deepEqual(sugerirFactores(tresEventos('papas', 100, []), [{ id: 'papas', clave: false }]), []);
+});
+
+// Evento cerrado que ofreció estos productos; vendidos = { productoId: [unidades, ganancia] }.
+function conGanancia(ofrecidos, vendidos, extra = {}) {
+  return {
+    evento: { productos: ofrecidos.map((productoId) => ({ productoId })), ...extra },
+    cierre: { porProducto: Object.entries(vendidos).map(([productoId, [unidades, ganancia]]) => (
+      { productoId, nombre: productoId.toUpperCase(), unidades, ganancia })) },
+  };
+}
+
+test('ganancia por producto: promedio por evento en que se ofreció, del que más deja al que menos', () => {
+  const registros = [
+    conGanancia(['papas', 'coca'], { papas: [20, 30000], coca: [50, 25000] }),
+    conGanancia(['papas', 'coca'], { coca: [50, 25000] }),   // las papas se ofrecieron y no se vendieron
+    conGanancia(['coca'], { coca: [20, 10000] }),
+  ];
+  assert.deepEqual(gananciaPorProducto(registros), [
+    { productoId: 'coca', nombre: 'COCA', unidades: 40, porUnidad: 500, ganancia: 20000 },
+    { productoId: 'papas', nombre: 'PAPAS', unidades: 10, porUnidad: 1500, ganancia: 15000 },
+  ]);
+});
+
+test('ganancia por producto: no cuentan los eventos sin ese dato ni donde no se llevó', () => {
+  const sinDato = { evento: { productos: [{ productoId: 'papas' }] }, cierre: {} };
+  const noSeLlevo = conGanancia(['papas'], {}, { carga: { productos: [{ productoId: 'papas', elegido: 0 }] } });
+  const registros = [sinDato, noSeLlevo, conGanancia(['papas', 'te'], { papas: [10, -2000] })];
+  assert.deepEqual(gananciaPorProducto(registros),
+    [{ productoId: 'papas', nombre: 'PAPAS', unidades: 10, porUnidad: -200, ganancia: -2000 }]);
+  assert.deepEqual(gananciaPorProducto([sinDato]), []);
+});
+
+test('en los eventos simulados, la ganancia por producto calza con la del cierre', () => {
+  for (const { cierre } of eventosPasados) {
+    const porProducto = cierre.porProducto.reduce((suma, p) => suma + p.ganancia, 0);
+    assert.ok(Math.abs(porProducto - (cierre.ganancia + cierre.costoMermas)) <= cierre.porProducto.length, 'solo difiere por redondeo');
+  }
+});
+
+test('detalle: cuánto dejó cada producto, si el cierre lo trae', () => {
+  const registro = { ...conGanancia(['papas', 'coca'], { papas: [20, 30000] }), ventas: [] };
+  assert.deepEqual(detalleDeProductos(registro).map(({ productoId, dejo }) => [productoId, dejo]), [['papas', 30000], ['coca', null]]);
 });
