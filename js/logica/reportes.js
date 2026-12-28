@@ -79,6 +79,36 @@ export function productosQueSeAgotan(registros) {
     .sort((a, b) => b.agotado / b.ofrecido - a.agotado / a.ofrecido || b.agotado - a.agotado);
 }
 
+// ---------- Ganancia por producto ----------
+
+// Cuánto deja cada producto por evento en que se ofreció, del que más deja al que menos:
+// [{ productoId, nombre, unidades, porUnidad, ganancia }]. ganancia = unidades × porUnidad.
+// Viene de "porProducto", que guarda el Cierre de Matias: ventas − insumos, sin contar mermas.
+// Los eventos cerrados antes de que existiera ese dato no cuentan.
+export function gananciaPorProducto(registros) {
+  const suma = {};
+  for (const { evento, cierre } of registros) {
+    if (!cierre.porProducto) continue;
+    // Un producto que se ofreció y no vendió nada no viene en "porProducto", pero ese evento cuenta.
+    const ofrecidos = evento.productos.map((p) => p.productoId).filter((id) => !noSeLlevo(evento, id));
+    const vendidos = cierre.porProducto.map((p) => p.productoId);
+    for (const productoId of new Set([...ofrecidos, ...vendidos])) {
+      const resultado = cierre.porProducto.find((p) => p.productoId === productoId);
+      suma[productoId] ??= { nombre: null, eventos: 0, unidades: 0, ganancia: 0 };
+      suma[productoId].nombre ??= resultado?.nombre ?? null;
+      suma[productoId].eventos += 1;
+      suma[productoId].unidades += resultado?.unidades ?? 0;
+      suma[productoId].ganancia += resultado?.ganancia ?? 0;
+    }
+  }
+  return Object.entries(suma)
+    .filter(([, { unidades }]) => unidades > 0)
+    .map(([productoId, { nombre, eventos, unidades, ganancia }]) => ({
+      productoId, nombre, unidades: unidades / eventos, porUnidad: ganancia / unidades, ganancia: ganancia / eventos,
+    }))
+    .sort((a, b) => b.ganancia - a.ganancia);
+}
+
 // ---------- Factor de rendimiento ----------
 
 // Lo que se perdió de un insumo en incidentes anotados en Caja (se cayó, se quemó...).
@@ -134,8 +164,9 @@ export function sugerirFactores(registros, insumos) {
 // ---------- Detalle de un evento ----------
 
 // Cuánto se llevó, se vendió y sobró de cada producto, y si se agotó (a qué hora).
-// [{ productoId, llevo, vendio, sobro, agotadoA, noAtendidos }]. "llevo" es null si el evento
-// no tiene carga guardada; "vendio" es null si todavía no tiene ventas (sin cierre).
+// [{ productoId, llevo, vendio, sobro, dejo, agotadoA, noAtendidos }]. "llevo" es null si el evento
+// no tiene carga guardada; "vendio" es null si todavía no tiene ventas (sin cierre). "dejo" es su
+// ganancia sin contar mermas; null si no vendió o si el cierre no trae ese dato.
 export function detalleDeProductos(registro) {
   const { evento, ventas, agotamientos = [], noAtendidos = [] } = registro;
   const elegidos = Object.fromEntries((evento.carga?.productos ?? []).map(({ productoId, elegido }) => [productoId, elegido]));
@@ -152,6 +183,7 @@ export function detalleDeProductos(registro) {
       llevo,
       vendio,
       sobro: llevo !== null && vendio !== null ? Math.max(0, llevo - vendio) : null,
+      dejo: registro.cierre?.porProducto?.find((p) => p.productoId === productoId)?.ganancia ?? null,
       agotadoA: noSeLlevo(evento, productoId) ? null : agotamientos.find((a) => a.productoId === productoId)?.hora ?? null,
       noAtendidos: noAtendidos.filter((pedido) => pedido.productoId === productoId).length,
     };
