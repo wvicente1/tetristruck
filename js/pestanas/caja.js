@@ -291,6 +291,7 @@ function iniciarEvento() {
   limpiarPedido();
   cajaEvento.sencilloInicial = leerPesos(raiz.querySelector('#caja-sencillo').value);
   cajaEvento.iniciado = true;
+  seguirVendiendoEn = evento.id;  // recién iniciado: no preguntar si quedó abierto, aunque su hora ya haya pasado
   mensaje = `Evento iniciado con ${formatoPesos(cajaEvento.sencilloInicial)} de sencillo.`;
 }
 
