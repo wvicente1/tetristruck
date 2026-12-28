@@ -10,7 +10,7 @@ import {
   tipoDeDia, franjaHoraria, eventosParecidos, demandaPorHora, costoUnitario, costosNewsvendor,
   fraccionCritica, cuantilEmpirico, cantidadDesdeRango, rangoDesdeTotal, rangoDelDueno, sugerirProducto,
   insumosNecesarios,
-  listaDeCarga, sugerirCarga, revisarElegido, MAXIMO_POR_PRODUCTO,
+  listaDeCarga, sugerirCarga, revisarElegido, CANTIDAD_MUY_GRANDE,
 } from './newsvendor.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
@@ -230,18 +230,16 @@ test('feria alta de fin de semana: usa el historial y sugiere más de lo que se 
 
 // ---------- Lo que el dueño elige llevar ----------
 
-test('llevar: un número entre 0 y el máximo está bien', () => {
+test('llevar: un número entero de 0 o más está bien', () => {
   assert.deepEqual(revisarElegido('68', 68), { unidades: 68, problema: '', aviso: '' });
   assert.deepEqual(revisarElegido('0', 68), { unidades: 0, problema: '', aviso: '' });
-  assert.equal(revisarElegido(String(MAXIMO_POR_PRODUCTO), 400).problema, '');
 });
 
-test('llevar: en blanco, con signos o sobre el máximo no se puede guardar', () => {
+test('llevar: en blanco, con signos o con decimales no se puede guardar', () => {
   assert.notEqual(revisarElegido('', 68).problema, '');
   assert.notEqual(revisarElegido('   ', 68).problema, '');
   assert.notEqual(revisarElegido('-5', 68).problema, '');
   assert.notEqual(revisarElegido('2,5', 68).problema, '');
-  assert.notEqual(revisarElegido(String(MAXIMO_POR_PRODUCTO + 1), 68).problema, '');
 });
 
 test('llevar: más del doble de lo sugerido solo avisa', () => {
@@ -262,4 +260,13 @@ test('un producto que no se subió al camión no enseña que nadie lo quiere', (
   assert.equal(demandaPorHora(eventoPasado({ vendidos: 0, agotadoA: '12:05' }), 'completo-italiano'), null);
   // Si alguien lo pidió, esos pedidos sí cuentan: 16 en 8 horas = 2 por hora.
   assert.equal(demandaPorHora(eventoPasado({ vendidos: 0, agotadoA: '12:05', noAtendidos: 16 }), 'completo-italiano'), 2);
+});
+
+test('no hay tope: una cantidad muy grande solo pide revisarla', () => {
+  assert.deepEqual(revisarElegido('5000', 68), { unidades: 5000, problema: '', aviso: '¿Seguro que son 5.000? Revisa la cantidad.' });
+  assert.equal(revisarElegido('550', 550).aviso, '');
+  assert.doesNotMatch(revisarElegido(String(CANTIDAD_MUY_GRANDE), 900).aviso, /Seguro/);
+  // Si la app sugirió esa cantidad, no se pregunta.
+  assert.equal(revisarElegido('1100', 1100).aviso, '');
+  assert.match(revisarElegido('1200', 1100).aviso, /Seguro/);
 });

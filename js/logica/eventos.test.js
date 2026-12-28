@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   fechaComoTexto, duracionEnHoras, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
   terminaAlDiaSiguiente, diaSiguiente, fechaDeTermino, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
-  separarPorMenu, nombresDeTipos,
+  separarPorMenu, nombresDeTipos, motivoParaNoEditar, eventosSinCerrar,
 } from './eventos.js';
 import { negocio } from '../../datos-simulados/negocio.js';
 
@@ -165,4 +165,20 @@ test('tipos de evento: los de Ajustes más los que usan los eventos, sin repetir
   const eventos = [{ tipo: 'Feria' }, { tipo: 'Concierto' }, { tipo: 'Feria' }, { tipo: '' }];
   assert.deepEqual(nombresDeTipos(ajustes, eventos), ['Feria costumbrista', 'Concierto', 'Feria']);
   assert.deepEqual(nombresDeTipos(ajustes), ['Feria costumbrista', 'Concierto']);
+});
+
+test('no se edita un evento que se está atendiendo ni uno cerrado', () => {
+  assert.equal(motivoParaNoEditar({ ...eventoBueno, estado: 'planificado' }), '');
+  assert.match(motivoParaNoEditar({ ...eventoBueno, estado: 'en-curso' }), /atendiendo en Caja/);
+  assert.match(motivoParaNoEditar({ ...eventoBueno, estado: 'cerrado' }), /ya se cerró/);
+});
+
+test('eventos que quedaron abiertos: los de otro día, no el de hoy ni el de anoche que sigue', () => {
+  const eventos = [
+    { ...eventoBueno, id: 'ayer', fecha: '2026-12-20', estado: 'en-curso' },
+    { ...eventoBueno, id: 'hoy', fecha: HOY, estado: 'en-curso' },
+    { ...eventoBueno, id: 'anoche', fecha: '2026-12-20', horaInicio: '22:00', horaFin: '02:00', estado: 'en-curso' },
+    { ...eventoBueno, id: 'nunca-abierto', fecha: '2026-12-19', estado: 'planificado' },
+  ];
+  assert.deepEqual(eventosSinCerrar(eventos, HOY).map((e) => e.id), ['ayer']);
 });

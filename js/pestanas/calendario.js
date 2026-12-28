@@ -8,11 +8,11 @@
 //   Se leen cada vez que se abre el Calendario, para ver los cambios del dueño.
 // - Eventos pasados: datos-simulados/eventos-pasados.js (15 eventos inventados, solo para ver).
 
-import { leerEventos, leerEvento, guardarEvento, eliminarEvento, leerMenu, leerNegocio } from '../datos.js';
+import { leerEventos, leerEvento, guardarEvento, eliminarEvento, leerMenu, leerNegocio, leerBodega } from '../datos.js';
 import {
   ASISTENCIAS, fechaComoTexto, productosDelTipo, revisarEvento, separarPorFecha, totalVendido,
   terminaAlDiaSiguiente, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
-  separarPorMenu, nombresDeTipos,
+  separarPorMenu, nombresDeTipos, motivoParaNoEditar,
 } from '../logica/eventos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, partesDeFecha, leerNumero, limpiarEntero } from './calendario-ayudantes.js';
@@ -21,10 +21,13 @@ import { mostrarCompras, ESTILOS_COMPRAS } from './calendario-compras.js';
 import { resumenCompras } from '../logica/compras.js';
 import { cargaConfirmada } from '../logica/inventario.js';
 import { agruparPorCategoria } from '../logica/menu.js';
+import { porQueRevisarCarga, cambiaLaSugerencia } from '../logica/reservas.js';
 import { tarjetaDeError, textoNoSeGuardo } from './aviso-error.js';
 
 let raiz = null;
+let ocupado = false;          // mientras se guarda algo, un segundo toque no hace nada
 let productos = [];           // los del Menú
+let eventosGuardados = [];    // para proponer el horario del último evento de cada tipo
 let negocio = { tiposEvento: [] };  // lo que el dueño configuró en Ajustes
 let vista = 'lista';          // "lista", "formulario", "carga" o "compras"
 let borrador = null;          // el evento que se está creando o editando
@@ -40,12 +43,16 @@ function buscarProducto(productoId) {
   return productos.find((producto) => producto.id === productoId);
 }
 
-// Horario que se propone para un tipo de evento: el del historial (ej: Feria de 12:00 a 20:00) o,
-// si no hay eventos de ese tipo, el horario habitual que el dueño escribió en Ajustes.
+// Horario que se propone para un tipo de evento, lo primero que haya de:
+// 1. el último evento de ese tipo que creó el dueño;
+// 2. el horario habitual que escribió en Ajustes;
+// 3. los eventos de ejemplo (ej: Feria de 12:00 a 20:00).
 function horarioHabitual(nombreTipo) {
-  const anterior = eventosPasados.find(({ evento }) => evento.tipo === nombreTipo);
-  if (anterior) return { horaInicio: anterior.evento.horaInicio, horaFin: anterior.evento.horaFin };
-  return negocio.horario ? { horaInicio: negocio.horario.inicio, horaFin: negocio.horario.fin } : null;
+  const propio = eventosGuardados.findLast((evento) => evento.tipo === nombreTipo);
+  if (propio) return { horaInicio: propio.horaInicio, horaFin: propio.horaFin };
+  if (negocio.horario) return { horaInicio: negocio.horario.inicio, horaFin: negocio.horario.fin };
+  const ejemplo = eventosPasados.find(({ evento }) => evento.tipo === nombreTipo);
+  return ejemplo ? { horaInicio: ejemplo.evento.horaInicio, horaFin: ejemplo.evento.horaFin } : null;
 }
 
 // ---------- Borrador del formulario ----------
@@ -89,6 +96,11 @@ function alElegirTipo(nombreTipo) {
 // ---------- Acciones ----------
 
 function abrirFormulario(evento = null) {
+  const motivo = evento ? motivoParaNoEditar(evento) : '';
+  if (motivo) {
+    mensaje = `⚠️ ${motivo}`;
+    return;
+  }
   vista = 'formulario';
   borrador = evento ? borradorDesdeEvento(evento) : borradorNuevo();
   productosTocados = Boolean(evento);
@@ -111,8 +123,15 @@ async function guardar() {
   const nuevo = !evento.id;
   // Se lee de nuevo el evento: otra pantalla pudo guardarle la carga o las compras mientras se editaba.
   const guardado = nuevo ? null : await leerEvento(evento.id);
+  const motivo = guardado ? motivoParaNoEditar(guardado) : '';   // pudo abrirse en Caja mientras se editaba
+  if (motivo) {
+    volverALaLista(`⚠️ ${motivo}`);
+    return;
+  }
   await guardarEvento(guardado ? conCambiosDelFormulario(guardado, evento) : evento);
-  volverALaLista(nuevo ? '✓ Evento creado.' : '✓ Cambios guardados.');
+  const revisar = guardado?.carga && !cargaConfirmada(guardado) && cambiaLaSugerencia(guardado, evento);
+  volverALaLista(nuevo ? '✓ Evento creado.'
+    : `✓ Cambios guardados.${revisar ? ' La sugerencia puede haber cambiado: revisa la carga.' : ''}`);
 }
 
 async function eliminar(id) {
@@ -136,23 +155,34 @@ async function eliminar(id) {
 // ---------- Pantalla: lista ----------
 
 // Botón de la lista de compras: solo aparece cuando ya se eligió la carga.
-function botonCompras(evento) {
+function botonCompras(evento, revisar) {
   if (!evento.carga) return '';
   const { total, comprados } = resumenCompras(evento.compras);
-  const listo = evento.compras && comprados === total;
+  if (revisar && total === 0) return '';   // primero hay que revisar la carga
+  const listo = evento.compras && comprados === total && !revisar;
   const texto = listo ? '✓ Todo comprado · ver compras' : `🛒 Lista de compras${evento.compras ? ` · ${comprados} de ${total}` : ''}`;
   return `<button class="boton cal-boton-ancho ${listo ? 'cal-carga-lista' : ''}" data-accion="compras" data-id="${evento.id}">${texto}</button>`;
 }
 
-function textoBotonCarga(evento) {
+function textoBotonCarga(evento, revisar) {
+  if (revisar) return '⚠️ Revisa la carga';   // el motivo se explica al abrirla
   if (cargaConfirmada(evento)) return '🚚 Camión cargado · ver carga';
   return evento.carga ? '✓ Carga elegida · ver o cambiar' : 'Sugerencia de carga';
 }
 
-function dibujarEventoProximo(evento) {
+// Un evento que se está atendiendo no se edita ni se elimina: solo se vuelve a Caja.
+function botonesEditar(evento) {
+  if (evento.estado === 'en-curso') return '<a class="boton boton-secundario cal-boton-ancho" href="#caja">🟢 Se está atendiendo · ir a Caja</a>';
+  return `
+        <button class="boton boton-secundario" data-accion="editar" data-id="${evento.id}">Editar</button>
+        <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${evento.id}">Eliminar</button>`;
+}
+
+// "datos" es lo que se necesita para saber si la carga sigue sirviendo (ver porQueRevisarCarga).
+function dibujarEventoProximo(evento, datos) {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
   const cantidad = evento.productos.length;
-  const textoCarga = textoBotonCarga(evento);
+  const revisar = porQueRevisarCarga(evento, datos);
   return `
     <li class="cal-evento">
       <div class="cal-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
@@ -162,10 +192,9 @@ function dibujarEventoProximo(evento) {
         <span class="texto-suave">Asistencia ${evento.asistencia} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
       </div>
       <div class="cal-acciones">
-        <button class="boton cal-boton-ancho ${evento.carga ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${evento.id}">${textoCarga}</button>
-        ${botonCompras(evento)}
-        <button class="boton boton-secundario" data-accion="editar" data-id="${evento.id}">Editar</button>
-        <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${evento.id}">Eliminar</button>
+        <button class="boton cal-boton-ancho ${evento.carga && !revisar ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${evento.id}">${textoBotonCarga(evento, revisar)}</button>
+        ${botonCompras(evento, revisar)}
+        ${botonesEditar(evento)}
       </div>
     </li>`;
 }
@@ -186,7 +215,10 @@ function dibujarEventoPasado({ evento, ventas, cierre }) {
 
 async function dibujarLista() {
   const hoy = fechaComoTexto();
-  const guardados = separarPorFecha(await leerEventos(), hoy);
+  const [eventos, bodega] = await Promise.all([leerEventos(), leerBodega()]);
+  eventosGuardados = eventos;
+  const guardados = separarPorFecha(eventos, hoy);
+  const datos = { eventos, bodega, hoy, idsDelMenu: new Set(productos.map((producto) => producto.id)) };
   // Pasados: los 15 simulados y los creados aquí que ya pasaron o se cerraron en Caja (con sus ventas).
   const pasados = [
     ...eventosPasados,
@@ -194,7 +226,7 @@ async function dibujarLista() {
   ].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha));
 
   const proximos = guardados.proximos.length
-    ? `<ul class="cal-lista">${guardados.proximos.map(dibujarEventoProximo).join('')}</ul>`
+    ? `<ul class="cal-lista">${guardados.proximos.map((evento) => dibujarEventoProximo(evento, datos)).join('')}</ul>`
     : '<p class="texto-suave">No hay eventos planificados. Crea el próximo para preparar la carga.</p>';
 
   raiz.innerHTML = `
@@ -369,8 +401,16 @@ async function dibujar() {
 
 async function alHacerClic(clic) {
   const boton = clic.target.closest('button[data-accion]');
-  if (!boton) return;
-  const { accion, id } = boton.dataset;
+  if (!boton || ocupado) return;
+  ocupado = true;   // sin esto, tocar dos veces "Guardar evento" creaba dos eventos
+  try {
+    await hacer(boton.dataset);
+  } finally {
+    ocupado = false;
+  }
+}
+
+async function hacer({ accion, id }) {
   if (accion === 'nuevo') abrirFormulario();
   if (accion === 'editar') abrirFormulario(await leerEvento(id));
   if (accion === 'carga' || accion === 'compras') {
@@ -461,7 +501,7 @@ export async function mostrar(contenedor) {
   contenedor.appendChild(raiz);
   volverALaLista();
   // Si no se pueden leer, el error lo muestra app.js: no se usa el ejemplo en vez de los datos reales.
-  [{ productos }, negocio] = await Promise.all([leerMenu(), leerNegocio()]);
+  [{ productos }, negocio, eventosGuardados] = await Promise.all([leerMenu(), leerNegocio(), leerEventos()]);
   if (pedido) await atenderPedido();
   await dibujar();
 }

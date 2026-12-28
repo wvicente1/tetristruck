@@ -255,9 +255,9 @@ export function sugerirCarga({ evento, historial, productos, insumos, negocio, b
 
 // ---------- Lo que el dueño elige llevar ----------
 
-// Tope de unidades por producto: un food truck no vende más en un evento. Evita errores de tipeo
-// (ej.: 5000 en vez de 50). Se puede cambiar si el equipo lo decide.
-export const MAXIMO_POR_PRODUCTO = 500;
+// Desde aquí se pregunta si la cantidad está bien, por si fue un error de tipeo (ej.: 5000 en vez de
+// 50). Solo es un aviso: el dueño puede llevar lo que quiera (decisión de Vicente, 28-12-2026).
+export const CANTIDAD_MUY_GRANDE = 1000;
 
 // Revisa lo escrito en "Llevar". Devuelve:
 // { unidades, problema, aviso }: "problema" impide guardar; "aviso" solo pide revisar.
@@ -266,8 +266,9 @@ export function revisarElegido(texto, sugerido) {
   if (limpio === '') return { unidades: null, problema: 'Escribe cuántas llevar (0 si no llevas).', aviso: '' };
   if (!/^\d+$/.test(limpio)) return { unidades: null, problema: 'Solo números enteros, sin signos.', aviso: '' };
   const unidades = Number(limpio);
-  if (unidades > MAXIMO_POR_PRODUCTO) {
-    return { unidades, problema: `Máximo ${MAXIMO_POR_PRODUCTO} por producto.`, aviso: '' };
+  // Si es lo que sugirió la app, no hay nada que preguntar.
+  if (unidades > CANTIDAD_MUY_GRANDE && unidades > sugerido) {
+    return { unidades, problema: '', aviso: `¿Seguro que son ${unidades.toLocaleString('es-CL')}? Revisa la cantidad.` };
   }
   const aviso = sugerido > 0 && unidades > 2 * sugerido
     ? `Es más del doble de lo sugerido (${sugerido}). Revisa que esté bien.`
