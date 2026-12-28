@@ -13,23 +13,16 @@ export async function registrarServiceWorker() {
 }
 
 // En la primera visita, los archivos se descargan antes de que el service worker esté activo,
-// y él no alcanza a guardarlos. Por eso se le manda la lista de lo que la página ya cargó
-// (el navegador la lleva solo). Con eso basta una visita para poder abrir sin internet.
+// y él no los ve pasar. Por eso se le manda la lista de lo que la página ya cargó y de lo que
+// cargue después (el navegador la lleva solo). Con eso basta una visita para abrir sin internet.
 function avisarLoYaCargado() {
-  const cargados = new Set();
-  const mandar = (urls) => {
-    if (urls.length) navigator.serviceWorker.controller?.postMessage({ tipo: 'guardar', urls });
-  };
-
-  // Avisa de lo que ya se cargó y de lo que termine de cargarse después.
-  new PerformanceObserver((lista) => {
-    const nuevos = lista.getEntries().map((entrada) => entrada.name).filter(puedeInteresar);
-    nuevos.forEach((url) => cargados.add(url));
-    mandar(nuevos);
+  new PerformanceObserver(async (lista) => {
+    const urls = lista.getEntries().map((entrada) => entrada.name).filter(puedeInteresar);
+    if (urls.length === 0) return;
+    // "ready" espera a que haya un service worker activo.
+    const { active } = await navigator.serviceWorker.ready;
+    active.postMessage({ tipo: 'guardar', urls });
   }).observe({ type: 'resource', buffered: true });
-
-  // Cuando un service worker nuevo toma el control parte sin copias: se le manda todo.
-  navigator.serviceWorker.addEventListener('controllerchange', () => mandar([...cargados]));
 }
 
 // Evita mandarle avisos por cada consulta a Firestore. Lo que se guarda lo decide sw.js.
