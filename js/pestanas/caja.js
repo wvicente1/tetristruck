@@ -16,7 +16,7 @@ import {
 } from './caja-efectos.js';
 import {
   stock, productos, evento, cargarMenu, buscarInsumo, hayCarga, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
-  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, buscarProducto, usarEvento,
+  noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, buscarProducto, usarEvento, crearId,
   empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
   unidadesQueAlcanzan, cierres, tarjetaSinDatosDelEvento,
 } from './evento-en-curso.js';
@@ -153,6 +153,7 @@ function cobrar(medio) {
   const porPagar = medio === 'por-pagar';
   cajaEvento.ultimoNumero += 1;
   const venta = {
+    id: crearId('venta'),
     eventoId: evento.id,
     hora: new Date().toISOString(),
     numero: cajaEvento.ultimoNumero,
@@ -316,7 +317,7 @@ function marcarListoDesdeCaja(indice) {
 
 // Tocaron un producto agotado: no se vende, pero se anota como pedido no atendido.
 function registrarNoAtendido(productoId) {
-  noAtendidos.push({ eventoId: evento.id, productoId, hora: new Date().toISOString() });
+  noAtendidos.push({ id: crearId('no-atendido'), eventoId: evento.id, productoId, hora: new Date().toISOString() });
   const producto = buscarProducto(productoId);
   avisoFlotante = `🙋 ${producto.nombre} agotado · anotado como pedido no atendido (${noAtendidosDe(productoId)})`;
 }

@@ -7,7 +7,7 @@
 
 import {
   buscarProducto, evento, ventas, cajaEvento, noAtendidos, MEDIOS_PAGO,
-  stock, registrarAgotamientos, unidadesQueAlcanzan,
+  stock, registrarAgotamientos, unidadesQueAlcanzan, crearId,
 } from './evento-en-curso.js';
 import { guardarAvance } from './evento-guardado.js';
 import { descontarPorReceta } from '../logica/stock.js';
@@ -86,7 +86,9 @@ function armarItems() {
     if (items.some((item) => item.productoId === producto.id)) continue;
     const cantidad = probabilidad(25) ? 2 : 1;
     if (unidadesQueAlcanzan(producto) < cantidad) {
-      noAtendidos.push({ eventoId: evento.id, productoId: producto.id, hora: new Date().toISOString() });
+      noAtendidos.push({
+        id: crearId('no-atendido'), eventoId: evento.id, productoId: producto.id, hora: new Date().toISOString(),
+      });
       continue;
     }
     descontarPorReceta(producto, cantidad, stock);
@@ -111,6 +113,7 @@ export function simularUnPedido() {
   const medio = medioDePagoAlAzar();
   cajaEvento.ultimoNumero += 1;
   const venta = {
+    id: crearId('venta'),
     eventoId: evento.id,
     hora: new Date().toISOString(),
     numero: cajaEvento.ultimoNumero,
