@@ -11,6 +11,7 @@
 // Las compras van en el Calendario (Vicente).
 
 import { leerMenu, guardarMenu } from './menu-datos.js';
+import { tarjetaSinDatos } from './sin-datos.js';
 import { leerBodega, agregarStock } from '../logica/stock.js';
 import { leerEventos, leerEvento, guardarEvento } from '../datos.js';
 import { idDesdeNombre, DESTINOS } from '../logica/menu.js';
@@ -64,7 +65,12 @@ export async function mostrar(elemento) {
   confirmar = null;
   mensaje = '';
   aviso = '';
-  [menu, bodega] = await Promise.all([leerMenu(), leerBodega()]);
+  try {
+    [menu, bodega] = await Promise.all([leerMenu(), leerBodega()]);
+  } catch (error) {
+    raiz.innerHTML = tarjetaSinDatos(error);
+    return;
+  }
   dibujar();
 }
 

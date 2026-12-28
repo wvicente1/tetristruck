@@ -1,14 +1,22 @@
 // Leer y guardar el Menú (productos con su receta, e insumos).
 // Responsable: Persona 1 (Simon).
 //
-// Mientras no haya Firebase, el menú se guarda en el navegador (localStorage) como
-// { productos, insumos }. Cuando llegue Firebase, solo se cambia este archivo.
+// El menú es { productos, insumos }. Con sesión iniciada se guarda en la cuenta del dueño (Firestore);
+// sin sesión, en el navegador (localStorage). Lo decide crearAlmacen, en js/firebase.js.
 // Si no hay nada guardado, se parte del menú de ejemplo (datos-simulados/catalogo.js).
 
 import { productos as productosDeEjemplo, insumos as insumosDeEjemplo } from '../../datos-simulados/catalogo.js';
 import { completarProductos } from '../logica/menu.js';
+import { RUTAS } from '../logica/cuenta.js';
+import { crearAlmacen } from '../firebase.js';
 
-const CLAVE_MENU = 'tetristruck-menu';
+export const almacenMenu = crearAlmacen({
+  ruta: RUTAS.menu,
+  clave: 'tetristruck-menu',
+  validar: (guardado) => (Array.isArray(guardado?.productos) && Array.isArray(guardado?.insumos) ? guardado : null),
+  porDefecto: menuDeEjemplo,
+  soloCampos: ['productos', 'insumos'],
+});
 
 // Copia del catálogo de ejemplo. Es una copia para no cambiar nunca los objetos de catalogo.js,
 // que también usan Calendario y Reportes.
@@ -20,15 +28,9 @@ export function menuDeEjemplo() {
 }
 
 export async function leerMenu() {
-  try {
-    const guardado = JSON.parse(localStorage.getItem(CLAVE_MENU));
-    if (Array.isArray(guardado?.productos) && Array.isArray(guardado?.insumos)) return guardado;
-  } catch {
-    // dato dañado: se usa el menú de ejemplo
-  }
-  return menuDeEjemplo();
+  return almacenMenu.leer();
 }
 
 export async function guardarMenu(menu) {
-  localStorage.setItem(CLAVE_MENU, JSON.stringify({ productos: menu.productos, insumos: menu.insumos }));
+  await almacenMenu.guardar(menu);
 }

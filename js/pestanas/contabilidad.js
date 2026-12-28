@@ -14,7 +14,9 @@
 
 import { leerContabilidad, guardarContabilidad, crearId, textoRespaldo } from './contabilidad-datos.js';
 import { leerMenu, guardarMenu } from './menu-datos.js';
+import { tarjetaSinDatos } from './sin-datos.js';
 import { leerBodega, agregarStock } from '../logica/stock.js';
+import { usandoCuenta } from '../firebase.js';
 import { leerEventos } from '../datos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
@@ -68,7 +70,12 @@ export async function mostrar(elemento) {
   contenedor.appendChild(raiz);
   vista = 'mes';
   mensaje = '';
-  await recargar();
+  try {
+    await recargar();
+  } catch (error) {
+    raiz.innerHTML = tarjetaSinDatos(error);
+    return;
+  }
   dibujar();
 }
 
@@ -210,7 +217,7 @@ function vistaMes() {
 
     <section class="tarjeta">
       <h2>Descargas</h2>
-      <p class="texto-suave">Tus datos de contabilidad viven solo en este navegador: descarga un respaldo de vez en cuando.
+      <p class="texto-suave">${textoDondeSeGuarda()}
         El Excel es una copia del mes elegido para mirar o mandar.</p>
       <div class="cont-botones">
         <button type="button" class="boton boton-secundario" data-accion="descargar-respaldo">Descargar respaldo</button>
@@ -218,6 +225,13 @@ function vistaMes() {
       </div>
       <p class="texto-suave cont-nota">Control interno: no reemplaza la contabilidad para el SII.</p>
     </section>`;
+}
+
+// Con sesión iniciada los datos van a la cuenta del dueño; sin sesión, solo a este navegador.
+function textoDondeSeGuarda() {
+  return usandoCuenta()
+    ? 'Tus datos de contabilidad se guardan en tu cuenta. Igual puedes descargar un respaldo de vez en cuando.'
+    : 'Tus datos de contabilidad viven solo en este navegador: descarga un respaldo de vez en cuando.';
 }
 
 function tarjetaBodega() {

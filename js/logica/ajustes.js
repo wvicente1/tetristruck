@@ -69,6 +69,13 @@ export function juntarEventos(eventosCalendario, historial) {
   return [...eventosCalendario, ...historial.map(({ evento }) => evento)];
 }
 
+// Los eventos que cuentan para saber si un tipo está en uso.
+// Con sesión iniciada, solo los del Calendario: el historial simulado no es del negocio del dueño.
+// Sin sesión (ej.: la feria) también cuenta el simulado, que es el que se ve en Reportes.
+export function eventosQueCuentan(eventosCalendario, historialSimulado, conSesion) {
+  return juntarEventos(eventosCalendario, conSesion ? [] : historialSimulado);
+}
+
 // Cuántos eventos usan un tipo. Los eventos guardan el tipo por su nombre exacto.
 export function eventosDelTipo(nombreTipo, eventos) {
   return eventos.filter((evento) => evento.tipo === nombreTipo).length;
