@@ -1,14 +1,15 @@
-// EJEMPLO de la configuración de Firebase, con valores de mentira. Este archivo sí va en Git.
+// EJEMPLO de la configuración de Firebase, con valores de mentira.
 // Responsable: Persona 1 (Simon).
 //
-// Para usar Firebase en tu computador:
-// 1. Copia este archivo en la misma carpeta (js/) con el nombre  firebase-config.js
-// 2. Reemplaza los valores por los que te pase Simon por privado (o los de la consola de Firebase:
-//    Configuración del proyecto → Tus apps → SDK → Configuración).
-// 3. Recarga la app y entra a Ajustes → Cuenta del dueño.
+// La configuración de TetrisTruck ya viene en js/firebase-config.js, que sí se sube al repositorio
+// (decisión de los tres, 27-12-2026). No hay que copiar nada para usar la app.
 //
-// firebase-config.js está en .gitignore: NO se sube al repositorio.
-// Sin ese archivo la app funciona igual, con los datos guardados en el navegador.
+// Este ejemplo sirve solo para conectar otro proyecto de Firebase:
+// 1. Reemplaza los valores de js/firebase-config.js por los de la consola de Firebase
+//    (Configuración del proyecto → Tus apps → SDK → Configuración).
+// 2. Recarga la app y entra a Ajustes → Cuenta del dueño.
+//
+// Sin js/firebase-config.js la app funciona igual, con los datos guardados en el navegador.
 
 export const firebaseConfig = {
   apiKey: 'valor-de-mentira',
