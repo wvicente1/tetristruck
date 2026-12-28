@@ -16,6 +16,14 @@ export function yaTermino(evento, ahora = new Date()) {
   return `${fechaDeTermino(evento)} ${evento.horaFin}` <= momentoComoTexto(ahora);
 }
 
+// ¿Se olvidó cerrarlo? Es así si terminó hace más de 6 horas: alcanza para quien sigue vendiendo un rato
+// después de la hora, y también sirve para los eventos que terminan de madrugada.
+const HORAS_PARA_CERRAR = 6;
+export function quedoAbierto(evento, ahora = new Date()) {
+  const fin = new Date(`${fechaDeTermino(evento)}T${evento.horaFin}`);
+  return ahora - fin > HORAS_PARA_CERRAR * 60 * 60 * 1000;
+}
+
 // ¿El evento es de hoy? Uno de 22:00 a 02:00 sigue siendo "de hoy" a la 01:00 del día siguiente.
 export function esParaHoy(evento, ahora = new Date()) {
   const hoy = fechaComoTexto(ahora);

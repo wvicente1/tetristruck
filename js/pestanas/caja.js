@@ -18,9 +18,9 @@ import {
   stock, productos, evento, cargarMenu, buscarInsumo, hayCarga, MEDIOS_PAGO, ventas, cajaEvento, formatoPesos,
   noAtendidos, agotamientos, escaparHtml, incidentes, registrarIncidente, buscarProducto, usarEvento, crearId,
   empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
-  unidadesQueAlcanzan, cierres, tarjetaSinDatosDelEvento,
+  unidadesQueAlcanzan, cierres, tarjetaSinDatosDelEvento, volvioAlCamion,
 } from './evento-en-curso.js';
-import { agruparPorCategoria, esParaHoy, estiloDeCategoria, eventosParaCaja, yaTermino } from './caja-evento.js';
+import { agruparPorCategoria, esParaHoy, estiloDeCategoria, eventosParaCaja, quedoAbierto, yaTermino } from './caja-evento.js';
 import {
   dibujarEscena, dibujarEntradas, dibujarPizarra, dibujarCarretera, dibujarCamionDormido, dibujoMisterioso,
   actualizarTiempo, subirPersiana, jugar, sonarAmbiente, ESTILOS_DECORACION,
@@ -48,6 +48,7 @@ let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo a
 let cocinaAbierta = false;         // lista "En cocina" desplegada (para marcar listos desde la caja)
 let mensajeCocina = '';            // aviso del último pedido marcado listo desde la caja
 let eventosDisponibles = [];       // eventos del Calendario que se pueden abrir
+let seguirVendiendoEn = null;      // evento olvidado en que el cajero eligió seguir vendiendo
 let relojEvento = null;            // cada 20 s mueve el camión de la carretera
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
@@ -63,6 +64,16 @@ function totalPedido() {
     total += precioEvento(productoId) * cantidad;
   }
   return total;
+}
+
+// Productos del pedido que todavía no se cobra. Cierre lo pregunta para no cerrar con uno a medias.
+export function productosSinCobrar() {
+  return Object.values(pedido).reduce((suma, cantidad) => suma + cantidad, 0);
+}
+
+// ¿El cliente pasó menos efectivo que el total? Sin anotar billetes (0) no se sabe, y se puede cobrar.
+function faltaEfectivo(medio) {
+  return medio === 'efectivo' && recibido > 0 && recibido < totalPedido();
 }
 
 // Cuánto de cada insumo ocupa el pedido actual, para no vender más de lo que hay.
@@ -142,6 +153,10 @@ function cobrar(medio) {
   }
   if (esWhatsApp && !cliente.telefono.trim()) {
     avisoFlotante = '💬 Para un pedido de WhatsApp falta el teléfono';
+    return;
+  }
+  if (faltaEfectivo(medio)) {
+    avisoFlotante = `💵 Faltan ${formatoPesos(totalPedido() - recibido)}: pide el resto o borra el monto`;
     return;
   }
 
@@ -284,15 +299,14 @@ function verificarTransferencia(indice) {
 }
 
 // Se anula la venta: el dinero no se suma a la caja.
-// devolverStock dice si los insumos vuelven al camión:
-// - "No llegó" (transferencia): false, el cliente igual se llevó la comida.
-// - "No vino" (WhatsApp): true, el pedido no se entregó.
-function anularVenta(indice, motivo, devolverStock) {
+// Los insumos vuelven al camión solo si el pedido no se alcanzó a cocinar (ver volvioAlCamion).
+function anularVenta(indice, motivo) {
   const venta = ventas[indice];
   if (!confirm(`¿Anular el pedido #${venta.numero ?? ''} de ${formatoPesos(venta.total)}? ${motivo}`)) return;
   venta.anulada = true;
-  if (!devolverStock) {
-    mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. La comida ya se entregó, así que no vuelve al stock.`;
+  if (!volvioAlCamion(venta)) {
+    const donde = venta.pagado ? 'ya se entregó' : 'ya estaba preparada';
+    mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. La comida ${donde}, así que no vuelve al stock.`;
     return;
   }
   for (const item of venta.items) {
@@ -377,9 +391,10 @@ function alHacerClic(clic) {
   if (accion === 'elegir-medio') medioElegido = id;
   if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
+  if (accion === 'seguir-evento') seguirVendiendoEn = evento.id;
   if (accion === 'verificar') verificarTransferencia(Number(id));
-  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.', false);
-  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.', true);
+  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.');
+  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.');
   if (accion === 'pagar') {
     const [indice, medio] = id.split(':');
     pagarPedido(Number(indice), medio);
@@ -489,7 +504,8 @@ function aplicarEfectos(accion, id, antes) {
       // Falta el nombre (o el teléfono en WhatsApp): se sacude el campo vacío.
       const campoVacio = [...raiz.querySelectorAll('input[data-cliente="nombre"], input[data-cliente="telefono"]')]
         .find((campo) => !campo.value.trim());
-      efectoError(campoVacio);
+      // Con los datos completos, lo que falta es efectivo: se sacude el "Faltan $...".
+      efectoError(campoVacio ?? raiz.querySelector('#caja-vuelto-resultado'));
       campoVacio?.focus();
       return;
     }
@@ -896,6 +912,23 @@ function dibujarInicio() {
     </section>`;
 }
 
+// Un evento de otro día que nadie cerró: sin esta pregunta, lo de hoy se vendería en ese evento.
+function dibujarEventoOlvidado() {
+  const vendidas = ventas.filter((venta) => !venta.anulada).length;
+  return `
+    <section class="caja-inicio">
+      <div class="caja-inicio-toldo" aria-hidden="true"></div>
+      ${dibujarCamionDormido()}
+      <div class="caja-inicio-caja caja-inicio-vacio">
+        <h2>Este evento quedó abierto</h2>
+        <p>${textoCuandoEsElEvento()}<br><strong>${vendidas} ${vendidas === 1 ? 'venta' : 'ventas'}</strong></p>
+        <p>Ciérralo antes de vender, para no mezclar las ventas.</p>
+        <a class="boton caja-olvidado-boton" href="#cierre">■ Cerrar este evento</a>
+        <button class="boton boton-secundario caja-olvidado-boton" data-accion="seguir-evento">Seguir vendiendo en este</button>
+      </div>
+    </section>`;
+}
+
 function dibujarEventoCerrado() {
   return `
     <section class="tarjeta caja-pedido">
@@ -1025,6 +1058,11 @@ function dibujar() {
   }
   if (!cajaEvento.iniciado) {
     raiz.innerHTML = avisoMensaje + (evento.id ? dibujarInicio() : dibujarSinEventos());
+    return;
+  }
+
+  if (quedoAbierto(evento) && seguirVendiendoEn !== evento.id) {
+    raiz.innerHTML = dibujarEventoOlvidado();
     return;
   }
 
@@ -1290,6 +1328,7 @@ const ESTILOS = `
   .caja-inicio .deco-escena { margin-top: -26px; }
   .caja-inicio-vacio { text-align: center; }
   .caja-inicio-vacio .boton { text-decoration: none; }
+  .caja-inicio-vacio .caja-olvidado-boton { width: 100%; margin-top: 10px; }
   .caja-boton-sonido[data-accion="ambiente"][aria-pressed="true"] {
     background: linear-gradient(120deg, #ffd6e8, #d0ebff, #fff3bf); background-size: 200% 100%;
     animation: caja-bailar 0.54s ease-in-out infinite alternate;  /* al pulso de la música */
