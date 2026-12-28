@@ -314,14 +314,10 @@ export async function mostrar(contenedor) {
   raiz.className = 'reportes';
   raiz.addEventListener('change', alCambiar);
   contenedor.appendChild(raiz);
-  try {
-    let eventos;
-    [menu, negocio, eventos] = await Promise.all([leerMenu(), leerNegocio(), leerEventos()]);
-    prepararHistorial(eventos);
-  } catch (error) {
-    console.error('Reportes: no se pudieron leer los eventos guardados:', error);
-    prepararHistorial([]);
-  }
+  // Si no se pueden leer, el error lo muestra app.js: sin eventos parecería que nunca se cerró ninguno.
+  let eventos;
+  [menu, negocio, eventos] = await Promise.all([leerMenu(), leerNegocio(), leerEventos()]);
+  prepararHistorial(eventos);
   dibujar();
 }
 

@@ -397,6 +397,12 @@ a {
   background: #fff5f5;
 }
 
+.cargando {
+  padding: 24px 0;
+  color: var(--color-texto-suave);
+  text-align: center;
+}
+
 .aviso-sin-js {
   padding: var(--espacio);
   text-align: center;

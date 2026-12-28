@@ -13,6 +13,7 @@ import {
 } from '../logica/compras.js';
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
 import { cargaConfirmada } from '../logica/inventario.js';
+import { textoNoSeGuardo } from './aviso-error.js';
 import {
   formatoPesos, formatoCantidad, escaparHtml, partesDeFecha, leerNumero, limpiarEntero,
 } from './calendario-ayudantes.js';
@@ -54,6 +55,19 @@ async function ponerAlDia(indice) {
   return false;
 }
 
+// Guarda la lista de compras y mueve la bodega. Si la bodega falla, la lista vuelve a como estaba:
+// así nunca queda "comprado" algo que no entró.
+async function guardarConBodega(compras, insumoId, cantidad) {
+  const antes = evento.compras;
+  evento = await guardarEvento({ ...evento, compras });
+  try {
+    await agregarStock(insumoId, cantidad);
+  } catch (error) {
+    evento = await guardarEvento({ ...evento, compras: antes });
+    throw error;
+  }
+}
+
 async function comprar(indice) {
   const precio = leerNumero(preciosEscritos[indice]);
   const texto = revisarPrecio(precio);
@@ -63,8 +77,7 @@ async function comprar(indice) {
   }
   if (!(await ponerAlDia(indice))) return;
   const compra = evento.compras[indice];
-  evento = await guardarEvento({ ...evento, compras: marcarComprado(evento.compras, indice, precio, fechaComoTexto()) });
-  await agregarStock(compra.insumoId, compra.cantidad);
+  await guardarConBodega(marcarComprado(evento.compras, indice, precio, fechaComoTexto()), compra.insumoId, compra.cantidad);
   const insumo = buscarInsumo(compra.insumoId);
   mensaje = `✓ ${escaparHtml(insumo.nombre)}: ${formatoCantidad(compra.cantidad, insumo.unidad)} entraron a la bodega.`;
 }
@@ -79,8 +92,7 @@ async function deshacer(indice) {
     return;
   }
   if (!confirm(`¿Deshacer la compra de ${insumo.nombre}? Se saca de la bodega lo que se había sumado.`)) return;
-  evento = await guardarEvento({ ...evento, compras: desmarcarComprado(evento.compras, indice) });
-  await agregarStock(compra.insumoId, -compra.cantidad);
+  await guardarConBodega(desmarcarComprado(evento.compras, indice), compra.insumoId, -compra.cantidad);
   preciosEscritos[indice] = comoTexto(compra.precio);
   mensaje = `↩️ ${escaparHtml(insumo.nombre)} vuelve a estar pendiente.`;
 }
@@ -203,7 +215,7 @@ async function alHacerClic(clic) {
     if (accion === 'deshacer') await deshacer(indice);
   } catch (error) {
     console.error('No se pudo guardar la compra:', error);
-    mensaje = '⚠️ No se pudo guardar en este navegador. Revisa que no esté en modo incógnito.';
+    mensaje = `⚠️ ${escaparHtml(textoNoSeGuardo(error))}`;
   }
   dibujar();
   if (mensaje.startsWith('⚠️')) document.getElementById('contenido')?.scrollTo(0, 0);  // el aviso sale arriba

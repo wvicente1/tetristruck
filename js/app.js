@@ -21,6 +21,8 @@ import * as ajustes from './pestanas/ajustes.js';
 import * as cierre from './pestanas/cierre.js';
 import { prepararModo, modoActual } from './modo.js';
 import { registrarServiceWorker } from './registrar-sw.js';
+import { tarjetaDeError } from './pestanas/aviso-error.js';
+import { volverAEsperar } from './firebase.js';
 
 // Íconos de la barra: dibujos planos de un solo color (SVG de 24 × 24).
 // Toman el color del texto (currentColor), así la pestaña activa queda naranja o blanca.
@@ -170,8 +172,13 @@ function buscarPantalla(id) {
   return pantalla ?? todas.find((p) => p.id === pantallaInicial());
 }
 
+const ESPERA_CARGANDO = 500;   // milisegundos antes de mostrar "Cargando…"
+let turno = 0;   // cuántas pantallas se han abierto: sirve para saber si se cambió mientras una leía
+
 // Dibuja la pantalla que indica la dirección (lo que va después del "#").
-function mostrarPantallaActual() {
+async function mostrarPantallaActual() {
+  turno += 1;
+  const miTurno = turno;
   cerrarPanelMas();
   const id = location.hash.slice(1) || pantallaInicial();
   const pantalla = buscarPantalla(id);
@@ -182,22 +189,35 @@ function mostrarPantallaActual() {
   titulo.textContent = pantalla.nombre;
   document.title = `${pantalla.nombre} · TetrisTruck`;
   contenido.innerHTML = '';
-
-  // Si una pestaña tiene un error, se avisa y el resto de la app sigue funcionando.
-  try {
-    pantalla.modulo.mostrar(contenido);
-  } catch (error) {
-    console.error(`Error al mostrar la pestaña "${pantalla.id}":`, error);
-    contenido.innerHTML = `
-      <section class="tarjeta error-pantalla">
-        <h2>Esta pantalla tuvo un problema</h2>
-        <p>Revisa la consola del navegador (F12) para ver el detalle.</p>
-      </section>`;
-  }
-
   marcarPestanaActiva(pantalla.id);
   contenido.scrollTop = 0; // vuelve arriba al cambiar de pestaña
+
+  // Si una pestaña tiene un error, se avisa y el resto de la app sigue funcionando. Varias pestañas
+  // leen datos antes de dibujar (son asíncronas): se espera a que terminen para saber si fallaron.
+  const reloj = setTimeout(() => { if (miTurno === turno) avisarCargando(); }, ESPERA_CARGANDO);
+  try {
+    await pantalla.modulo.mostrar(contenido);
+  } catch (error) {
+    console.error(`Error al mostrar la pestaña "${pantalla.id}":`, error);
+    if (miTurno === turno) contenido.innerHTML = tarjetaDeError(error);   // si no, ya se ve otra pestaña
+  } finally {
+    clearTimeout(reloj);
+    if (miTurno === turno) contenido.querySelector('.cargando')?.remove();
+  }
 }
+
+// Con mala señal, leer la cuenta puede tardar unos segundos: así la pantalla no se ve vacía.
+function avisarCargando() {
+  if (contenido.innerText.trim() !== '') return;
+  contenido.insertAdjacentHTML('beforeend', '<p class="cargando" role="status">Cargando…</p>');
+}
+
+// Botón "Reintentar" de las tarjetas de error (aviso-error.js).
+contenido.addEventListener('click', (clic) => {
+  if (!clic.target.closest('[data-reintentar]')) return;
+  volverAEsperar();   // vuelve a esperar a internet, aunque recién no haya respondido
+  mostrarPantallaActual();
+});
 
 // ---------- Arranque ----------
 

@@ -26,6 +26,7 @@ import { historialParaAprender, contarOrigen } from '../logica/historial.js';
 import { duracionEnHoras, textoHorario, separarPorMenu } from '../logica/eventos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { cargaConfirmada } from '../logica/inventario.js';
+import { textoNoSeGuardo } from './aviso-error.js';
 import {
   formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero,
 } from './calendario-ayudantes.js';
@@ -352,7 +353,7 @@ async function alHacerClic(clic) {
       await guardarCarga();
     } catch (error) {
       console.error('No se pudo guardar la carga:', error);
-      mensaje = '⚠️ No se pudo guardar en este navegador. Revisa que no esté en modo incógnito.';
+      mensaje = `⚠️ ${escaparHtml(textoNoSeGuardo(error))}`;
     }
   }
   dibujar();
