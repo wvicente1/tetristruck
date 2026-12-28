@@ -99,6 +99,22 @@ test('al recuperar, "No vino" no descuenta insumos y "No llegó" sí', async () 
   assert.equal(enCurso.stock.vienesa.cantidad, 3);
 });
 
+test('"No vino" con el pedido ya listo: la comida se cocinó, no vuelve al camión', async () => {
+  ventas.push(venta(1, { anulada: true, pagado: false, medioPago: null, listo: '2027-01-09T15:00:00.000Z' }));
+  await guardarAvance();
+  recargarPagina();
+  await recuperarEvento();
+  assert.equal(enCurso.stock.vienesa.cantidad, 4);
+});
+
+test('con recetas en kilos no se pierde una unidad por los decimales', () => {
+  usarEvento({ ...feria, ...carga, stockInicial: { harina: 0.3 } });
+  const producto = { insumos: [{ insumoId: 'harina', cantidad: 0.1 }] };
+  assert.equal(enCurso.unidadesQueAlcanzan(producto), 3);
+  assert.equal(enCurso.unidadesQueAlcanzan(producto, { harina: 0.1 }), 2);
+  assert.equal(enCurso.unidadesQueAlcanzan({ insumos: [{ insumoId: 'harina', cantidad: 0.11 }] }), 2);
+});
+
 test('guardar el avance no borra lo que otra pestaña cambió en el evento', async () => {
   await guardarEvento({ ...feria, compras: ['pan'] });
   await guardarAvance();
