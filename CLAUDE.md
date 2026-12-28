@@ -96,8 +96,12 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 - **Diseño distinto en PC y en celular** con el mismo HTML, solo con CSS según el ancho de pantalla. Hoy el contenido mide como máximo 640 px y queda centrado en el PC (`--ancho-maximo` en `css/estilos.css`). Ejemplos: lista de eventos y sugerencia de carga lado a lado en el Calendario, o una barra de pestañas al costado **solo en PC** (en celular sigue abajo, según la decisión del 14-12-2026). Acordarlo entre los tres y probar también en un ancho de PC.
 - **Colores en variables:** antes de cambiar colores, pasar a variables de `estilos.css` los que hoy están escritos directo en cada pestaña (ej.: el verde de "✓" y el rojo de los errores).
 - **Menos texto y más intuitiva** (*Vicente, 28-12-2026, después de probar la app publicada en su celular; es lo más importante del rediseño*): las funcionalidades andan bien, pero la app **agobia por la cantidad de información**. Hay que organizarla mejor y dejar el **mínimo de texto explicativo**: que se entienda usándola, y explicar solo lo que de verdad hace falta.
+  - **Ajustes es la pantalla más abrumadora:** cada bloque tiene un párrafo de 3 líneas o más, y hay cosas que se entienden por sí solas, como "Tipos de evento". Partir por ahí.
 - **Inspiración:** Vicente va a traer ejemplos de tipografías, colores y organización. **Pedírselos antes de proponer un diseño.**
 - **Encabezado en iPhone:** con la app instalada, la barra de la hora se ve clara y difumina la parte de arriba del encabezado naranjo. Revisarlo en un iPhone real.
+- **Pantalla fija** (*Vicente, 28-12-2026*): en el iPhone, al arrastrar el dedo hacia un lado la app entera se mueve y se ve el fondo. Debe quedar quieta, o casi. Dos causas probables:
+  - **Campos con letra de menos de 16 px:** el iPhone agranda la pantalla al tocarlos y queda agrandada, y ahí se puede arrastrar. Medidos el 28-12-2026: Menú, Inventario y Contabilidad (14,4 px; Simon) y la venta en Caja (13,6 px; Matias). **Regla para todos: ningún campo para escribir con letra menor a 16 px.**
+  - **Rebote del iPhone** al llegar al borde: probar `overscroll-behavior: none` en `css/estilos.css` (Vicente). No bloquear el zoom con dos dedos, porque hay personas que lo necesitan para leer.
 - **Animaciones livianas**, que no hagan lenta la Caja ni gasten batería, y que se apaguen si el celular tiene activado "reducir movimiento".
 
 ### Estado del proyecto
