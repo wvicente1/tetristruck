@@ -167,3 +167,22 @@ test('un producto que no se llevó no cuenta como agotado', () => {
   assert.deepEqual(productosQueSeAgotan([conCarga]), [{ productoId: 'completo-italiano', ofrecido: 1, agotado: 1 }]);
   assert.equal(detalleDeProductos(conCarga)[1].agotadoA, null);
 });
+
+// Tres eventos en que se vendieron 1.000 g de un insumo y se perdieron "merma" g.
+function tresEventos(insumoId, merma, incidentes) {
+  const cierre = { mermas: [{ insumoId, operacional: merma, vendido: 1000 }], incidentes };
+  return [{ cierre }, { cierre }, { cierre }];
+}
+
+test('factor: lo que se cayó no cuenta, porque es un accidente y no la receta', () => {
+  const insumos = [{ id: 'palta', clave: true }];
+  const caida = [{ insumoId: 'palta', cantidad: 60 }, { insumoId: 'palta', cantidad: 40 }, { insumoId: 'tomate', cantidad: 500 }];
+  assert.deepEqual(sugerirFactores(tresEventos('palta', 100, caida), insumos), []);
+  // Se perdieron 200 g y 100 fueron por caídas: la receta gasta un 10 % más.
+  assert.equal(sugerirFactores(tresEventos('palta', 200, caida), insumos)[0].sugerido, 1.1);
+  assert.equal(sugerirFactores(tresEventos('palta', 100, undefined), insumos)[0].sugerido, 1.1);
+});
+
+test('factor: no se sugiere para insumos que nadie cuenta al cerrar', () => {
+  assert.deepEqual(sugerirFactores(tresEventos('papas', 100, []), [{ id: 'papas', clave: false }]), []);
+});

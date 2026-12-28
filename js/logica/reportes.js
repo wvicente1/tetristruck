@@ -81,14 +81,21 @@ export function productosQueSeAgotan(registros) {
 
 // ---------- Factor de rendimiento ----------
 
-// Merma de cada insumo en cada evento, como fracción de lo que dice la receta:
+// Lo que se perdió de un insumo en incidentes anotados en Caja (se cayó, se quemó...).
+function perdidoEnIncidentes(cierre, insumoId) {
+  return (cierre.incidentes ?? []).filter((incidente) => incidente.insumoId === insumoId)
+    .reduce((suma, incidente) => suma + incidente.cantidad, 0);
+}
+
+// Merma de cada insumo en cada evento, como fracción de lo que dice la receta.
+// Los incidentes no cuentan: una caída es un accidente, no significa que la receta gaste más.
 // { insumoId: [0.09, 0.11, ...] }. 0,10 = se gastó un 10 % más de lo que dice la receta.
 export function mermasPorInsumo(registros) {
   const porInsumo = {};
   for (const { cierre } of registros) {
     for (const { insumoId, operacional, vendido } of cierre.mermas) {
       if (vendido <= 0) continue;  // si no se vendió nada con ese insumo, no hay con qué comparar
-      (porInsumo[insumoId] ??= []).push(operacional / vendido);
+      (porInsumo[insumoId] ??= []).push((operacional - perdidoEnIncidentes(cierre, insumoId)) / vendido);
     }
   }
   return porInsumo;
@@ -102,10 +109,11 @@ export function factorDesdeMerma(merma) {
 
 // Insumos cuya merma se repite, con el factor sugerido:
 // [{ insumoId, eventos, conMerma, promedio, sugerido, actual }], de mayor a menor merma.
-// Solo los que siguen en Inventario: a un insumo borrado no se le puede poner un factor.
+// Solo los que siguen en Inventario (a uno borrado no se le puede poner un factor) y son clave: los
+// demás (pan, papas, latas) no se cuentan al cerrar, así que no se sabe si la receta gasta más.
 export function sugerirFactores(registros, insumos) {
   return Object.entries(mermasPorInsumo(registros))
-    .filter(([insumoId]) => insumos.some((insumo) => insumo.id === insumoId))
+    .filter(([insumoId]) => insumos.some((insumo) => insumo.id === insumoId && insumo.clave))
     .map(([insumoId, mermas]) => {
       const conMerma = mermas.filter((merma) => merma >= UMBRAL_MERMA).length;
       const merma = promedio(mermas);
