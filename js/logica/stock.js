@@ -13,8 +13,8 @@
 // La receta de un producto es producto.insumos = [{ insumoId, cantidad }] (lo que lleva 1 unidad).
 
 import { bodega as bodegaInicial } from '../../datos-simulados/bodega.js';
-import { RUTAS } from './cuenta.js';
-import { crearAlmacen } from '../firebase.js';
+import { RUTAS, rutaDeEvento, sumarABodega } from './cuenta.js';
+import { crearAlmacen, sesion, conAviso, olvidarError, leerClave } from '../firebase.js';
 
 // ---------- Camión: descontar y devolver por receta ----------
 
@@ -64,6 +64,46 @@ export async function leerBodega() {
 export async function agregarStock(insumoId, cantidad) {
   const bodega = await almacenBodega.leer({ conocido: true });
   return almacenBodega.guardar({ ...bodega, [insumoId]: (bodega[insumoId] ?? 0) + cantidad }, bodega);
+}
+
+// ---------- Devolver el sobrante de un evento ----------
+
+// Vuelve a la bodega lo que sobró al cerrar: lista = [{ insumoId, cantidad }].
+// Se aplica UNA sola vez por evento, aunque se llame de nuevo, se recargue la página o lo cierren dos
+// celulares (también sin señal). Si los conteos son distintos, vale el del cierre que quedó guardado.
+// La marca de "ya devuelto" va donde vive el evento: en su documento de la cuenta (sobranteDevuelto; ver
+// crearSincronizador en cuenta.js) o, si el evento está solo en este navegador, en este navegador.
+export async function devolverSobrante(eventoId, lista) {
+  if (!eventoId) throw new Error('Falta el id del evento');
+  olvidarError();
+  const cuenta = await conAviso(() => sesion({ rapida: true }));
+  const ruta = rutaDeEvento(eventoId);
+  const soloAqui = !cuenta || (!cuenta.leerConocido(ruta) && estaEnElNavegador(eventoId));
+  if (soloAqui) await devolverEnEsteNavegador(eventoId, lista);
+  else await conAviso(async () => cuenta.devolver(ruta, lista, bodegaInicial));
+}
+
+const CLAVE_DEVUELTOS = 'tetristruck-sobrantes-devueltos';   // [eventoId]
+const CLAVE_EVENTOS = 'tetristruck-eventos';
+
+const leerIds = () => leerClave(CLAVE_DEVUELTOS) ?? [];
+const guardarIds = (ids) => localStorage.setItem(CLAVE_DEVUELTOS, JSON.stringify(ids));
+const estaEnElNavegador = (id) => (leerClave(CLAVE_EVENTOS) ?? []).some((evento) => evento.id === id);
+
+export function sobranteDevueltoAqui(eventoId) {
+  return leerIds().includes(eventoId);
+}
+
+async function devolverEnEsteNavegador(eventoId, lista) {
+  const bodega = await almacenBodega.leer({ conocido: true });
+  if (sobranteDevueltoAqui(eventoId)) return;
+  guardarIds([...leerIds(), eventoId]);
+  try {
+    await almacenBodega.guardar(sumarABodega(bodega, lista), bodega);
+  } catch (error) {
+    guardarIds(leerIds().filter((id) => id !== eventoId));   // no se sumó: se puede intentar de nuevo
+    throw error;
+  }
 }
 
 function sinNegativos(bodega) {

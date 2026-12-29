@@ -14,6 +14,7 @@
 
 import { sesion, conAviso, olvidarError, avisarTamano } from './firebase.js';
 import { EVENTOS, rutaDeEvento, eventoConIds, errorConCodigo, sonIguales } from './logica/cuenta.js';
+import { sobranteDevueltoAqui } from './logica/stock.js';
 import { evento as eventoEnCaja, cajaEvento, ventas, noAtendidos, incidentes } from './pestanas/evento-en-curso.js';   // solo se mira, no se cambia
 
 const CLAVE_EVENTOS = 'tetristruck-eventos';
@@ -205,5 +206,8 @@ export async function revisarEventosPorSubir() {
 export async function subirEventosDelNavegador() {
   const { faltan } = await revisarEventosPorSubir();
   const cuenta = await sesion({ rapida: true });
-  for (const evento of faltan) await cuenta.crearSiFalta(rutaDeEvento(evento.id), eventoConIds(evento));
+  for (const evento of faltan) {
+    const marca = sobranteDevueltoAqui(evento.id) ? { sobranteDevuelto: true } : {};
+    await cuenta.crearSiFalta(rutaDeEvento(evento.id), { ...eventoConIds(evento), ...marca });
+  }
 }

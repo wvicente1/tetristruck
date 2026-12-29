@@ -233,6 +233,15 @@ function nuevoSincronizador(uid) {
           if (nuevo) transaccion.set(documento(ruta), nuevo);
         });
       },
+      async transaccionDoble(ruta1, ruta2, funcion) {
+        if (!conexion) throw errorConCodigo('sin-conexion');
+        const documentos = [documento(ruta1), documento(ruta2)];
+        await conexion.moduloFirestore.runTransaction(conexion.db, async (transaccion) => {
+          const fotos = await Promise.all(documentos.map((uno) => transaccion.get(uno)));
+          const nuevos = funcion(...fotos.map(datosDe)) ?? [];
+          nuevos.forEach((nuevo, i) => { if (nuevo) transaccion.set(documentos[i], nuevo); });
+        });
+      },
     },
     pendientes: {
       leer: () => leerClave(clave) ?? [],
