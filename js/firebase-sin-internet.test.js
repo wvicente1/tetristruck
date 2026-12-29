@@ -101,6 +101,7 @@ test('Ajustes muestra la tarjeta de la cuenta aunque fallen los datos', async ()
 
 test('Ajustes sin internet: con todo leído abre el asistente con la tarjeta; si falta saber algo, no', async () => {
   for (const parte of ['menu', 'bodega', 'negocio']) marcar(parte);
+  copiar('eventos', { rutas: [] });                              // la cuenta no tiene eventos
   const sinSaber = await abrirAjustes();                        // no se sabe si hay contabilidad en la cuenta
   assert.doesNotMatch(sinSaber, /Paso 1 de 5/);
   assert.match(sinSaber, /Cuenta del dueño/);

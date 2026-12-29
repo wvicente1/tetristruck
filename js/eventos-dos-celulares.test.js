@@ -54,6 +54,7 @@ function nuevoCelular(letra) {
       },
       removeItem: (clave) => guardado.delete(clave),
     },
+    location: { hash: '#caja' },
     navigator: { get onLine() { return celular.red !== 'sin'; } },
     // Lo que usa el SDK de mentira
     auth: { currentUser: { uid: UID, email: 'prueba@ejemplo.test' }, authStateReady: async () => {} },
@@ -65,8 +66,16 @@ function nuevoCelular(letra) {
     async transaccion(funcion) {
       const llega = celular.red === 'llega';
       if (!llega) await celular.responder(() => {});
-      const nuevos = [];
-      await funcion({ get: async (ruta) => foto(ruta), set: (ruta, dato) => nuevos.push([ruta, structuredClone(dato)]) });
+      // Como Firestore: si otro celular escribió lo mismo mientras tanto, se hace de nuevo.
+      let nuevos;
+      let leidos;
+      do {
+        [nuevos, leidos] = [[], new Map()];
+        await funcion({
+          get: async (ruta) => { leidos.set(ruta, nube.get(ruta)); return foto(ruta); },
+          set: (ruta, dato) => nuevos.push([ruta, structuredClone(dato)]),
+        });
+      } while ([...leidos].some(([ruta, dato]) => nube.get(ruta) !== dato));
       for (const [ruta, dato] of nuevos) nube.set(ruta, dato);
       if (llega) await NUNCA;
     },
@@ -140,7 +149,7 @@ modulos.registerHooks?.({
     if (!quien) return seguir(url, contexto);
     const source = /\/js\/datos\.js\?/.test(url) ? DATOS : String(seguir(url, contexto).source);
     return { format: 'module', shortCircuit: true,
-      source: `const { localStorage, navigator, window, document, setInterval } = globalThis.celulares.${quien};\n${source}` };
+      source: `const { localStorage, navigator, window, document, setInterval, location } = globalThis.celulares.${quien};\n${source}` };
   },
 });
 
@@ -581,6 +590,29 @@ test('si otro celular cerró el evento, la Caja que sigue vendiendo no pierde ve
   assert.equal(enNube().contenido.estado, 'cerrado');
   assert.deepEqual(verNube().slice(4), ['#5 v5', '#6 v6']);
   assert.match(B.avisos().join(), /\$5\.000/);
+});
+
+test('en Cierre se ve que otro celular ya cerró el evento, sin demorar las ventas', opciones, async () => {
+  await cajaYCocina();
+  await cerrar(A);
+  await A.subir();
+  assert.equal((await B.datos.leerEvento('feria')).estado, 'en-curso');   // en Caja: lo que ya conocía, al tiro
+  B.location.hash = '#cierre';
+  const visto = await B.datos.leerEvento('feria');
+  assert.equal(visto.estado, 'cerrado');
+  assert.equal(visto.cierre.totalVendido, 10000);
+  // Con una venta sin guardar se sigue entregando "en curso", para que Caja la guarde.
+  await vender(B, 'v5');
+  await B.subir();
+  assert.equal(verNube().length, 5);
+  assert.equal((await B.datos.leerEvento('feria')).estado, 'cerrado');
+  // Con mala señal espera 4 segundos como máximo, y responde con lo que conoce.
+  for (const red of ['nunca', 'sin']) {
+    B.red = red;
+    const antes = Date.now();
+    assert.equal((await B.datos.leerEvento('feria')).estado, 'cerrado');
+    assert.ok(Date.now() - antes < 6000, red);
+  }
 });
 
 test('el cierre junta lo que Cocina anotó en otro celular', opciones, async () => {

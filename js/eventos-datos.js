@@ -13,8 +13,8 @@
 //   haría parecer que Caja borró a propósito el "listo" que marcó Cocina en otro celular.
 
 import { sesion, conAviso, olvidarError, avisarTamano } from './firebase.js';
-import { EVENTOS, rutaDeEvento, eventoConIds, errorConCodigo } from './logica/cuenta.js';
-import { evento as eventoEnCaja, cajaEvento } from './pestanas/evento-en-curso.js';   // solo se mira, no se cambia
+import { EVENTOS, rutaDeEvento, eventoConIds, errorConCodigo, sonIguales } from './logica/cuenta.js';
+import { evento as eventoEnCaja, cajaEvento, ventas, noAtendidos, incidentes } from './pestanas/evento-en-curso.js';   // solo se mira, no se cambia
 
 const CLAVE_EVENTOS = 'tetristruck-eventos';
 
@@ -122,20 +122,30 @@ export async function leerEvento(id) {
   if (!rapida) return entregar(leerDelNavegador().find((evento) => evento.id === id) ?? null, null);
 
   // Mientras se atiende no se espera a internet: cada venta lee el evento antes de guardarlo.
+  // En la pantalla de Cierre sí se pregunta (4 segundos como máximo): otro celular pudo cerrarlo recién.
   const conocido = rapida.leerConocido(rutaDeEvento(id));
-  if (conocido && (conocido.estado === 'en-curso' || loAtiendeEstaPagina(id))) {
+  const porCerrar = loAtiendeEstaPagina(id) && location.hash === '#cierre' && !haySinGuardar(id);
+  if (conocido && !porCerrar && (conocido.estado === 'en-curso' || loAtiendeEstaPagina(id))) {
     return entregar(paraSeguirVendiendo(conocido), rapida);
   }
   const cuenta = await conAviso(() => sesion());
   if (!cuenta) throw errorConCodigo('sesion-cambiada');
-  return entregar(await conAviso(() => cuenta.leer(rutaDeEvento(id))), cuenta);
+  const leido = await conAviso(() => cuenta.leer(rutaDeEvento(id)));
+  return entregar(leido && paraSeguirVendiendo(leido), cuenta);
 }
 
-// Si otro celular cerró el evento y aquí se sigue atendiendo, Caja dejaría de guardar sin decir nada
+// ¿Caja tiene en memoria algo que todavía no guarda? (ej.: la venta que se está cobrando)
+function haySinGuardar(id) {
+  const base = eventoConIds(memoriaDeCaja(id)?.base ?? {});
+  return !sonIguales(ventas, base.ventas ?? [])
+    || !sonIguales(noAtendidos, base.enCurso?.noAtendidos ?? []) || !sonIguales(incidentes, base.enCurso?.incidentes ?? []);
+}
+
+// Si otro celular cerró el evento y aquí hay una venta sin guardar, Caja la perdería sin decir nada
 // (guardarAvance no toca un evento cerrado). Se le entrega como "en curso" para no perder esas ventas:
 // en la cuenta sigue cerrado (combinarEvento) y sale el aviso de ventas después del cierre.
 function paraSeguirVendiendo(evento) {
-  const cerradoEnOtro = evento.estado === 'cerrado' && loAtiendeEstaPagina(evento.id) && !cajaEvento.cerrado;
+  const cerradoEnOtro = evento.estado === 'cerrado' && loAtiendeEstaPagina(evento.id) && !cajaEvento.cerrado && haySinGuardar(evento.id);
   return cerradoEnOtro ? { ...evento, estado: 'en-curso' } : evento;
 }
 
