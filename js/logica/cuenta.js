@@ -140,6 +140,13 @@ export function combinarBodega(base, mio, suyo) {
   return resultado;
 }
 
+// Suma a la bodega una lista de insumos: [{ insumoId, cantidad }].
+export function sumarABodega(bodega, lista) {
+  const resultado = { ...bodega };
+  for (const { insumoId, cantidad } of lista) resultado[insumoId] = (resultado[insumoId] ?? 0) + cantidad;
+  return resultado;
+}
+
 // Menú: si uno borró un insumo y el otro lo acaba de usar en una receta, el insumo se queda.
 export function combinarMenu(base, mio, suyo) {
   const menu = combinar(base, mio, suyo);
@@ -241,6 +248,10 @@ export function combinarEvento(base, mio, suyoComoEsta) {
   const cierre = combinarCierre(base, mio, suyo, enCurso);
   if (cierre) evento.cierre = cierre;
   else if (enCurso) evento.enCurso = enCurso;
+
+  // "sobranteDevuelto" solo lo pone la cuenta, junto con la suma a la bodega: ninguna pantalla lo cambia.
+  if (suyo.sobranteDevuelto) evento.sobranteDevuelto = true;
+  else delete evento.sobranteDevuelto;
   return evento;
 }
 
@@ -398,6 +409,8 @@ export function crearEspera({ limite, pausa }) {
 //   leer devuelve null si se leyó con internet y no existe, y undefined si nunca se leyó.
 // - nube.transaccion(ruta, funcion): vuelve a leer, llama a funcion(documento o null) y guarda lo que
 //   devuelve (null = no guardar nada).
+// - nube.transaccionDoble(ruta1, ruta2, funcion): igual, con dos documentos a la vez. "funcion" recibe los
+//   dos y devuelve [nuevo1, nuevo2] (o null). Se guardan los dos o ninguno.
 // - pendientes.leer() y pendientes.escribir(lista): los cambios que faltan por subir.
 // - enLinea(): ¿hay internet?   alCambiar({ pendientes, error }): avisa cómo va la subida.
 // - nube.leerLista(coleccion) → Map de ruta → documento, con todos los de esa lista (los eventos).
@@ -413,6 +426,10 @@ export function crearEspera({ limite, pausa }) {
 // En los eventos, los cambios seguidos que todavía no se intentan subir se agrupan en uno (muchas ventas
 // sin señal). Uno que ya partió ("enviado") no se toca más: la cuenta pudo recibirlo aunque no
 // respondiera, y con el mismo id no volvería a aplicarse.
+//
+// El sobrante de un evento vuelve a la bodega UNA vez, aunque lo cierren dos celulares. Es un cambio de la
+// bodega con "devolucion" (la ruta del evento). Al subirlo, en la misma transacción se mira el evento: si ya
+// tiene "sobranteDevuelto" no se suma nada; si no, se suma lo del cierre que quedó guardado y se marca.
 export function crearSincronizador({
   nube, pendientes, copias = SIN_COPIAS, enLinea, alCambiar = () => {}, alVer = () => {}, alFaltar = () => {}, limitar = (promesa) => promesa,
   limiteSubida = 30000, limiteDirecto = 20000, avisarA = 4000,
@@ -442,8 +459,19 @@ export function crearSincronizador({
     return juntar(cambio.base, cambio.mio, enNube.get(cambio.ruta)?.contenido ?? {});
   }
 
+  // Lo que un cambio de devolución suma a la bodega. "evento" es su documento en la cuenta, o null.
+  function loQueVuelve(cambio, evento) {
+    if (evento?.contenido.sobranteDevuelto) return [];
+    return evento?.contenido.cierre?.vuelveABodega ?? cambio.lista;
+  }
+
+  function avanzarDevolucion(cambio, actual, evento) {
+    return { contenido: sumarABodega(actual?.contenido ?? cambio.partida, loQueVuelve(cambio, evento)), eliminado: false };
+  }
+
   // Lo mismo, pero también con eventos eliminados. "actual" y el resultado son { contenido, eliminado } o null.
   function avanzar(cambio, actual, documento) {
+    if (cambio.devolucion) return avanzarDevolucion(cambio, actual, seConoce(cambio.devolucion) ? enNube.get(cambio.devolucion) : null);
     if (cambio.eliminar) {
       return actual && { contenido: actual.contenido, eliminado: actual.eliminado || !seUsoDespues(cambio.visto, actual.contenido) };
     }
@@ -612,19 +640,20 @@ export function crearSincronizador({
     const despues = avanzar(cambio, antes, documento);
     if (tamanoDocumento(despues.contenido) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
 
-    let otros = lista;
+    let nueva = [...lista, cambio];
     const ultimo = lista.filter((c) => c.ruta === ruta).at(-1);
     if (ultimo && ultimo.enviado === false && !ultimo.eliminar && !antes?.eliminado) {
       // Se agrupa: queda un solo cambio, desde como estaba antes del pendiente hasta como quedó ahora.
+      // Conserva su lugar en la fila: el cierre tiene que subir antes que la devolución del sobrante.
       const sinUltimo = lista.filter((c) => c !== ultimo);
       const partida = estadoLocal(ruta, sinUltimo);
       if (!partida?.eliminado) {
-        otros = sinUltimo;
         const contenido = copiar(despues.contenido);
         cambio = { id: ultimo.id, ruta, enviado: false, ...(partida ? soloCambios(eventoConIds(partida.contenido), contenido) : { completo: contenido }) };
+        nueva = estaVacio(cambio) ? sinUltimo : lista.map((c) => (c === ultimo ? cambio : c));
       }
     }
-    anotar(estaVacio(cambio) ? otros : [...otros, cambio]);
+    anotar(nueva);
     return copiar(despues.contenido);
   }
 
@@ -634,6 +663,15 @@ export function crearSincronizador({
     pendientes.escribir(lista);
     subir();
     if (lenta) avisarEstado(errorConCodigo('sin-respuesta'));
+  }
+
+  // Anota que el sobrante de un evento vuelve a la bodega. No hace nada si ya se anotó o ya se devolvió.
+  // "partida": con qué parte la bodega si la cuenta todavía no la tiene.
+  function devolver(rutaEvento, sobrante, partida) {
+    const lista = pendientes.leer();
+    if (lista.some((c) => c.devolucion === rutaEvento)) return;
+    if (seConoce(rutaEvento) && enNube.get(rutaEvento)?.contenido.sobranteDevuelto) return;
+    anotar([...lista, { id: idNuevo(), ruta: RUTAS.bodega, devolucion: rutaEvento, lista: copiar(sobrante), partida }]);
   }
 
   // Elimina un evento. Al subir se revisa de nuevo: si otro celular ya lo usó, no se elimina.
@@ -674,6 +712,11 @@ export function crearSincronizador({
   // después, no se aplica dos veces: su id ya está en "cambios".
   async function subirUno(cambio) {
     try {
+      if (cambio.devolucion) {
+        await subirDevolucion(cambio);
+        pendientes.escribir(pendientes.leer().filter((c) => c.id !== cambio.id));
+        return null;
+      }
       // Se anota antes de partir, para que ya no se le agrupen más ventas aunque se cierre la app.
       if (cambio.enviado === false) {
         pendientes.escribir(pendientes.leer().map((c) => (c.id === cambio.id ? { ...c, enviado: true } : c)));
@@ -699,6 +742,23 @@ export function crearSincronizador({
     }
   }
 
+  async function subirDevolucion(cambio) {
+    let bodegaFinal;
+    let eventoFinal;
+    await conLimite(nube.transaccionDoble(cambio.ruta, cambio.devolucion, (bodega, evento) => {
+      [bodegaFinal, eventoFinal] = [bodega, evento];
+      if (evento?.contenido.sobranteDevuelto || bodega?.cambios.includes(cambio.id)) return null;
+      bodegaFinal = {
+        contenido: avanzarDevolucion(cambio, bodega, evento).contenido,
+        cambios: [...(bodega?.cambios ?? []), cambio.id].slice(-CAMBIOS_RECORDADOS),
+      };
+      if (evento) eventoFinal = { ...evento, contenido: { ...evento.contenido, sobranteDevuelto: true } };
+      return [bodegaFinal, eventoFinal];
+    }), limiteSubida);
+    recordar(cambio.ruta, bodegaFinal);
+    recordar(cambio.devolucion, eventoFinal);
+  }
+
   // Crea el documento solo si no existe (subir los datos del navegador). Devuelve si lo creó.
   // Va directo, sin pendientes: necesita internet.
   async function crearSiFalta(ruta, valor) {
@@ -716,7 +776,7 @@ export function crearSincronizador({
   }
 
   return {
-    leer, leerLista, guardar, eliminar, subir, crearSiFalta, rutasConocidas,
+    leer, leerLista, guardar, eliminar, devolver, subir, crearSiFalta, rutasConocidas,
     // Lo último conocido, sin volver a preguntar a la cuenta: null si no existe, undefined si no se sabe.
     leerConocido: (ruta) => (sabeDe(ruta) ? conPendientes(ruta) : undefined),
     cuantosPendientes: () => pendientes.leer().length,

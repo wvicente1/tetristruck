@@ -93,6 +93,7 @@ function nuevoCelular(letra) {
       celular.datos = await importar('./datos.js');
       celular.eventos = await importar('./eventos-datos.js');
       celular.caja = await importar('./pestanas/evento-guardado.js');
+      celular.stock = await importar('./logica/stock.js');
       celular.memoria = await importar('./pestanas/evento-en-curso.js');
       return celular;
     },
@@ -762,6 +763,208 @@ test('compras: el mismo insumo dos veces (al rehacer la carga) no borra lo que m
   await A.subir();
   await B.subir();
   assert.deepEqual(verCompras(), ['papas 5000 ✓', 'papas 2000 ✓', 'pan 20 ✓']);
+});
+
+// ---------- El sobrante vuelve a la bodega una sola vez ----------
+// La bodega parte con 10 panes. A cuenta 27 de sobra y B cuenta 25: vale el del cierre que quedó guardado.
+
+const bodegaEnNube = () => nube.get(`negocios/${UID}/datos/bodega`);
+const panes = (cantidad) => [{ insumoId: 'pan', cantidad }];
+
+// Lo mismo que el botón "Cerrar evento". Aquí el segundo celular también devuelve: es el peor caso.
+async function cerrarYDevolver(celular, sobra) {
+  const { ventas, cajaEvento, evento } = celular.memoria;
+  const cierre = { totalVendido: ventas.length * 2500, vuelveABodega: panes(sobra), noAtendidos: [], agotamientos: {}, incidentes: [] };
+  await celular.caja.guardarCierre(cierre);
+  Object.assign(cajaEvento, { cerrado: true, cierre });
+  await celular.stock.devolverSobrante(evento.id, panes(sobra));
+}
+
+const CASOS_DE_CIERRE = {
+  '1: A cierra y después B, con señal': async () => { await cerrarYDevolver(A, 27); await A.subir(); await cerrarYDevolver(B, 25); return 27; },
+  '2: los dos a la vez': async () => { await Promise.all([cerrarYDevolver(A, 27), cerrarYDevolver(B, 25)]); },
+  '3a: A sin señal, B con señal; A se conecta después': async () => {
+    A.red = 'sin';
+    await cerrarYDevolver(A, 27);
+    await cerrarYDevolver(B, 25);
+    await B.subir();
+    return 25;
+  },
+  '3b: A con señal; B cierra después, sin señal': async () => {
+    await cerrarYDevolver(A, 27);
+    await A.subir();
+    B.red = 'sin';
+    await cerrarYDevolver(B, 25);
+    return 27;
+  },
+  '3c: los dos sin señal; B se conecta primero': async () => {
+    A.red = B.red = 'sin';
+    await cerrarYDevolver(A, 27);
+    await cerrarYDevolver(B, 25);
+    await B.subir();
+    return 25;
+  },
+  '3d: queda el cierre de A, pero la devolución de B sube primero': async () => {
+    await A.caja.guardarCierre({ totalVendido: 10000, vuelveABodega: panes(27), noAtendidos: [], agotamientos: {}, incidentes: [] });
+    await A.subir();
+    A.red = 'sin';
+    await A.stock.devolverSobrante('feria', panes(27));
+    await cerrarYDevolver(B, 25);
+    await B.subir();
+    assert.equal(bodegaEnNube().contenido.pan, 37);
+    return 27;
+  },
+};
+for (const [nombre, cerrarLosDos] of Object.entries(CASOS_DE_CIERRE)) {
+  test(`sobrante, caso ${nombre}`, opciones, async (t) => {
+    nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+    await cajaYCocina();
+    const esperado = await cerrarLosDos();
+    await A.subir();
+    await B.subir();
+    const guardado = enNube().contenido.cierre.vuelveABodega[0].cantidad;
+    t.diagnostic(`caso ${nombre}: quedó el cierre con ${guardado}, bodega 10 -> ${bodegaEnNube().contenido.pan}`);
+    if (esperado) assert.equal(guardado, esperado);
+    assert.deepEqual(bodegaEnNube().contenido, { pan: 10 + guardado });   // y ninguna marca entre los insumos
+    assert.equal(enNube().contenido.sobranteDevuelto, true);
+    for (const celular of [A, B]) assert.deepEqual(await celular.stock.leerBodega(), { pan: 10 + guardado });
+  });
+}
+
+test('sobrante: compras mientras tanto en los dos celulares, con y sin señal', opciones, async (t) => {
+  nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+  await cajaYCocina();
+  await B.stock.leerBodega();
+  B.red = 'sin';
+  await B.stock.agregarStock('pan', 20);
+  await cerrarYDevolver(B, 25);
+  await B.stock.agregarStock('queso', 5);
+  assert.equal((await B.stock.leerBodega()).pan, 55);        // sin señal ya se ve en ese celular
+  await A.stock.agregarStock('pan', 100);
+  await cerrarYDevolver(A, 27);
+  await A.stock.agregarStock('pan', -3);
+  await A.subir();
+  await B.subir();
+  t.diagnostic(`compras: 10 + 20 + 100 - 3 + 27 de sobra = ${bodegaEnNube().contenido.pan}`);
+  assert.deepEqual(bodegaEnNube().contenido, { pan: 154, queso: 5 });
+});
+
+test('sobrante: dos eventos distintos cerrados el mismo día, cada uno devuelve lo suyo', opciones, async (t) => {
+  nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+  nube.set(`negocios/${UID}/eventos/noche`, { contenido: { ...structuredClone(feria), id: 'noche', horaInicio: '21:00', horaFin: '23:00' }, cambios: [] });
+  await A.abrir();
+  await B.abrir();
+  await iniciarEvento(A, 'feria');
+  await iniciarEvento(B, 'noche');
+  await vender(A, 'a');
+  await vender(B, 'b');
+  B.red = 'sin';
+  await cerrarYDevolver(A, 27);
+  await cerrarYDevolver(B, 4);
+  await A.subir();
+  await B.subir();
+  t.diagnostic(`dos eventos: 10 + 27 + 4 = ${bodegaEnNube().contenido.pan}`);
+  assert.equal(bodegaEnNube().contenido.pan, 41);
+});
+
+test('sobrante: reintentar, recargar o repetir la subida no suma de nuevo', opciones, async (t) => {
+  nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+  await cajaYCocina();
+  // La cuenta recibe la devolución, pero la respuesta se pierde; además se cierra la app.
+  await A.caja.guardarCierre({ totalVendido: 10000, vuelveABodega: panes(27), noAtendidos: [], agotamientos: {}, incidentes: [] });
+  await A.subir();
+  A.red = 'llega';
+  await A.stock.devolverSobrante('feria', panes(27));
+  await A.stock.devolverSobrante('feria', panes(27));
+  await dormir(200);
+  assert.equal(bodegaEnNube().contenido.pan, 37);
+  assert.equal(A.pendientes().length, 1);
+  A.red = 'sin';
+  await A.abrir();
+  await A.stock.devolverSobrante('feria', panes(27));
+  await A.subir();
+  await A.stock.devolverSobrante('feria', panes(27));
+  await A.subir();
+  await A.abrir();
+  await A.stock.devolverSobrante('feria', panes(27));
+  await A.subir();
+  t.diagnostic(`repetido 5 veces y recargado 2: bodega 10 -> ${bodegaEnNube().contenido.pan}`);
+  assert.deepEqual(bodegaEnNube().contenido, { pan: 37 });
+});
+
+test('sobrante: la marca sigue después de 150 compras y de ventas atrasadas', opciones, async () => {
+  nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+  await cajaYCocina();
+  B.red = 'sin';
+  await vender(B, 'atrasada');
+  await cerrarYDevolver(B, 25);
+  await cerrarYDevolver(A, 27);
+  for (let i = 0; i < 150; i += 1) await A.stock.agregarStock('pan', 1);   // la bodega recuerda solo 100 cambios
+  await A.subir();
+  await B.subir();
+  assert.equal(enNube().contenido.ventas.length, 5);
+  assert.equal(enNube().contenido.sobranteDevuelto, true);
+  assert.deepEqual(bodegaEnNube().contenido, { pan: 187 });
+});
+
+test('sobrante: vender después de cerrar sin señal no cambia el orden de subida', opciones, async () => {
+  nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+  await cajaYCocina();
+  A.red = 'sin';
+  await cerrarYDevolver(A, 27);
+  await A.datos.guardarEvento({ ...await A.datos.leerEvento('feria'), lugar: 'Otra plaza' });   // se agrupa con el cierre
+  assert.deepEqual(A.pendientes().map((c) => Boolean(c.devolucion)), [false, true]);
+  await cerrarYDevolver(B, 25);
+  await B.subir();
+  await A.subir();
+  assert.deepEqual(bodegaEnNube().contenido, { pan: 35 });
+});
+
+test('sobrante: si no cabe en el navegador falla, y se puede intentar de nuevo', opciones, async () => {
+  nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+  await cajaYCocina();
+  A.espacio = 0;
+  await assert.rejects(A.stock.devolverSobrante('feria', panes(27)), { name: 'QuotaExceededError' });
+  A.espacio = Infinity;
+  await A.stock.devolverSobrante('feria', panes(27));
+  await A.subir();
+  assert.equal(bodegaEnNube().contenido.pan, 37);
+});
+
+test('sobrante sin sesión, y con sesión pero con el evento solo en este navegador', opciones, async () => {
+  const enNavegador = () => JSON.parse(A.guardado.get('tetristruck-bodega-prueba'));
+  A.auth.currentUser = null;
+  A.guardado.delete('tetristruck-cuenta');
+  A.guardado.set('tetristruck-bodega-prueba', JSON.stringify({ pan: 10 }));
+  const local = { ...feria, id: 'local', estado: 'cerrado', ventas: [], cierre: { vuelveABodega: panes(27) } };
+  A.guardado.set('tetristruck-eventos', JSON.stringify([local, { ...local, id: 'otro' }]));
+  await A.abrir();
+  await Promise.all([1, 2].map(() => A.stock.devolverSobrante('local', panes(27))));
+  await A.abrir();
+  await A.stock.devolverSobrante('local', panes(27));
+  assert.deepEqual(enNavegador(), { pan: 37 });
+  // Sin espacio no queda marcado: se puede intentar de nuevo.
+  A.espacio = 0;
+  await assert.rejects(A.stock.devolverSobrante('otro', panes(3)));
+  A.espacio = Infinity;
+  await A.stock.devolverSobrante('otro', panes(3));
+  assert.deepEqual(enNavegador(), { pan: 40 });
+
+  // Con sesión y datos.js todavía sin conectar: el evento está en el navegador y la bodega en la cuenta.
+  nube.set(`negocios/${UID}/datos/bodega`, { contenido: { pan: 10 }, cambios: [] });
+  B.guardado.set('tetristruck-eventos', JSON.stringify([local]));
+  await B.abrir();
+  await B.stock.devolverSobrante('local', panes(27));
+  await B.abrir();
+  await B.stock.devolverSobrante('local', panes(27));
+  await B.subir();
+  assert.deepEqual(bodegaEnNube().contenido, { pan: 37 });
+  // Al subir ese evento desde Ajustes, la marca va con él.
+  await B.eventos.subirEventosDelNavegador();
+  assert.equal(enNube('local').contenido.sobranteDevuelto, true);
+  await B.stock.devolverSobrante('local', panes(27));
+  await B.subir();
+  assert.deepEqual(bodegaEnNube().contenido, { pan: 37 });
 });
 
 // ---------- Cuenta: subir, salir, cambiar de sesión ----------
