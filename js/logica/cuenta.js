@@ -103,14 +103,26 @@ function combinarObjetos(base, mio, suyo) {
   return resultado;
 }
 
+// En las compras un insumo puede estar dos veces (lo ya comprado y lo que falta, al rehacer la carga):
+// se reconocen como "papas 1" y "papas 2", por su orden en la lista.
+const esListaDeInsumos = (lista) => lista.every((elemento) => typeof elemento?.insumoId === 'string');
+
+function conTurno(lista) {
+  const veces = {};
+  return lista.map((elemento) => {
+    veces[elemento.insumoId] = (veces[elemento.insumoId] ?? 0) + 1;
+    return [`${elemento.insumoId} ${veces[elemento.insumoId]}`, elemento];
+  });
+}
+
 function combinarListas(base, mio, suyo) {
   if ([base, mio, suyo].every(esListaDeTextos)) {
     const queda = suyo.filter((texto) => mio.includes(texto) || !base.includes(texto));
     return [...queda, ...mio.filter((texto) => !suyo.includes(texto) && !base.includes(texto))];
   }
   const clave = claveDeListas(base, mio, suyo);
-  if (!clave) return mio;
-  const porClave = (lista) => new Map(lista.map((elemento) => [elemento[clave], elemento]));
+  if (!clave && ![base, mio, suyo].every(esListaDeInsumos)) return mio;
+  const porClave = (lista) => new Map(clave ? lista.map((elemento) => [elemento[clave], elemento]) : conTurno(lista));
   const [enBase, enMio, enSuyo] = [base, mio, suyo].map(porClave);
   return [...new Set([...enSuyo.keys(), ...enMio.keys()])]
     .map((id) => combinar(enBase.get(id), enMio.get(id), enSuyo.get(id)))

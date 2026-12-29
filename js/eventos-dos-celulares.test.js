@@ -595,6 +595,143 @@ test('el cierre junta lo que Cocina anotó en otro celular', opciones, async () 
   assert.equal(enNube().contenido.cierre.incidentes.length, 1);
 });
 
+// ---------- Junto con Caja, Cierre y Calendario ----------
+
+test('Inicio lee los eventos justo mientras Caja recupera el suyo: el "listo" no se borra', opciones, async () => {
+  await cajaYCocina();
+  await A.abrir();
+  // El Menú demora: Caja ya leyó el evento, pero todavía no termina de abrirlo.
+  let abrirMenu;
+  const menuListo = new Promise((seguir) => { abrirMenu = seguir; });
+  A.foto = async (ruta) => { if (ruta.endsWith('datos/menu')) await menuListo; return foto(ruta); };
+  const recuperando = A.caja.recuperarEvento();
+  await dormir(200);
+  await marcarListo(B, 1);
+  await B.subir();
+  await A.datos.leerEventos();   // Inicio, revisando las cargas: esta lectura sí trae el "listo"
+  abrirMenu();
+  assert.equal(await recuperando, true);
+  A.foto = foto;
+  assert.equal(A.memoria.ventas[0].listo, null);   // Caja no lo vio
+  await vender(A, 'caja5');
+  await A.subir();
+  assert.deepEqual(verNube(), ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4', '#5 caja5']);
+});
+
+test('"No vino" en Caja y "listo" en Cocina: se guardan los dos, y la comida no vuelve al camión', opciones, async () => {
+  await A.abrir();
+  await A.datos.guardarEvento({ ...await A.datos.leerEvento('feria'), stockInicial: { vienesa: 10 }, cargaConfirmadaEn: 'x' });
+  await iniciarEvento(A);
+  const porPagar = { canal: 'whatsapp', pagado: false, medioPago: null };
+  await vender(A, 'Ana', porPagar);
+  await vender(A, 'Beto', porPagar);
+  await A.subir();
+  await B.abrir();
+  await B.caja.recuperarEvento();
+  await marcarListo(B, 1);
+  await B.subir();
+  for (const venta of A.memoria.ventas) venta.anulada = true;   // ninguno de los dos vino
+  await A.caja.guardarAvance();
+  await A.subir();
+  const [ana, beto] = enNube().contenido.ventas;
+  assert.deepEqual([ana, beto].map(A.memoria.volvioAlCamion), [false, true]);
+  // Al abrir de nuevo, el camión descuenta solo lo de Ana, que ya estaba cocinado.
+  await A.abrir();
+  await A.caja.recuperarEvento();
+  assert.equal(A.memoria.stock.vienesa.cantidad, 9);
+});
+
+test('cierre.porProducto llega completo, y una venta atrasada o un segundo cierre no lo cambian', opciones, async () => {
+  const { resultadoPorProducto } = await import('./logica/mermas.js');
+  const { registroDesdeEvento } = await import('./logica/historial.js');
+  const { gananciaPorProducto } = await import('./logica/reportes.js');
+  await cajaYCocina();
+  const cerrarConProductos = async (celular) => {
+    const { ventas, productos, insumos } = celular.memoria;
+    const porProducto = resultadoPorProducto(ventas, productos, insumos);
+    await celular.caja.guardarCierre({ totalVendido: ventas.length * 2500, mermas: [], noAtendidos: [], agotamientos: {}, incidentes: [], porProducto });
+    return porProducto;
+  };
+  B.red = 'sin';
+  await vender(B, 'atrasada');
+  const esperado = await cerrarConProductos(A);
+  assert.equal(esperado[0].unidades, 4);
+  await A.subir();
+  await cerrarConProductos(B);   // el otro celular también lo cierra, con 5 ventas
+  await B.subir();
+  const final = enNube().contenido;
+  assert.equal(final.ventas.length, 5);
+  assert.deepEqual(final.cierre.porProducto, esperado);
+  assert.equal(final.cierre.porProducto[0].vendido, final.cierre.totalVendido);
+  const [leido] = await A.datos.leerEventos();
+  assert.equal(gananciaPorProducto([registroDesdeEvento(leido)])[0].ganancia, esperado[0].ganancia);
+});
+
+test('lo reservado de la bodega se ve desde otro celular, y se libera al cargar el camión o eliminar', opciones, async () => {
+  const { reservado, porQueRevisarCarga } = await import('./logica/reservas.js');
+  const { conCargaConfirmada, sinCargaConfirmada } = await import('./logica/inventario.js');
+  const HOY = '2027-01-01';
+  const elegir = (cantidad) => ({ carga: { productos: [{ productoId: 'completo-italiano', sugerido: 5, elegido: 5 }], sugerida: [], elegida: [{ insumoId: 'papas', cantidad }] }, compras: [] });
+  const enBodega = async (celular) => reservado(await celular.datos.leerEventos(), HOY).papas ?? 0;
+  await A.abrir();
+  await B.abrir();
+  await A.datos.guardarEvento({ ...await A.datos.leerEvento('feria'), ...elegir(5000) });
+  const { id: ignorado, ...datos } = feria;
+  const domingo = await A.datos.guardarEvento({ ...datos, fecha: '2027-01-10', ...elegir(3000) });
+  await A.subir();
+  assert.equal(await enBodega(B), 8000);
+  // Con 5 kg en bodega alcanza para el sábado; avisa el domingo.
+  const eventos = await B.datos.leerEventos();
+  const revisar = eventos.map((evento) => porQueRevisarCarga(evento, { eventos, bodega: { papas: 5000 }, idsDelMenu: new Set(['completo-italiano']), hoy: HOY }));
+  assert.deepEqual(revisar, ['', 'no-alcanza']);
+  await A.datos.leerEventos();
+  // Inventario carga el camión del sábado sin señal: en ese celular se libera al tiro, en el otro al subir.
+  A.red = 'sin';
+  await A.datos.guardarEvento(conCargaConfirmada(await A.datos.leerEvento('feria'), { papas: 5000 }));
+  assert.deepEqual([await enBodega(A), await enBodega(B)], [3000, 8000]);
+  await A.subir();
+  assert.equal(await enBodega(B), 3000);
+  await B.datos.guardarEvento(sinCargaConfirmada(await B.datos.leerEvento('feria')));
+  await B.subir();
+  assert.equal(await enBodega(A), 8000);
+  await B.datos.eliminarEvento(domingo.id);
+  await B.subir();
+  assert.equal(await enBodega(A), 5000);
+  assert.equal([...nube.values()].some(({ contenido }) => 'lectura' in contenido), false);   // el número no se guarda
+});
+
+test('compras: el mismo insumo dos veces (al rehacer la carga) no borra lo que marcó otro celular', opciones, async () => {
+  const { marcarComprado, actualizarCompras } = await import('./logica/compras.js');
+  const compra = (insumoId, cantidad) => ({ insumoId, unidadesDeCompra: 1, cantidad, costoEstimado: 1000, comprado: false, precio: null, fecha: null });
+  const verCompras = () => enNube().contenido.compras.map((c) => `${c.insumoId} ${c.cantidad}${c.comprado ? ' ✓' : ''}`);
+  await A.abrir();
+  await B.abrir();
+  const cambiar = async (celular, funcion) => {
+    const evento = await celular.datos.leerEvento('feria');
+    await celular.datos.guardarEvento({ ...evento, compras: funcion(evento.compras) });
+  };
+  await cambiar(A, () => marcarComprado([compra('papas', 5000), compra('pan', 20)], 0, 9000, 'x'));
+  await A.subir();
+  await B.datos.leerEvento('feria');
+  // A rehace la carga (faltan más papas) mientras B, sin señal, compra el pan.
+  B.red = 'sin';
+  await cambiar(B, (compras) => marcarComprado(compras, 1, 3000, 'x'));
+  await cambiar(A, (compras) => actualizarCompras(compras, [compra('papas', 2000), compra('pan', 20)]));
+  await A.subir();
+  await B.subir();
+  assert.deepEqual(verCompras(), ['papas 5000 ✓', 'papas 2000', 'pan 20 ✓']);
+  // Ahora con la lista repetida en los dos: cada uno compra una cosa.
+  await cambiar(A, (compras) => compras.map((c) => (c.insumoId === 'pan' ? compra('pan', 20) : c)));
+  await A.subir();
+  await B.datos.leerEvento('feria');
+  B.red = 'sin';
+  await cambiar(B, (compras) => marcarComprado(compras, 1, 4000, 'x'));
+  await cambiar(A, (compras) => marcarComprado(compras, 2, 3000, 'x'));
+  await A.subir();
+  await B.subir();
+  assert.deepEqual(verCompras(), ['papas 5000 ✓', 'papas 2000 ✓', 'pan 20 ✓']);
+});
+
 // ---------- Cuenta: subir, salir, cambiar de sesión ----------
 
 test('subir los eventos del navegador: solo los que faltan, sin duplicar ni revivir eliminados', opciones, async () => {

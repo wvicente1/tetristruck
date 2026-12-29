@@ -56,8 +56,31 @@ const esObjeto = (valor) => valor !== null && typeof valor === 'object';
 const lecturas = new WeakMap();
 let ultimaLectura = null;
 
-// Lo que tiene en memoria Caja (o Cocina o Cierre) de cada evento: id → { origen, base }.
+// Lo que tiene en memoria Caja (o Cocina o Cierre) de cada evento: id → { origen, base, guardada }.
 const enMemoria = new Map();
+
+// Caja se queda con una copia nueva del evento, así que lecturas no la reconoce. Por eso cada evento de
+// la cuenta se entrega con el número de su lectura en el campo "lectura", que nunca se guarda. Sin él,
+// si Inicio leía los eventos mientras Caja abría el suyo, se comparaba con la lectura equivocada.
+const LECTURAS_RECORDADAS = 100;
+const porNumero = new Map();
+
+function numerar(evento, lectura) {
+  porNumero.set(lectura.orden, lectura);
+  if (porNumero.size > LECTURAS_RECORDADAS) porNumero.delete(porNumero.keys().next().value);
+  evento.lectura = lectura.orden;
+}
+
+function sinNumero({ lectura, ...evento }) {
+  return evento;
+}
+
+// Con qué se compara lo que guarda Caja: lo último que guardó o, si es la primera vez, la lectura que tomó.
+function memoriaDeCaja(id) {
+  const ultima = enMemoria.get(id);
+  if (ultima?.guardada || eventoEnCaja.id !== id) return ultima;
+  return porNumero.get(eventoEnCaja.lectura) ?? ultima;
+}
 
 function loAtiendeEstaPagina(id) {
   return cajaEvento.iniciado && eventoEnCaja.id === id;
@@ -65,10 +88,12 @@ function loAtiendeEstaPagina(id) {
 
 function entregar(evento, origen) {
   if (!evento) return evento;
+  delete evento.lectura;
   ultimaLectura = { origen, base: origen && structuredClone(evento), orden: (ultimaLectura?.orden ?? 0) + 1 };
   for (const parte of [evento, ...Object.values(evento)]) if (esObjeto(parte)) lecturas.set(parte, ultimaLectura);
   // Mientras no se atiende, la próxima lectura es la que Caja va a tomar. Después ya no se cambia.
   if (!loAtiendeEstaPagina(evento.id)) enMemoria.set(evento.id, ultimaLectura);
+  if (origen && evento.estado !== 'cerrado') numerar(evento, ultimaLectura);
   return evento;
 }
 
@@ -118,11 +143,11 @@ function paraSeguirVendiendo(evento) {
 // Devuelve el evento guardado (con su id). Con sesión no espera la subida.
 export async function guardarEvento(evento) {
   olvidarError();
-  const guardado = { ...evento, id: evento.id ?? crearId('evento') };
+  const guardado = { ...sinNumero(evento), id: evento.id ?? crearId('evento') };
   const cuenta = await conAviso(() => sesion({ rapida: true }));
   const lectura = lecturaDe(evento) ?? (evento.id ? undefined : ultimaLectura);
   // Las ventas de Caja no salen de una lectura: son la lista que tiene en memoria.
-  const memoria = esObjeto(evento.ventas) && !lecturas.has(evento.ventas) ? enMemoria.get(guardado.id) : undefined;
+  const memoria = esObjeto(evento.ventas) && !lecturas.has(evento.ventas) ? memoriaDeCaja(guardado.id) : undefined;
   for (const visto of [lectura, memoria]) {
     // Se leyó de un lado y se guardaría en otro (alguien entró o salió de la cuenta).
     if (visto && visto.origen !== cuenta) await conAviso(() => { throw errorConCodigo('sesion-cambiada'); });
@@ -138,7 +163,7 @@ export async function guardarEvento(evento) {
     if (memoria) Object.assign(base, { ventas: memoria.base.ventas, enCurso: memoria.base.enCurso });
     const mio = structuredClone(eventoConIds(guardado));
     const resultado = await cuenta.guardar(ruta, mio, eventoConIds(base), { recienCreado });
-    if (memoria) enMemoria.set(guardado.id, { origen: cuenta, base: mio });
+    if (memoria) enMemoria.set(guardado.id, { origen: cuenta, base: mio, guardada: true });
     avisarTamano(resultado);
     return entregar(resultado, cuenta);
   });
