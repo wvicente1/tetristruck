@@ -16,7 +16,7 @@ import { dibujarHielera, jugar, ESTILOS_DECORACION } from './caja-decoracion.js'
 import { productosSinCobrar } from './caja.js';
 import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
 import { guardarCierre, recuperarEvento, actualizarCarga } from './evento-guardado.js';
-import { agregarStock } from '../logica/stock.js';
+import { devolverSobrante } from '../logica/stock.js';
 import { limpiarEntero } from './calendario-ayudantes.js';
 import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
@@ -181,6 +181,11 @@ let cerrando = false;  // evita cerrar dos veces si se toca el botón dos veces 
 
 async function cerrarEvento() {
   if (cerrando || cajaEvento.cerrado) return;
+  if (firmaActual() !== firmaDibujada) {  // llegó un cambio recién: que se alcance a ver antes de cerrar
+    ponerAlDia();
+    alert('Acaban de cambiar las ventas del evento. Revisa los totales y vuelve a cerrar.');
+    return;
+  }
   const contado = efectivoContado();
   if (contado === null) {
     alert('Primero escribe cuánto efectivo contaste en la caja.');
@@ -252,22 +257,23 @@ async function cerrarEvento() {
     console.error('No se pudo guardar el cierre:', error);
     alert('No se pudo guardar el cierre en este celular. El evento sigue abierto: inténtalo de nuevo.');
     mostrarCerrando(false);
-    return;
-  } finally {
     cerrando = false;
+    return;
   }
   Object.assign(cajaEvento, { cerrado: true, cierre: resultado.cierre });
   if (resultado.yaEstabaCerrado) {  // el sobrante ya volvió a la bodega con el otro cierre
+    cerrando = false;
     dibujar();
     alert('Este evento ya se había cerrado en otro celular. Te mostramos ese cierre.');
     return;
   }
   try {
-    for (const { insumoId, cantidad } of vuelveABodega) await agregarStock(insumoId, cantidad);
+    await devolverSobrante(evento.id, vuelveABodega);  // una sola vez por evento, aunque cierren dos celulares
   } catch (error) {
     console.error('No se pudo devolver a bodega:', error);
     alert('El evento se cerró, pero no se pudo actualizar la bodega. Revísala en Inventario.');
   }
+  cerrando = false;
   dibujar();
   celebrarCierre();
 }
@@ -350,7 +356,7 @@ function dibujarResumen(resumen) {
         (${formatoPesos(resumen.totalAnulado)}) por transferencias que no llegaron o clientes que no vinieron. No se suman.</p>`
     : '';
   return `
-    <section class="tarjeta cierre-tarjeta">
+    <section class="tarjeta cierre-tarjeta" data-vivo="resumen">
       ${tituloPaso(1, 'Revisa las ventas')}
       <p class="cierre-grande">${formatoPesos(resumen.totalVendido)}
         <small class="texto-suave">en ${resumen.numeroVentas} ${resumen.numeroVentas === 1 ? 'venta' : 'ventas'}</small></p>
@@ -382,7 +388,7 @@ function filaConteo(insumoId) {
     <li class="cierre-conteo cierre-destino-${elegido}">
       <div class="cierre-conteo-nombre">
         <strong>${escaparHtml(insumo.nombre)}</strong>
-        <small class="texto-suave">Debería quedar ${escaparHtml(formatoCantidad(teorico, insumo.unidad))}${dura}</small>
+        <small class="texto-suave" data-vivo="queda-${insumoId}">Debería quedar ${escaparHtml(formatoCantidad(teorico, insumo.unidad))}${dura}</small>
       </div>
       <label class="cierre-conteo-campo">
         <input type="text" inputmode="decimal" autocomplete="off" value="${escaparHtml(contado)}" data-conteo="${insumoId}"
@@ -438,7 +444,7 @@ function dibujarVuelveSolo() {
   const lista = sobranteSinContar(stock);
   if (lista.length === 0) return '';
   return `
-      <details class="cierre-vuelve-solo">
+      <details class="cierre-vuelve-solo" data-vivo="vuelve-solo">
         <summary>📦 Vuelven solos a bodega, sin contarlos (${lista.length})</summary>
         ${chipsDeInsumos(lista)}
       </details>`;
@@ -448,12 +454,13 @@ function dibujarCuadratura(resumen) {
   return `
     <section class="tarjeta cierre-tarjeta">
       ${tituloPaso(3, 'Cuenta el dinero')}
-      ${ecuacionEfectivo(cajaEvento.sencilloInicial, resumen.totales.efectivo, resumen.efectivoEsperado)}
+      <div data-vivo="efectivo">${ecuacionEfectivo(cajaEvento.sencilloInicial, resumen.totales.efectivo, resumen.efectivoEsperado)}</div>
       <label class="cierre-campo">💵 Efectivo contado
         <input id="cierre-contado" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej: ${resumen.efectivoEsperado}"
           value="${escaparHtml(borradorDelEvento().contado)}">
       </label>
       <p id="cierre-diferencia" class="cierre-diferencia">Cuenta los billetes y monedas de la caja.</p>
+      <p id="cierre-cambio" class="cierre-nota cierre-nota-aviso" role="status" hidden></p>
       <button class="boton cierre-rojo" data-accion="cerrar">■ Cerrar evento</button>
     </section>`;
 }
@@ -570,6 +577,7 @@ function dibujarCierreHecho() {
 }
 
 function dibujar() {
+  firmaDibujada = firmaActual();
   if (!cajaEvento.iniciado) {
     raiz.innerHTML = `
       <section class="tarjeta">
@@ -583,9 +591,67 @@ function dibujar() {
     raiz.innerHTML = dibujarCierreHecho();
     return;
   }
-  const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
-  raiz.innerHTML = dibujarResumen(resumen) + dibujarConteo() + dibujarCuadratura(resumen);
+  raiz.innerHTML = pantallaDeConteo();
   actualizarDiferencia();
+}
+
+function pantallaDeConteo() {
+  const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
+  return dibujarResumen(resumen) + dibujarConteo() + dibujarCuadratura(resumen);
+}
+
+// ---------- Ventas que llegan mientras se está en Cierre (ej.: de otro celular) ----------
+
+let firmaDibujada = '';
+let reloj = null;
+
+// Resumen de lo que cambia los totales. Si no cambió, no hace falta tocar la pantalla.
+function firmaActual() {
+  if (!cajaEvento.iniciado || cajaEvento.cerrado) return [cajaEvento.iniciado, cajaEvento.cierre?.hora].join('|');
+  return [
+    evento.id, cajaEvento.sencilloInicial,
+    ventas.map((v) => [v.id, v.total, v.medioPago, v.pagado, v.verificada, v.anulada].join(' ')).join(','),
+    Object.entries(stock).map(([insumoId, { cantidad }]) => `${insumoId} ${cantidad}`).join(','),
+    Object.entries(stockInicial).join(' '),
+  ].join('|');
+}
+
+function alPasarUnSegundo() {
+  if (location.hash !== '#cierre') {
+    clearInterval(reloj);
+    return;
+  }
+  if (!cerrando && firmaActual() !== firmaDibujada) ponerAlDia();
+}
+
+// Cambia solo los números (lo marcado con data-vivo), sin tocar los campos: así no se cierra el
+// teclado ni se pierde lo que se está escribiendo.
+function ponerAlDia() {
+  const enPantalla = [...raiz.querySelectorAll('[data-vivo]')];
+  if (!cajaEvento.iniciado || cajaEvento.cerrado || enPantalla.length === 0) {
+    dibujar();
+    return;
+  }
+  const nueva = document.createElement('template');
+  nueva.innerHTML = pantallaDeConteo();
+  const nuevas = [...nueva.content.querySelectorAll('[data-vivo]')];
+  const nombres = (partes) => partes.map((parte) => parte.dataset.vivo).join(',');
+  if (nombres(nuevas) !== nombres(enPantalla)) {  // cambió la carga: hay otros insumos que contar
+    dibujar();
+  } else {
+    enPantalla.forEach((parte, i) => { parte.innerHTML = nuevas[i].innerHTML; });
+    for (const campo of raiz.querySelectorAll('[data-conteo]')) {
+      const { conteo: insumoId } = campo.dataset;
+      // Lo que se contó a mano se respeta; lo demás es lo que debería quedar.
+      if (borradorDelEvento().conteo[insumoId]?.texto === undefined) campo.value = escribirCantidad(stock[insumoId].cantidad);
+      actualizarMerma(insumoId);
+    }
+    actualizarDiferencia();
+    firmaDibujada = firmaActual();
+  }
+  const aviso = raiz.querySelector('#cierre-cambio');
+  aviso.hidden = false;
+  aviso.textContent = '🔄 Cambiaron las ventas mientras cerrabas. Los totales ya están al día: revísalos.';
 }
 
 export function mostrar(contenedor) {
@@ -624,7 +690,10 @@ export function mostrar(contenedor) {
     fila.classList.add(`cierre-destino-${destino}`);
   });
   contenedor.appendChild(raiz);
+  firmaDibujada = firmaActual();  // mientras se lee el evento, el reloj no dibuja nada
   abrirCierre();
+  clearInterval(reloj);
+  reloj = setInterval(alPasarUnSegundo, 1000);
 }
 
 // Si la página se recargó a mitad del evento, primero se recupera lo guardado.
