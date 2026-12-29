@@ -135,6 +135,26 @@ test('al cerrar quedan las ventas y el cierre, y el evento no se vuelve a abrir'
   assert.equal(await recuperarEvento(), false);
 });
 
+test('si otro celular ya cerró el evento, vale ese cierre y no se guarda otro', async () => {
+  ventas.push(venta(1));
+  await guardarAvance();
+  const primero = { hora: 'a', totalVendido: 2500 };
+  assert.deepEqual(await guardarCierre(primero), { cierre: primero, yaEstabaCerrado: false });
+  // Este celular todavía lo tenía abierto y también lo cierra.
+  const segundo = { hora: 'b', totalVendido: 9999 };
+  assert.deepEqual(await guardarCierre(segundo), { cierre: primero, yaEstabaCerrado: true });
+  assert.deepEqual((await leerEvento('feria')).cierre, primero);
+});
+
+test('al volver a Caja o Cierre se nota que otro celular ya cerró el evento', async () => {
+  await guardarAvance();
+  const cierre = { hora: 'a', totalVendido: 0 };
+  await guardarEvento({ ...await leerEvento('feria'), estado: 'cerrado', cierre });
+  assert.equal(await actualizarCarga(), true);
+  assert.equal(cajaEvento.cerrado, true);
+  assert.deepEqual(cajaEvento.cierre, cierre);
+});
+
 test('Caja vende solo lo que se cargó', () => {
   const completo = enCurso.buscarProducto('completo-italiano');
   assert.equal(enCurso.unidadesQueAlcanzan(completo), 5);
