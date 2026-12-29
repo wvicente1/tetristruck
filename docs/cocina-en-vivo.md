@@ -1,7 +1,6 @@
 # Plan: Cocina en vivo
 
-> **Propuesta de Simon (28-12-2026), por acordar entre los tres.** Todavía no hay nada programado.
-> Las decisiones pendientes están [al final](#por-decidir).
+> **Plan acordado entre los tres (28-12-2026).** Todavía no hay nada programado.
 
 ## Qué es
 
@@ -27,7 +26,7 @@ Con esto, se vende en un celular y el pedido aparece solo en el otro, y el "list
 2. Matias y Vicente hacen las suyas a la vez.
 3. Los tres prueban con dos celulares de verdad.
 
-**Para adelantar:** cambiar el número o la posición por el `id` (puntos M1 y V1) no depende de Simon. Se puede hacer apenas estemos de acuerdo.
+**Para adelantar:** cambiar el número o la posición por el `id` (puntos M1 y V1) no depende de Simon. Se puede hacer desde ya.
 
 ## Quién hace qué
 
@@ -41,9 +40,9 @@ Cada uno en su rama y con su PR. Para partir, cada uno le puede decir a su Claud
 
 > Lee `docs/cocina-en-vivo.md` y haz la parte de (tu nombre). No toques los archivos de los demás.
 
-## Lo que hay que acordar: cómo se conectan las partes
+## Cómo se conectan las partes
 
-Son dos funciones nuevas de Simon, que `js/datos.js` entrega a las pantallas. Los nombres son una propuesta.
+Son dos funciones nuevas de Simon, que `js/datos.js` entrega a las pantallas. Si alguien necesita cambiar un nombre o cómo funcionan, lo avisa antes a los otros dos.
 
 ```js
 // Avisa cada vez que cambia este evento en la cuenta. Devuelve una función para dejar de escuchar.
@@ -120,11 +119,8 @@ Con la misma cuenta y **solo datos de prueba**. Un celular en Caja y el otro en 
 
 Cada PR también debe pasar `node --test`.
 
-## Por decidir
+## Acuerdos
 
-- [ ] ¿La hacemos o la dejamos como próximo paso? La app ya funciona con un solo celular para Caja y Cocina.
-- [ ] Matias, ¿te parece que Vicente toque `cocina.js` solo para esto?
-- [ ] ¿Alguien prefiere otra parte o tiene menos tiempo?
-- [ ] ¿Están bien los nombres `escucharEvento` y `escucharEnCurso`, y cómo funciona `alLlegar`?
-
-Cuando esté decidido, Vicente lo anota en `CLAUDE.md`, que es un archivo compartido.
+- La Cocina en vivo se hace, con este reparto.
+- Vicente toca `cocina.js`, que es de Matias, solo para esto.
+- Falta que Vicente anote este acuerdo en `CLAUDE.md`, que es un archivo compartido.
