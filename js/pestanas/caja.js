@@ -229,14 +229,33 @@ function linkConfirmarPedido(venta, espera = null) {
   return linkWhatsApp(venta.telefono, texto);
 }
 
+// Los botones de cada pedido guardan su id, no su lugar en la lista: al llegar ventas de otro celular
+// la lista se mueve y se podría cobrar o anular otro pedido. Ver docs/cocina-en-vivo.md (M1).
+function buscarVenta(id) {
+  return ventas.find((venta) => venta.id === id);
+}
+
+const estaPorPagar = (venta) => venta?.pagado === false && !venta.anulada;
+const estaPorVerificar = (venta) => venta?.medioPago === 'transferencia' && !venta.verificada && !venta.anulada;
+const estaPorPreparar = (venta) => Boolean(venta) && !venta.listo && !venta.anulada;
+
+const YA_CAMBIO = '🔄 Ese pedido ya había cambiado en otro celular. La pantalla quedó al día.';
+
+// Las acciones de abajo devuelven false si otro celular ya cambió el pedido: vale lo primero que se hizo.
+
 // Un pedido "por pagar" se paga después: queda con su medio y cuenta en la caja.
-function pagarPedido(indice, medio) {
-  const venta = ventas[indice];
+function pagarPedido(id, medio) {
+  const venta = buscarVenta(id);
+  if (!estaPorPagar(venta)) {
+    mensaje = YA_CAMBIO;
+    return false;
+  }
   venta.medioPago = medio;
   venta.pagado = true;
   venta.verificada = medio !== 'transferencia';
   venta.horaPago = new Date().toISOString();
   mensaje = `✅ Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
+  return true;
 }
 
 // Busca en el Calendario los eventos que se pueden abrir y propone el que corresponde ahora.
@@ -295,14 +314,25 @@ function iniciarEvento() {
   mensaje = `Evento iniciado con ${formatoPesos(cajaEvento.sencilloInicial)} de sencillo.`;
 }
 
-function verificarTransferencia(indice) {
-  ventas[indice].verificada = true;
+function verificarTransferencia(id) {
+  const venta = buscarVenta(id);
+  if (!estaPorVerificar(venta)) {
+    mensaje = YA_CAMBIO;
+    return false;
+  }
+  venta.verificada = true;
+  return true;
 }
 
 // Se anula la venta: el dinero no se suma a la caja.
 // Los insumos vuelven al camión solo si el pedido no se alcanzó a cocinar (ver volvioAlCamion).
-function anularVenta(indice, motivo) {
-  const venta = ventas[indice];
+// "sePuede" revisa que el pedido siga igual que cuando se dibujó el botón.
+function anularVenta(id, sePuede, motivo) {
+  const venta = buscarVenta(id);
+  if (!sePuede(venta)) {
+    mensaje = YA_CAMBIO;
+    return;
+  }
   if (!confirm(`¿Anular el pedido #${venta.numero ?? ''} de ${formatoPesos(venta.total)}? ${motivo}`)) return;
   venta.anulada = true;
   if (!volvioAlCamion(venta)) {
@@ -321,13 +351,18 @@ function anularVenta(indice, motivo) {
 }
 
 // Marcar listo desde la caja (cuando la cocina no tiene pantalla táctil o no hay segundo celular).
-function marcarListoDesdeCaja(indice) {
-  const venta = ventas[indice];
+function marcarListoDesdeCaja(id) {
+  const venta = buscarVenta(id);
+  if (!estaPorPreparar(venta)) {
+    mensajeCocina = YA_CAMBIO;
+    return false;
+  }
   venta.listo = new Date().toISOString();
   mensajeCocina = `✅ Pedido #${venta.numero} de ${escaparHtml(venta.nombre)} listo.`;
   if (venta.canal === 'whatsapp' && venta.telefono) {
     mensajeCocina += ` <a class="boton caja-wsp" href="${linkAvisarListo(venta)}" target="_blank" rel="noopener">💬 Avisar listo</a>`;
   }
+  return true;
 }
 
 // Tocaron un producto agotado: no se vende, pero se anota como pedido no atendido.
@@ -375,6 +410,7 @@ function alHacerClic(clic) {
   // Cómo estaba todo antes del toque, para saber qué efecto mostrar después.
   const antes = {
     agrego: false,
+    cambio: false,  // el pedido tocado cambió de verdad (no lo había cambiado antes otro celular)
     ventas: ventas.length,
     anuladas: ventas.filter((venta) => venta.anulada).length,
     agotados: Object.keys(agotamientos).length,
@@ -393,15 +429,12 @@ function alHacerClic(clic) {
   if (accion === 'cobrar') cobrar(medioActual());
   if (accion === 'iniciar') iniciarEvento();
   if (accion === 'seguir-evento') seguirVendiendoEn = evento.id;
-  if (accion === 'verificar') verificarTransferencia(Number(id));
-  if (accion === 'anular') anularVenta(Number(id), 'La transferencia no llegó.');
-  if (accion === 'no-vino') anularVenta(Number(id), 'El cliente no vino ni pagó.');
-  if (accion === 'pagar') {
-    const [indice, medio] = id.split(':');
-    pagarPedido(Number(indice), medio);
-  }
+  if (accion === 'verificar') antes.cambio = verificarTransferencia(id);
+  if (accion === 'anular') anularVenta(id, estaPorVerificar, 'La transferencia no llegó.');
+  if (accion === 'no-vino') anularVenta(id, estaPorPagar, 'El cliente no vino ni pagó.');
+  if (accion === 'pagar') antes.cambio = pagarPedido(id, boton.dataset.medio);
   if (accion === 'cocina-listo') {
-    marcarListoDesdeCaja(Number(id));
+    antes.cambio = marcarListoDesdeCaja(id);
     cocinaAbierta = true;
   }
   if (accion === 'abrir-incidente') {
@@ -491,7 +524,7 @@ function aplicarEfectos(accion, id, antes) {
     sonar('persiana');
     subirPersiana();
   }
-  if (accion === 'verificar' || accion === 'cocina-listo') sonar('listo');
+  if ((accion === 'verificar' || accion === 'cocina-listo') && antes.cambio) sonar('listo');
   if ((accion === 'anular' || accion === 'no-vino')
     && ventas.filter((venta) => venta.anulada).length > antes.anuladas) sonar('quitar');
   if (accion === 'anotar-incidente') {
@@ -515,9 +548,9 @@ function aplicarEfectos(accion, id, antes) {
     vibrar([30, 40, 80]);
     destello(formatoPesos(venta.total));
   }
-  if (accion === 'pagar') {
+  if (accion === 'pagar' && antes.cambio) {
     sonar('cobrar');
-    destello(formatoPesos(ventas[Number(id.split(':')[0])].total));
+    destello(formatoPesos(buscarVenta(id).total));
   }
 
   // Si con esta venta se agotó algo: bip-bip-bip y la alerta late para que el cajero la vea.
@@ -764,12 +797,10 @@ function dibujarCanal() {
 
 // Pedidos de WhatsApp que se enviaron "por pagar": se cobran cuando el cliente llega.
 function dibujarPorPagar() {
-  const pendientes = ventas
-    .map((venta, indice) => ({ venta, indice }))
-    .filter(({ venta }) => venta.pagado === false && !venta.anulada);
+  const pendientes = ventas.filter(estaPorPagar);
   if (pendientes.length === 0) return '';
   // Cada pedido se ve como una comanda de papel con borde picado.
-  const filas = pendientes.map(({ venta, indice }) => `
+  const filas = pendientes.map((venta) => `
     <li class="caja-comanda">
       <div class="caja-comanda-cabeza">
         <span class="caja-comanda-numero">#${venta.numero}</span>
@@ -779,9 +810,9 @@ function dibujarPorPagar() {
       </div>
       <div class="caja-por-pagar-botones">
         ${Object.keys(MEDIOS_PAGO).map((medio) => `
-          <button class="boton boton-secundario" data-accion="pagar" data-id="${indice}:${medio}">${MEDIOS_PAGO[medio]}</button>`).join('')}
+          <button class="boton boton-secundario" data-accion="pagar" data-id="${escaparHtml(venta.id)}" data-medio="${medio}">${MEDIOS_PAGO[medio]}</button>`).join('')}
         <a class="boton caja-wsp" href="${linkConfirmarPedido(venta)}" target="_blank" rel="noopener" aria-label="Escribir por WhatsApp">WhatsApp</a>
-        <button class="boton caja-no-llego" data-accion="no-vino" data-id="${indice}">No vino ✕</button>
+        <button class="boton caja-no-llego" data-accion="no-vino" data-id="${escaparHtml(venta.id)}">No vino ✕</button>
       </div>
     </li>`).join('');
   return `
@@ -797,12 +828,12 @@ function dibujarPorPagar() {
 function dibujarEnCocina() {
   const cola = pedidosEnCola(ventas, productos);
   if (cola.length === 0 && !mensajeCocina) return '';
-  const filas = cola.map(({ venta, indice }) => {
+  const filas = cola.map(({ venta }) => {
     const detalle = venta.items.map((item) => `${item.cantidad} ${buscarProducto(item.productoId).nombre}`).join(', ');
     return `
       <li class="caja-linea caja-cocina-linea">
         <span><strong>#${venta.numero}</strong> ${escaparHtml(venta.nombre)} <small class="texto-suave">· ${escaparHtml(detalle)}</small></span>
-        <button class="boton caja-llego" data-accion="cocina-listo" data-id="${indice}">✓ Listo</button>
+        <button class="boton caja-llego" data-accion="cocina-listo" data-id="${escaparHtml(venta.id)}">✓ Listo</button>
       </li>`;
   }).join('');
   return `
@@ -944,15 +975,13 @@ function dibujarEventoCerrado() {
 
 // Transferencias que el cajero todavía no confirma en su banco.
 function dibujarTransferenciasPendientes() {
-  const pendientes = ventas
-    .map((venta, indice) => ({ venta, indice }))
-    .filter(({ venta }) => venta.medioPago === 'transferencia' && !venta.verificada && !venta.anulada);
+  const pendientes = ventas.filter(estaPorVerificar);
   if (pendientes.length === 0) return '';
-  const filas = pendientes.map(({ venta, indice }) => `
+  const filas = pendientes.map((venta) => `
     <li class="caja-linea">
       <span>${formatoPesos(venta.total)} · ${new Date(venta.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
-      <button class="boton caja-llego" data-accion="verificar" data-id="${indice}">Llegó ✓</button>
-      <button class="boton caja-no-llego" data-accion="anular" data-id="${indice}">No llegó ✕</button>
+      <button class="boton caja-llego" data-accion="verificar" data-id="${escaparHtml(venta.id)}">Llegó ✓</button>
+      <button class="boton caja-no-llego" data-accion="anular" data-id="${escaparHtml(venta.id)}">No llegó ✕</button>
     </li>`).join('');
   return `
     <section class="tarjeta caja-alerta">
