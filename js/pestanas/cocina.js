@@ -16,6 +16,9 @@
 //
 // Los pedidos son las mismas ventas que registra Caja (evento-en-curso.js).
 // Un pedido está listo cuando tiene "listo" con la hora en que se terminó.
+//
+// Los pedidos se reconocen por su id (dos celulares pueden vender el mismo número, y la lista se mueve al
+// llegar ventas de otro celular). En pantalla se muestra el número. Ver docs/cocina-en-vivo.md.
 
 import { dibujoProducto } from './caja-dibujos.js';
 import { dibujoMisterioso, relojDeRetiro, ESTILOS_DECORACION } from './caja-decoracion.js';
@@ -27,7 +30,7 @@ import {
   ventas, productos, evento, cajaEvento, escaparHtml, linkAvisarListo, buscarProducto, tarjetaSinDatosDelEvento,
 } from './evento-en-curso.js';
 import {
-  pedidosEnCola, pedidosProgramados, esperaEstimada, textoEspera, estadisticasDespacho, retiraManana,
+  pedidosEnCola, pedidosProgramados, horaEntradaCola, esperaEstimada, textoEspera, estadisticasDespacho, retiraManana,
 } from './cocina-calculos.js';
 import {
   VELOCIDADES, simuladorDisponible, prenderSimulador, apagarSimulador, simuladorPrendido, velocidadSimulador,
@@ -46,9 +49,9 @@ let falloLectura = false;   // no se pudo leer el evento: se avisa, en vez de de
 let despachando = false;    // mientras la comanda "sale volando" no se redibuja
 let cantarActivo = localStorage.getItem(CLAVE_CANTAR) === '1';
 let sonidoActivado = false;  // alguien ya tocó la pantalla en Cocina (ver dibujarAvisoSonido)
-const pedidosVistos = new Set();   // números de pedido que ya estaban en la cola (para la campanita)
-const avisadosAtraso = new Set();  // pedidos que ya hicieron sonar el aviso de atraso
-const tachados = new Map();        // número de pedido → índices de productos tachados en la comanda
+const pedidosVistos = new Set();   // ids de los pedidos que ya estaban en la cola (para la campanita)
+const avisadosAtraso = new Set();  // ids de los pedidos que ya hicieron sonar el aviso de atraso
+const tachados = new Map();        // id del pedido → posiciones de los productos tachados en la comanda
 let eventoVisto = null;            // evento al que corresponden las tres listas de arriba
 
 // ---------- Cálculos ----------
@@ -56,10 +59,14 @@ let eventoVisto = null;            // evento al que corresponden las tres listas
 // Los últimos pedidos terminados, el más reciente primero (por si se marcó uno por error).
 function pedidosListos() {
   return ventas
-    .map((venta, indice) => ({ venta, indice }))
-    .filter(({ venta }) => !venta.anulada && venta.listo)
-    .sort((a, b) => b.venta.listo.localeCompare(a.venta.listo))
+    .filter((venta) => !venta.anulada && venta.listo)
+    .sort((a, b) => b.listo.localeCompare(a.listo))
     .slice(0, LISTOS_A_MOSTRAR);
+}
+
+// Se busca cada vez: al llegar cambios de otro celular, las ventas se reemplazan por otras nuevas.
+function buscarVenta(id) {
+  return ventas.find((venta) => venta.id === id);
 }
 
 function minutosDesde(hora) {
@@ -82,24 +89,35 @@ function estadisticas() {
 // Resumen de todo lo que se ve en pantalla. Si no cambió, no hace falta redibujar.
 // Incluye el medio minuto actual, para que los relojes de las comandas avancen.
 function firmaActual() {
-  const numeros = (lista) => lista.map(({ venta }) => venta.numero).join(',');
+  const ids = (lista) => lista.map(({ venta }) => venta.id).join(',');
+  // Lo que puede cambiar de un pedido después de venderlo.
+  const cambios = ventas.map((v) => [v.id, v.listo, v.anulada, v.pagado, v.medioPago, v.verificada].join(' ')).join(',');
   return [
     cajaEvento.iniciado, cajaEvento.cerrado, simuladorPrendido(), velocidadSimulador(),
-    numeros(pedidosEnCola(ventas, productos)), numeros(pedidosProgramados(ventas, productos)),
-    numeros(pedidosListos()), ventas.filter((venta) => venta.pagado).length,
+    ids(pedidosEnCola(ventas, productos)), ids(pedidosProgramados(ventas, productos)), cambios,
     Math.floor(Date.now() / 30000),
   ].join('|');
 }
 
 // ---------- Acciones ----------
 
-function marcarListo(indice) {
-  ventas[indice].listo = new Date().toISOString();
-  guardarAvance();
+function estaPorPreparar(venta) {
+  return Boolean(venta) && !venta.listo && !venta.anulada;
 }
 
-function volverALaCola(indice) {
-  ventas[indice].listo = null;
+// Devuelve false si ya no había que prepararlo (ej.: Caja lo marcó listo antes): vale la primera hora.
+function marcarListo(id) {
+  const venta = buscarVenta(id);
+  if (!estaPorPreparar(venta)) return false;
+  venta.listo = new Date().toISOString();
+  guardarAvance();
+  return true;
+}
+
+function volverALaCola(id) {
+  const venta = buscarVenta(id);
+  if (!venta?.listo) return;
+  venta.listo = null;
   guardarAvance();
 }
 
@@ -115,11 +133,12 @@ function cantar(texto) {
 
 // Tocar un producto de la comanda lo tacha (o lo destacha). No se guarda: es solo una ayuda.
 function alternarTachado(boton) {
-  const [numero, item] = boton.dataset.id.split(':').map(Number);
-  const marcados = tachados.get(numero) ?? new Set();
+  const { id } = boton.dataset;
+  const item = Number(boton.dataset.item);
+  const marcados = tachados.get(id) ?? new Set();
   if (marcados.has(item)) marcados.delete(item);
   else marcados.add(item);
-  tachados.set(numero, marcados);
+  tachados.set(id, marcados);
 
   const tachado = marcados.has(item);
   boton.classList.toggle('cocina-item-tachado', tachado);
@@ -135,22 +154,27 @@ function alternarTachado(boton) {
 // La comanda recibe el timbre LISTO, sale volando y después se redibuja todo.
 function despachar(boton) {
   if (despachando) return;
+  const { id } = boton.dataset;
+  const venta = buscarVenta(id);
+  if (!estaPorPreparar(venta)) {  // Caja lo marcó listo o lo anuló recién: se pone al día la pantalla
+    dibujar();
+    return;
+  }
+  const minutosEnCola = minutosDesde(horaEntradaCola(venta, productos));
   despachando = true;
-  const indice = Number(boton.dataset.id);
-  const venta = ventas[indice];
   const comanda = boton.closest('.cocina-comanda');
   comanda.classList.add('cocina-despachando');
   sonar('despacho');
   vibrar([30, 40, 60]);
   cantar(`¡Pedido ${venta.numero}, ${venta.nombre}!`);
-  const minutosEnCola = minutosDesde(pedidosEnCola(ventas, productos).find((p) => p.indice === indice).entrada);
 
   setTimeout(() => {
-    marcarListo(indice);
-    tachados.delete(venta.numero);
+    const marcado = marcarListo(id);
+    tachados.delete(id);
     despachando = false;
     dibujar();
-    animar(raiz.querySelector(`[data-numero-listo="${venta.numero}"]`), 'cocina-llega-mostrador');
+    if (!marcado) return;
+    animar(raiz.querySelector(`[data-id-listo="${CSS.escape(id)}"]`), 'cocina-llega-mostrador');
     celebrarSiCorresponde(minutosEnCola);
   }, sinMovimiento() ? 150 : 750);
 }
@@ -306,13 +330,13 @@ function relojCircular(minutos) {
     </span>`;
 }
 
-function dibujarItem({ productoId, cantidad }, posicion, numero) {
+function dibujarItem({ productoId, cantidad }, posicion, ventaId) {
   const producto = buscarProducto(productoId);
-  const tachado = tachados.get(numero)?.has(posicion) ?? false;
+  const tachado = tachados.get(ventaId)?.has(posicion) ?? false;
   return `
     <li>
-      <button class="cocina-item ${tachado ? 'cocina-item-tachado' : ''}" data-accion="tachar" data-id="${numero}:${posicion}"
-        aria-pressed="${tachado}">
+      <button class="cocina-item ${tachado ? 'cocina-item-tachado' : ''}" data-accion="tachar" data-id="${escaparHtml(ventaId)}"
+        data-item="${posicion}" aria-pressed="${tachado}">
         <span class="cocina-item-check" aria-hidden="true">✓</span>
         <span class="cocina-item-dibujo" aria-hidden="true">${producto.sinDatos ? dibujoMisterioso() : dibujoProducto(producto) ?? '🍽️'}</span>
         <strong class="cocina-item-cantidad">${cantidad}×</strong>
@@ -323,12 +347,12 @@ function dibujarItem({ productoId, cantidad }, posicion, numero) {
 
 // El atraso se cuenta desde que el pedido entró a la cola (no desde que se registró),
 // así un pedido programado no aparece "atrasado" apenas entra.
-function dibujarComanda({ venta, indice, entrada }, posicion) {
+function dibujarComanda({ venta, entrada }, posicion) {
   const minutos = minutosDesde(entrada);
   const pago = textoPago(venta);
   const esWhatsApp = venta.canal === 'whatsapp';
-  const esNueva = !pedidosVistos.has(venta.numero);
-  const todoTachado = (tachados.get(venta.numero)?.size ?? 0) === venta.items.length;
+  const esNueva = !pedidosVistos.has(venta.id);
+  const todoTachado = (tachados.get(venta.id)?.size ?? 0) === venta.items.length;
   const retiro = esWhatsApp
     ? `<span class="cocina-chip cocina-chip-retiro">🕒 ${venta.retiro ? `Retira ${venta.retiro}` : 'Lo antes posible'}</span>`
     : '';
@@ -350,8 +374,8 @@ function dibujarComanda({ venta, indice, entrada }, posicion) {
         ${retiro}
         <span class="cocina-chip ${pago.clase}">${pago.texto}</span>
       </p>
-      <ul class="cocina-items">${venta.items.map((item, i) => dibujarItem(item, i, venta.numero)).join('')}</ul>
-      <button class="boton cocina-listo ${todoTachado ? 'cocina-listo-todo' : ''}" data-accion="listo" data-id="${indice}">
+      <ul class="cocina-items">${venta.items.map((item, i) => dibujarItem(item, i, venta.id)).join('')}</ul>
+      <button class="boton cocina-listo ${todoTachado ? 'cocina-listo-todo' : ''}" data-accion="listo" data-id="${escaparHtml(venta.id)}">
         ✓ Listo
       </button>
       <span class="cocina-timbre" aria-hidden="true">LISTO</span>
@@ -430,17 +454,17 @@ function dibujarProgramados() {
 function dibujarMostrador() {
   const listos = pedidosListos();
   if (listos.length === 0) return '';
-  const fichas = listos.map(({ venta, indice }) => {
+  const fichas = listos.map((venta) => {
     const avisar = venta.canal === 'whatsapp' && venta.telefono
       ? `<a class="cocina-avisar" href="${linkAvisarListo(venta)}" target="_blank" rel="noopener">💬 Avisar listo</a>`
       : '';
     return `
-      <li class="cocina-ficha" data-numero-listo="${venta.numero}">
+      <li class="cocina-ficha" data-id-listo="${escaparHtml(venta.id)}">
         <strong class="cocina-ficha-numero">#${venta.numero}</strong>
         <span class="cocina-ficha-nombre">${escaparHtml(venta.nombre)}</span>
         <small>listo ${horaCorta(venta.listo)}</small>
         ${avisar}
-        <button class="cocina-deshacer" data-accion="volver" data-id="${indice}">↩ Volver a la cola</button>
+        <button class="cocina-deshacer" data-accion="volver" data-id="${escaparHtml(venta.id)}">↩ Volver a la cola</button>
       </li>`;
   }).join('');
   return `
@@ -528,7 +552,19 @@ function dibujar() {
     ${dibujarProgramados()}
     ${dibujarMostrador()}
     ${dibujarSimulador()}`;
-  for (const { venta } of cola) pedidosVistos.add(venta.numero);
+  avisarNuevos(cola);
+}
+
+// Suena cuando se dibujan pedidos que no se habían visto (de Caja, del simulador o un programado). Va aquí y
+// no en el reloj de cada segundo: si alguien toca un botón justo cuando llega un pedido, igual suena.
+function avisarNuevos(cola) {
+  const nuevos = cola.filter(({ venta }) => !pedidosVistos.has(venta.id));
+  if (nuevos.length === 0) return;
+  for (const { venta } of nuevos) pedidosVistos.add(venta.id);
+  sonar('pedido');
+  vibrar([60, 60, 60]);
+  animar(raiz.querySelector('#cocina-tablero'), 'cocina-tablero-alerta');
+  cantar(`Nuevo pedido, número ${nuevos.at(-1).venta.numero}`);
 }
 
 // ---------- Toques ----------
@@ -562,7 +598,7 @@ function alHacerClic(clic) {
     return;
   }
   if (accion === 'volver') {
-    volverALaCola(Number(id));
+    volverALaCola(id);
     sonar('quitar');
   }
   if (accion === 'sonido') {
@@ -588,21 +624,16 @@ function alHacerClic(clic) {
 }
 
 function marcarColaComoVista() {
-  for (const { venta } of pedidosEnCola(ventas, productos)) pedidosVistos.add(venta.numero);
+  for (const { venta } of pedidosEnCola(ventas, productos)) pedidosVistos.add(venta.id);
 }
 
 // ---------- Cada segundo ----------
 
-// ¿Entró algún pedido a la cola que todavía no se había visto? (de Caja, del simulador o un programado)
-function hayPedidoNuevo() {
-  return pedidosEnCola(ventas, productos).some(({ venta }) => !pedidosVistos.has(venta.numero));
-}
-
 // Un pedido pasó a "muy atrasado": suena un aviso una sola vez por pedido.
 function avisarAtrasos() {
   for (const { venta, entrada } of pedidosEnCola(ventas, productos)) {
-    if (minutosDesde(entrada) >= MINUTOS_MUY_ATRASADO && !avisadosAtraso.has(venta.numero)) {
-      avisadosAtraso.add(venta.numero);
+    if (minutosDesde(entrada) >= MINUTOS_MUY_ATRASADO && !avisadosAtraso.has(venta.id)) {
+      avisadosAtraso.add(venta.id);
       sonar('atraso');
       vibrar([200, 100, 200]);
     }
@@ -617,19 +648,11 @@ function alPasarUnSegundo() {
   const horaEnPantalla = raiz.querySelector('#cocina-reloj');
   if (horaEnPantalla) horaEnPantalla.textContent = horaConSegundos();
   if (despachando || firmaActual() === firmaDibujada) return;
-  const nuevo = hayPedidoNuevo();
   dibujar();
   avisarAtrasos();
-  if (nuevo) {
-    sonar('pedido');
-    vibrar([60, 60, 60]);
-    animar(raiz.querySelector('#cocina-tablero'), 'cocina-tablero-alerta');
-    const ultimo = pedidosEnCola(ventas, productos).at(-1);
-    if (ultimo) cantar(`Nuevo pedido, número ${ultimo.venta.numero}`);
-  }
 }
 
-// Los pedidos de cada evento parten del #1: sin esto, el #1 de hoy heredaría lo tachado del anterior.
+// Las tres listas son de un solo evento: al cambiar de evento parten vacías.
 function olvidarEventoAnterior() {
   if (evento.id === eventoVisto) return;
   eventoVisto = evento.id;
@@ -670,7 +693,7 @@ function empezarAMirar() {
   marcarColaComoVista();  // lo que llegó mientras no se miraba Cocina no suena al entrar
   // Los atrasos que ya existían al entrar no vuelven a sonar.
   for (const { venta, entrada } of pedidosEnCola(ventas, productos)) {
-    if (minutosDesde(entrada) >= MINUTOS_MUY_ATRASADO) avisadosAtraso.add(venta.numero);
+    if (minutosDesde(entrada) >= MINUTOS_MUY_ATRASADO) avisadosAtraso.add(venta.id);
   }
   dibujar();
 }
