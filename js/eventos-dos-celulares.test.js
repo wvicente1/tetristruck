@@ -1,0 +1,852 @@
+// Pruebas de los eventos en la cuenta, con uno o dos celulares simulados. Se corren con: node --test
+// Cada celular carga el código de verdad (Caja y Cocina de Matias, firebase.js, eventos-datos.js) con su
+// propia memoria, su propio localStorage y su propio internet. Solo Firebase es de mentira.
+// El reloj va 20 veces más rápido: los 4 segundos de espera son 200 milisegundos.
+
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import * as modulos from 'node:module';
+import { crearSincronizador, tamanoDocumento } from './logica/cuenta.js';
+import { eventosPasados } from '../datos-simulados/eventos-pasados.js';
+
+const opciones = { skip: modulos.registerHooks ? false : 'necesita un Node.js más nuevo' };
+const RAPIDEZ = 20;
+const [ahoraReal, esperarReal] = [Date.now, globalThis.setTimeout];
+const partida = ahoraReal();
+Date.now = () => partida + (ahoraReal() - partida) * RAPIDEZ;
+globalThis.setTimeout = (funcion, ms, ...datos) => esperarReal(funcion, ms / RAPIDEZ, ...datos);
+const dormir = (ms) => new Promise((seguir) => { setTimeout(seguir, ms); });
+const NUNCA = new Promise(() => {});
+globalThis.fetch = async () => ({ ok: true });
+
+// ---------- La cuenta en internet ----------
+
+const UID = 'dueno';
+const nube = new Map();   // 'negocios/dueno/eventos/feria' → documento
+const enNube = (id = 'feria') => nube.get(`negocios/${UID}/eventos/${id}`);
+const foto = (ruta) => ({ id: ruta.split('/').at(-1), exists: () => nube.has(ruta), data: () => structuredClone(nube.get(ruta)) });
+
+// ---------- Un celular ----------
+// red: 'bien', 'sin' (sin internet), 'nunca' (mala señal: no responde) o 'llega' (la cuenta recibe lo que
+// se sube, pero la respuesta se pierde).
+
+const celulares = globalThis.celulares = {};
+
+class Elemento {
+  style = {}; hijos = []; textContent = ''; escuchas = {};
+  setAttribute() {}
+  addEventListener(tipo, funcion) { this.escuchas[tipo] = funcion; }
+  append(...hijos) { this.hijos.push(...hijos); }
+  replaceChildren(...hijos) { this.hijos = hijos; }
+}
+
+function nuevoCelular(letra) {
+  const guardado = new Map();
+  const celular = {
+    letra, guardado, red: 'bien', espacio: Infinity, veces: 0,
+    localStorage: {
+      getItem: (clave) => guardado.get(clave) ?? null,
+      setItem: (clave, valor) => {
+        let ocupado = valor.length;
+        for (const [otra, texto] of guardado) if (otra !== clave) ocupado += texto.length;
+        if (ocupado > celular.espacio) throw Object.assign(new Error('lleno'), { name: 'QuotaExceededError' });
+        guardado.set(clave, String(valor));
+      },
+      removeItem: (clave) => guardado.delete(clave),
+    },
+    location: { hash: '#caja' },
+    navigator: { get onLine() { return celular.red !== 'sin'; } },
+    // Lo que usa el SDK de mentira
+    auth: { currentUser: { uid: UID, email: 'prueba@ejemplo.test' }, authStateReady: async () => {} },
+    async responder(valor) {
+      if (celular.red === 'sin') throw Object.assign(new Error('x'), { code: 'unavailable' });
+      if (celular.red === 'prohibido') throw Object.assign(new Error('x'), { code: 'permission-denied' });
+      return celular.red === 'bien' ? valor() : NUNCA;
+    },
+    async transaccion(funcion) {
+      const llega = celular.red === 'llega';
+      if (!llega) await celular.responder(() => {});
+      // Como Firestore: si otro celular escribió lo mismo mientras tanto, se hace de nuevo.
+      let nuevos;
+      let leidos;
+      do {
+        [nuevos, leidos] = [[], new Map()];
+        await funcion({
+          get: async (ruta) => { leidos.set(ruta, nube.get(ruta)); return foto(ruta); },
+          set: (ruta, dato) => nuevos.push([ruta, structuredClone(dato)]),
+        });
+      } while ([...leidos].some(([ruta, dato]) => nube.get(ruta) !== dato));
+      for (const [ruta, dato] of nuevos) nube.set(ruta, dato);
+      if (llega) await NUNCA;
+    },
+    foto,
+    lista: (prefijo) => ({ docs: [...nube.keys()].filter((ruta) => ruta.startsWith(`${prefijo}/`)).map(foto) }),
+    // Abrir la app (o volver a abrirla): memoria nueva, mismo localStorage.
+    async abrir() {
+      celular.veces += 1;
+      const quien = `?${letra}${celular.veces}-${corrida}`;
+      celular.document = { body: new Elemento(), createElement: () => new Elemento(), getElementById: (id) => (id === 'avisos-cuenta' ? celular.document.body.hijos[0] ?? null : null) };
+      celular.window = { escuchas: {}, addEventListener(tipo, funcion) { this.escuchas[tipo] = funcion; } };
+      celular.setInterval = () => 0;
+      const importar = (ruta) => import(`${ruta}${quien}`);
+      celular.firebase = await importar('./firebase.js');
+      celular.datos = await importar('./datos.js');
+      celular.eventos = await importar('./eventos-datos.js');
+      celular.caja = await importar('./pestanas/evento-guardado.js');
+      celular.memoria = await importar('./pestanas/evento-en-curso.js');
+      return celular;
+    },
+    avisos: () => (celular.document.body.hijos[0]?.hijos ?? []).map((aviso) => aviso.hijos[0].textContent),
+    cerrarAvisos: () => { for (const aviso of celular.document.body.hijos[0].hijos) aviso.hijos[1].escuchas.click(); },
+    pendientes: () => JSON.parse(guardado.get(`tetristruck-pendientes-${UID}`) ?? '[]'),
+    // Vuelve la señal y se sube todo lo pendiente. Una subida que quedó pegada se da por perdida a los
+    // 30 segundos, y la app reintenta cada 20: aquí se reintenta a cada rato.
+    async subir() {
+      celular.red = 'bien';
+      const hasta = Date.now() + 60000;
+      do {
+        celular.window.escuchas.online();
+        await dormir(100);
+      } while (celular.pendientes().length > 0 && Date.now() < hasta);
+      assert.equal(celular.pendientes().length, 0, `quedó algo sin subir en ${letra}`);
+    },
+  };
+  celulares[letra] = celular;
+  return celular;
+}
+
+const FUENTES = (letra) => ({
+  'firebase-config.js': 'export const firebaseConfig = { apiKey: "x", projectId: "x" };',
+  'firebase-app.js': 'export const getApps = () => []; export const initializeApp = () => ({});',
+  'firebase-auth.js': `const c = globalThis.celulares.${letra}; export const getAuth = () => c.auth;
+    export const onAuthStateChanged = () => {}; export const signOut = async () => { c.auth.currentUser = null; };`,
+  'firebase-firestore.js': `const c = globalThis.celulares.${letra};
+    export const initializeFirestore = () => ({}); export const persistentLocalCache = () => 0;
+    export const persistentMultipleTabManager = () => 0;
+    export const doc = (db, ...partes) => partes.join('/'); export const collection = doc;
+    export const getDocFromServer = (ruta) => c.responder(() => c.foto(ruta));
+    export const getDocsFromServer = (ruta) => c.responder(() => c.lista(ruta));
+    export const getDocFromCache = async () => { throw new Error('sin cache'); };
+    export const runTransaction = (db, funcion) => c.transaccion(funcion);`,
+});
+// Lo que Vicente va a dejar en js/datos.js.
+const DATOS = `export { leerMenu, guardarMenu } from './pestanas/menu-datos.js';
+  export { leerNegocio, guardarNegocio } from './pestanas/ajustes-datos.js';
+  export { leerBodega, agregarStock } from './logica/stock.js';
+  export { leerEventos, leerEvento, guardarEvento, eliminarEvento } from './eventos-datos.js';`;
+
+modulos.registerHooks?.({
+  resolve(nombre, contexto, seguir) {
+    const quien = /\?([A-Z]\d+-\d+)$/.exec(contexto.parentURL ?? '')?.[1];
+    if (!quien) return seguir(nombre, contexto);
+    const fuente = FUENTES(quien[0])[String(nombre).split('/').at(-1)];
+    if (fuente) return { url: `data:text/javascript,${encodeURIComponent(`// ${quien}\n${fuente}`)}`, shortCircuit: true };
+    const resultado = seguir(nombre, contexto);
+    return { ...resultado, url: resultado.url.includes('?') ? resultado.url : `${resultado.url}?${quien}` };
+  },
+  load(url, contexto, seguir) {
+    const quien = /\?([A-Z])\d+-\d+$/.exec(url)?.[1];
+    if (!quien) return seguir(url, contexto);
+    const source = /\/js\/datos\.js\?/.test(url) ? DATOS : String(seguir(url, contexto).source);
+    return { format: 'module', shortCircuit: true,
+      source: `const { localStorage, navigator, window, document, setInterval, location } = globalThis.celulares.${quien};\n${source}` };
+  },
+});
+
+// ---------- Ayudantes ----------
+
+let corrida = 0;
+let A;
+let B;
+const feria = {
+  id: 'feria', tipo: 'Feria', fecha: '2027-01-09', horaInicio: '12:00', horaFin: '20:00', estado: 'planificado', lugar: 'Plaza',
+  productos: [{ productoId: 'completo-italiano', precio: 2500 }],
+};
+
+beforeEach(() => {
+  corrida += 1;
+  nube.clear();
+  nube.set(`negocios/${UID}/eventos/feria`, { contenido: structuredClone(feria), cambios: [] });
+  [A, B] = ['A', 'B'].map(nuevoCelular);
+  for (const celular of [A, B]) celular.guardado.set('tetristruck-cuenta', UID);
+});
+
+async function iniciarEvento(celular, id = 'feria') {
+  const eventos = await celular.datos.leerEventos();
+  await celular.memoria.cargarMenu();
+  celular.memoria.usarEvento(eventos.find((evento) => evento.id === id));
+  Object.assign(celular.memoria.cajaEvento, { iniciado: true, sencilloInicial: 30000 });
+  assert.equal(await celular.caja.guardarAvance(), true);
+}
+
+// Lo mismo que hace Caja al cobrar.
+async function vender(celular, nombre, cambios = {}) {
+  const { cajaEvento, ventas, crearId, evento } = celular.memoria;
+  cajaEvento.ultimoNumero += 1;
+  ventas.push({
+    id: crearId('venta'), eventoId: evento.id, hora: new Date().toISOString(), numero: cajaEvento.ultimoNumero, canal: 'ventanilla',
+    nombre, telefono: null, retiro: null, items: [{ productoId: 'completo-italiano', cantidad: 1, precio: 2500 }],
+    total: 2500, medioPago: 'efectivo', pagado: true, verificada: true, listo: null, ...cambios,
+  });
+  assert.equal(await celular.caja.guardarAvance(), true);
+}
+
+async function marcarListo(celular, numero, listo = '2027-01-09T15:00:00.000Z') {
+  celular.memoria.ventas.find((venta) => venta.numero === numero).listo = listo;
+  await celular.caja.guardarAvance();
+}
+
+async function cerrar(celular) {
+  const { ventas, cajaEvento, noAtendidos, agotamientos, incidentes } = celular.memoria;
+  const cierre = {
+    totalVendido: ventas.filter((v) => !v.anulada && v.pagado).reduce((suma, v) => suma + v.total, 0),
+    noAtendidos: [...noAtendidos], agotamientos: { ...agotamientos }, incidentes: [...incidentes],
+  };
+  await celular.caja.guardarCierre(cierre);
+  Object.assign(cajaEvento, { cerrado: true, cierre });
+}
+
+const ver = (evento) => evento.ventas.map((v) => `#${v.numero} ${v.nombre}${v.listo ? ' LISTO' : ''}`);
+const verNube = () => ver(enNube().contenido);
+
+// Caja en A con 4 ventas, y Cocina en B que ya abrió el evento.
+async function cajaYCocina() {
+  await A.abrir();
+  await iniciarEvento(A);
+  for (const n of [1, 2, 3, 4]) await vender(A, `caja${n}`);
+  await A.subir();
+  await B.abrir();
+  assert.equal(await B.caja.recuperarEvento(), true);
+}
+
+// ---------- Los dos casos de la tabla ----------
+
+test('Cocina marca listo en un celular y Caja vende en el otro: el "listo" se queda', opciones, async (t) => {
+  await cajaYCocina();
+  await marcarListo(B, 1);
+  await B.subir();
+  assert.deepEqual(verNube(), ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4']);
+  await vender(A, 'caja5');
+  await A.subir();
+  await vender(A, 'caja6');   // también en la siguiente, cuando A ya vio el "listo" en la cuenta
+  await A.subir();
+  assert.deepEqual(verNube(), ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4', '#5 caja5', '#6 caja6']);
+  assert.equal(enNube().contenido.ventas[0].listo, '2027-01-09T15:00:00.000Z');
+  t.diagnostic(`en la cuenta: ${verNube().join(' | ')}`);
+});
+
+test('dos Cajas sin señal venden la #5: quedan las dos, y ninguna se pierde al seguir vendiendo', opciones, async (t) => {
+  await cajaYCocina();
+  A.red = B.red = 'sin';
+  await vender(A, 'CajaA');
+  await vender(B, 'CajaB');
+  await A.subir();
+  await B.subir();
+  assert.deepEqual(verNube(), ['#1 caja1', '#2 caja2', '#3 caja3', '#4 caja4', '#5 CajaA', '#5 CajaB']);
+  await vender(A, 'CajaA-6');
+  await A.subir();
+  await vender(B, 'CajaB-6');
+  await B.subir();
+  assert.deepEqual(verNube().slice(4), ['#5 CajaA', '#5 CajaB', '#6 CajaA-6', '#6 CajaB-6']);
+  t.diagnostic(`en la cuenta: ${verNube().join(' | ')}`);
+  // Al volver a abrir, el próximo número parte del más alto.
+  await A.abrir();
+  await A.caja.recuperarEvento();
+  assert.equal(A.memoria.cajaEvento.ultimoNumero, 6);
+  assert.equal(A.memoria.ventas.length, 8);
+});
+
+test('mirar otra pestaña mientras se atiende no hace que Caja borre el "listo"', opciones, async () => {
+  await cajaYCocina();
+  await marcarListo(B, 2);
+  await B.subir();
+  await A.datos.leerEventos();   // el cajero pasó por Inicio: esa lectura sí trae el "listo"
+  await vender(A, 'caja5');
+  await A.subir();
+  assert.equal(verNube()[1], '#2 caja2 LISTO');
+});
+
+// ---------- Lo que se deshace a propósito ----------
+
+test('Cocina quita el "listo": se quita, y Caja no lo vuelve a poner', opciones, async () => {
+  await cajaYCocina();
+  await marcarListo(B, 1);
+  await B.subir();
+  await marcarListo(B, 1, null);
+  await B.subir();
+  assert.equal(enNube().contenido.ventas[0].listo, null);
+  await vender(A, 'caja5');
+  await A.subir();
+  assert.equal(enNube().contenido.ventas[0].listo, null);
+  // También si la marcó otro y se quita después de volver a abrir la app.
+  await marcarListo(B, 3);
+  await B.subir();
+  await A.abrir();
+  await A.caja.recuperarEvento();
+  await marcarListo(A, 3, null);
+  await A.subir();
+  assert.equal(enNube().contenido.ventas[2].listo, null);
+});
+
+test('un agotamiento se borra cuando vuelve a haber stock', opciones, async () => {
+  await cajaYCocina();
+  A.memoria.agotamientos['completo-italiano'] = 'hora';
+  await vender(A, 'caja5');
+  await A.subir();
+  assert.deepEqual(enNube().contenido.enCurso.agotamientos, { 'completo-italiano': 'hora' });
+  delete A.memoria.agotamientos['completo-italiano'];
+  await A.caja.guardarAvance();
+  await A.subir();
+  assert.deepEqual(enNube().contenido.enCurso.agotamientos, {});
+  // Igual si las dos cosas pasan sin señal, agrupadas en un solo cambio o en uno que ya partió.
+  for (const red of ['sin', 'llega']) {
+    A.red = red;
+    A.memoria.agotamientos['completo-italiano'] = 'hora';
+    await A.caja.guardarAvance();
+    await dormir(100);
+    delete A.memoria.agotamientos['completo-italiano'];
+    await A.caja.guardarAvance();
+    await A.abrir();                         // y además se cerró la app
+    await A.caja.recuperarEvento();
+    await A.subir();
+    assert.deepEqual(enNube().contenido.enCurso.agotamientos, {}, red);
+  }
+});
+
+test('Inventario deshace la carga confirmada: los campos se quitan, con y sin señal', opciones, async () => {
+  const { conCargaConfirmada, sinCargaConfirmada } = await import('./logica/inventario.js');
+  await A.abrir();
+  for (const red of ['bien', 'sin', 'llega']) {
+    A.red = red;
+    await A.datos.guardarEvento(conCargaConfirmada(await A.datos.leerEvento('feria'), { palta: 100 }));
+    assert.equal((await A.datos.leerEvento('feria')).stockInicial.palta, 100);
+    if (red === 'bien') { await A.subir(); assert.equal(enNube().contenido.stockInicial.palta, 100); }
+    await A.datos.guardarEvento(sinCargaConfirmada(await A.datos.leerEvento('feria')));
+    const local = await A.datos.leerEvento('feria');
+    assert.equal('stockInicial' in local || 'cargaConfirmadaEn' in local, false, red);
+    await A.subir();
+    assert.equal('stockInicial' in enNube().contenido || 'cargaConfirmadaEn' in enNube().contenido, false, red);
+  }
+  await A.datos.guardarEvento(conCargaConfirmada(await A.datos.leerEvento('feria'), { palta: 70 }));
+  await A.subir();
+  assert.deepEqual(enNube().contenido.stockInicial, { palta: 70 });
+});
+
+// ---------- Mala señal ----------
+
+test('las ventas sin señal se agrupan, pero nunca con un cambio que ya partió', opciones, async () => {
+  await A.abrir();
+  await iniciarEvento(A);
+  await A.subir();
+  A.red = 'llega';                       // la cuenta recibe la venta 1, pero la respuesta se pierde
+  await vender(A, 'uno');
+  await dormir(100);
+  assert.deepEqual(verNube(), ['#1 uno']);
+  const [primero] = A.pendientes();
+  assert.equal(primero.enviado, true);
+  for (const nombre of ['dos', 'tres', 'cuatro']) await vender(A, nombre);
+  const lista = A.pendientes();
+  assert.equal(lista.length, 2);         // el que partió, intacto, y uno solo con las otras tres
+  assert.deepEqual(lista[0], primero);
+  assert.equal(lista[1].mio.ventas.length, 3);
+  A.red = 'sin';
+  await A.abrir();                       // aunque se cierre la app en ese momento
+  await A.caja.recuperarEvento();
+  await vender(A, 'cinco');
+  assert.deepEqual(A.pendientes()[0], primero);
+  await A.subir();
+  assert.deepEqual(verNube(), ['#1 uno', '#2 dos', '#3 tres', '#4 cuatro', '#5 cinco']);
+});
+
+test('se corta la app con ventas pendientes y se abre sin señal: el evento sigue con todas', opciones, async () => {
+  for (const red of ['sin', 'nunca']) {
+    A = nuevoCelular('A');
+    A.guardado.set('tetristruck-cuenta', UID);
+    corrida += 1;
+    nube.set(`negocios/${UID}/eventos/feria`, { contenido: structuredClone(feria), cambios: [] });
+    await A.abrir();
+    await iniciarEvento(A);
+    await vender(A, 'subida');
+    await A.subir();
+    A.red = red;
+    for (const nombre of ['a', 'b', 'c']) await vender(A, nombre);
+    A.memoria.noAtendidos.push({ id: 'no-1', productoId: 'completo-italiano', hora: 'x' });
+    await A.caja.guardarAvance();
+    await A.abrir();
+    assert.equal(await A.caja.recuperarEvento(), true, red);
+    assert.deepEqual(ver(A.memoria), ['#1 subida', '#2 a', '#3 b', '#4 c'], red);
+    assert.equal(A.memoria.noAtendidos.length, 1);
+    assert.equal(A.memoria.cajaEvento.ultimoNumero, 4);
+    assert.equal(A.memoria.cajaEvento.sencilloInicial, 30000);
+    await vender(A, 'd');
+    await A.subir();
+    assert.deepEqual(verNube(), ['#1 subida', '#2 a', '#3 b', '#4 c', '#5 d'], red);
+  }
+});
+
+test('20 ventas seguidas con Firebase que no responde: sin esperar 4 segundos por venta', opciones, async (t) => {
+  await A.abrir();
+  await iniciarEvento(A);
+  await A.subir();
+  A.red = 'nunca';
+  const partio = performance.now();
+  for (let i = 1; i <= 20; i += 1) await vender(A, `v${i}`);
+  const total = performance.now() - partio;   // tiempo real, no el del reloj rápido
+  t.diagnostic(`20 ventas: ${total.toFixed(0)} ms en total, ${(total / 20).toFixed(1)} ms cada una`);
+  assert.ok(total < 200 * 2, `demoró ${total} ms`);   // una sola espera de 4 s serían 200 ms aquí
+  await A.subir();
+  assert.equal(enNube().contenido.ventas.length, 20);
+});
+
+test('500 ventas sin señal: siguen rápidas, en un solo cambio, y caben de sobra', opciones, async (t) => {
+  await A.abrir();
+  await iniciarEvento(A);
+  await A.subir();
+  A.red = 'sin';
+  for (let i = 1; i < 500; i += 1) {
+    A.memoria.cajaEvento.ultimoNumero += 1;
+    A.memoria.ventas.push({ id: `venta-${i}-abcdefgh`, eventoId: 'feria', hora: new Date().toISOString(), numero: i, canal: 'whatsapp',
+      nombre: 'María González', telefono: '9 1234 5678', retiro: '14:30', total: 11100, medioPago: 'transferencia', pagado: true,
+      verificada: true, listo: new Date().toISOString(), items: ['completo-italiano', 'papas-fritas', 'bebida'].map((productoId) => ({ productoId, cantidad: 2, precio: 2800 })) });
+    if (i % 100 === 0) await A.caja.guardarAvance();
+  }
+  const partio = performance.now();
+  await vender(A, 'la 500');
+  t.diagnostic(`la venta 500 demora ${(performance.now() - partio).toFixed(0)} ms`);
+  assert.equal(A.pendientes().length, 1);
+  await A.subir();
+  const [enFirestore, enNavegador] = [tamanoDocumento(enNube().contenido), A.guardado.get(`tetristruck-copia-${UID}-eventos/feria`).length];
+  t.diagnostic(`500 ventas: ${Math.round(enFirestore / 1024)} KB en Firestore (${Math.round(enFirestore / 10485.76)} % de 1 MB) y ${Math.round(enNavegador / 1000)} mil caracteres en el navegador`);
+  assert.equal(enNube().contenido.ventas.length, 500);
+  assert.ok(enFirestore < 300000);
+});
+
+test('si el navegador se llena, se borra la copia del evento cerrado más antiguo, no la venta', opciones, async () => {
+  for (const [id, fecha] of [['viejo', '2026-01-01'], ['nuevo', '2026-06-01']]) {
+    nube.set(`negocios/${UID}/eventos/${id}`, { contenido: { ...feria, id, fecha, estado: 'cerrado', relleno: 'x'.repeat(5000) }, cambios: [] });
+  }
+  await A.abrir();
+  await iniciarEvento(A);
+  await A.subir();
+  A.espacio = [...A.guardado.values()].join('').length + 100;
+  A.red = 'sin';
+  for (let i = 1; i <= 8; i += 1) await vender(A, `v${i}`);
+  assert.equal(A.guardado.has(`tetristruck-copia-${UID}-eventos/viejo`), false);
+  assert.equal(A.guardado.has(`tetristruck-copia-${UID}-eventos/nuevo`), true);
+  await A.abrir();
+  assert.deepEqual((await A.datos.leerEventos()).map((e) => e.id), ['nuevo', 'feria']);
+  assert.match(A.avisos().join(), /Falta 1 evento antiguo/);
+  A.espacio = Infinity;
+  await A.subir();
+  assert.equal((await A.datos.leerEventos()).length, 3);
+  assert.doesNotMatch(A.avisos().join(), /Falta/);
+});
+
+// ---------- La lista ----------
+
+test('sin internet se ven los eventos conocidos y los creados sin señal; si nunca se leyó, avisa', opciones, async () => {
+  A.red = 'sin';
+  await A.abrir();
+  await assert.rejects(A.datos.leerEventos(), { code: 'sin-copia' });
+  A.red = 'bien';
+  await A.abrir();
+  assert.equal((await A.datos.leerEventos()).length, 1);
+  A.red = 'sin';
+  await A.abrir();
+  const { id, ...sinId } = feria;
+  const creado = await A.datos.guardarEvento({ ...sinId, fecha: '2027-02-01' });
+  await A.datos.guardarEvento({ ...await A.datos.leerEvento(creado.id), lugar: 'Parque' });
+  await A.abrir();
+  assert.deepEqual((await A.datos.leerEventos()).map((e) => e.id), ['feria', creado.id]);
+  await A.subir();
+  assert.equal(enNube(creado.id).contenido.lugar, 'Parque');
+  await B.abrir();
+  assert.equal((await B.datos.leerEventos()).length, 2);
+});
+
+test('una cuenta sin eventos sí responde "vacía", también después sin internet', opciones, async () => {
+  nube.clear();
+  await A.abrir();
+  assert.deepEqual(await A.datos.leerEventos(), []);
+  A.red = 'sin';
+  await A.abrir();
+  assert.deepEqual(await A.datos.leerEventos(), []);
+});
+
+test('sin permiso falla: no muestra la copia ni una lista vacía', opciones, async () => {
+  await A.abrir();
+  await A.datos.leerEventos();
+  A.red = 'prohibido';
+  await assert.rejects(A.datos.leerEventos(), { code: 'permission-denied' });
+});
+
+test('dos pantallas cambian partes distintas del mismo evento: quedan las dos', opciones, async () => {
+  await A.abrir();
+  await B.abrir();
+  const [enA, enB] = [await A.datos.leerEvento('feria'), await B.datos.leerEvento('feria')];
+  await A.datos.guardarEvento({ ...enA, lugar: 'Parque' });
+  await A.subir();
+  await B.datos.guardarEvento({ ...enB, compras: [{ insumoId: 'palta', comprado: true }] });
+  await B.subir();
+  assert.equal(enNube().contenido.lugar, 'Parque');
+  assert.equal(enNube().contenido.compras.length, 1);
+});
+
+// ---------- Eliminar ----------
+
+test('eliminar sin internet: no reaparece por un cambio atrasado de otro celular', opciones, async () => {
+  await A.abrir();
+  await B.abrir();
+  await A.datos.leerEventos();
+  const enB = await B.datos.leerEvento('feria');
+  B.red = 'sin';
+  await B.datos.guardarEvento({ ...enB, lugar: 'Otro lugar' });
+  A.red = 'sin';
+  await A.datos.eliminarEvento('feria');
+  assert.equal(await A.datos.leerEvento('feria'), null);
+  await A.abrir();
+  assert.deepEqual(await A.datos.leerEventos(), []);
+  await A.subir();
+  await B.subir();
+  assert.equal(enNube().eliminado, true);
+  assert.deepEqual(await A.datos.leerEventos(), []);
+  assert.deepEqual(await B.datos.leerEventos(), []);
+});
+
+test('eliminar un evento que otro celular ya estaba vendiendo: no se elimina, y avisa', opciones, async () => {
+  await A.abrir();
+  await A.datos.leerEventos();
+  await B.abrir();
+  await iniciarEvento(B);
+  await vender(B, 'cliente');
+  await B.subir();
+  A.red = 'sin';
+  await A.datos.eliminarEvento('feria');
+  await A.subir();
+  await dormir(50);
+  assert.deepEqual(verNube(), ['#1 cliente']);
+  assert.equal((await A.datos.leerEventos()).length, 1);
+  assert.match(A.avisos().join(), /"Feria" \(09-01\) no se eliminó/);
+});
+
+test('ventas sin señal que llegan a un evento ya eliminado: vuelve a aparecer completo, y avisa', opciones, async () => {
+  await B.abrir();
+  await iniciarEvento(B);              // con señal solo el inicio… y luego nada
+  await B.subir();
+  nube.set(`negocios/${UID}/eventos/feria`, { contenido: { ...structuredClone(feria), carga: { elegida: [] } }, cambios: [] });
+  B.red = 'sin';
+  await vender(B, 'cliente');
+  await A.abrir();
+  await A.datos.eliminarEvento('feria');
+  await A.subir();
+  assert.equal(enNube().eliminado, true);
+  await B.subir();
+  await vender(B, 'otro');
+  await B.subir();
+  assert.equal(enNube().eliminado, undefined);
+  assert.deepEqual(verNube(), ['#1 cliente', '#2 otro']);
+  assert.deepEqual(enNube().contenido.carga, { elegida: [] });
+  assert.equal((await A.datos.leerEventos()).length, 1);
+  assert.match(A.avisos().join(), /no se eliminó/);
+});
+
+// ---------- Ventas después del cierre ----------
+
+test('una venta atrasada a un evento cerrado se guarda, no lo reabre y se avisa', opciones, async () => {
+  await cajaYCocina();
+  B.red = 'sin';
+  await vender(B, 'atrasada');
+  B.memoria.noAtendidos.push({ id: 'no-1', productoId: 'completo-italiano', hora: 'x' });
+  await B.caja.guardarAvance();
+  await cerrar(A);
+  await A.subir();
+  assert.equal(enNube().contenido.estado, 'cerrado');
+  assert.deepEqual(A.avisos(), []);               // un cierre normal no avisa nada
+  await B.subir();
+  const final = enNube().contenido;
+  assert.equal(final.estado, 'cerrado');
+  assert.equal('enCurso' in final, false);
+  assert.equal(final.cierre.totalVendido, 10000);
+  assert.equal(final.ventas.length, 5);
+  assert.equal(final.cierre.noAtendidos.length, 1);
+  assert.match(B.avisos().join(), /"Feria" \(09-01\): hay ventas que llegaron después del cierre \(\$2\.500\)/);
+  await A.datos.leerEventos();
+  assert.match(A.avisos().join(), /después del cierre/);
+  // La ✕ lo cierra para siempre en ese celular.
+  A.cerrarAvisos();
+  await A.abrir();
+  await A.datos.leerEventos();
+  assert.deepEqual(A.avisos(), []);
+});
+
+test('si otro celular cerró el evento, la Caja que sigue vendiendo no pierde ventas en silencio', opciones, async () => {
+  await cajaYCocina();
+  await cerrar(A);
+  await A.subir();
+  await vender(B, 'v5');
+  await B.subir();
+  await vender(B, 'v6');     // B ya sabe que está cerrado
+  await B.subir();
+  assert.equal(enNube().contenido.estado, 'cerrado');
+  assert.deepEqual(verNube().slice(4), ['#5 v5', '#6 v6']);
+  assert.match(B.avisos().join(), /\$5\.000/);
+});
+
+test('en Cierre se ve que otro celular ya cerró el evento, sin demorar las ventas', opciones, async () => {
+  await cajaYCocina();
+  await cerrar(A);
+  await A.subir();
+  assert.equal((await B.datos.leerEvento('feria')).estado, 'en-curso');   // en Caja: lo que ya conocía, al tiro
+  B.location.hash = '#cierre';
+  const visto = await B.datos.leerEvento('feria');
+  assert.equal(visto.estado, 'cerrado');
+  assert.equal(visto.cierre.totalVendido, 10000);
+  // Con una venta sin guardar se sigue entregando "en curso", para que Caja la guarde.
+  await vender(B, 'v5');
+  await B.subir();
+  assert.equal(verNube().length, 5);
+  assert.equal((await B.datos.leerEvento('feria')).estado, 'cerrado');
+  // Con mala señal espera 4 segundos como máximo, y responde con lo que conoce.
+  for (const red of ['nunca', 'sin']) {
+    B.red = red;
+    const antes = Date.now();
+    assert.equal((await B.datos.leerEvento('feria')).estado, 'cerrado');
+    assert.ok(Date.now() - antes < 6000, red);
+  }
+});
+
+test('el cierre junta lo que Cocina anotó en otro celular', opciones, async () => {
+  await cajaYCocina();
+  await marcarListo(B, 2);
+  B.memoria.incidentes.push({ id: 'incidente-1', insumoId: 'palta', cantidad: 10 });
+  await B.caja.guardarAvance();
+  await B.subir();
+  await cerrar(A);
+  await A.subir();
+  assert.equal(verNube()[1], '#2 caja2 LISTO');
+  assert.equal(enNube().contenido.cierre.incidentes.length, 1);
+});
+
+// ---------- Junto con Caja, Cierre y Calendario ----------
+
+test('Inicio lee los eventos justo mientras Caja recupera el suyo: el "listo" no se borra', opciones, async () => {
+  await cajaYCocina();
+  await A.abrir();
+  // El Menú demora: Caja ya leyó el evento, pero todavía no termina de abrirlo.
+  let abrirMenu;
+  const menuListo = new Promise((seguir) => { abrirMenu = seguir; });
+  A.foto = async (ruta) => { if (ruta.endsWith('datos/menu')) await menuListo; return foto(ruta); };
+  const recuperando = A.caja.recuperarEvento();
+  await dormir(200);
+  await marcarListo(B, 1);
+  await B.subir();
+  await A.datos.leerEventos();   // Inicio, revisando las cargas: esta lectura sí trae el "listo"
+  abrirMenu();
+  assert.equal(await recuperando, true);
+  A.foto = foto;
+  assert.equal(A.memoria.ventas[0].listo, null);   // Caja no lo vio
+  await vender(A, 'caja5');
+  await A.subir();
+  assert.deepEqual(verNube(), ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4', '#5 caja5']);
+});
+
+test('"No vino" en Caja y "listo" en Cocina: se guardan los dos, y la comida no vuelve al camión', opciones, async () => {
+  await A.abrir();
+  await A.datos.guardarEvento({ ...await A.datos.leerEvento('feria'), stockInicial: { vienesa: 10 }, cargaConfirmadaEn: 'x' });
+  await iniciarEvento(A);
+  const porPagar = { canal: 'whatsapp', pagado: false, medioPago: null };
+  await vender(A, 'Ana', porPagar);
+  await vender(A, 'Beto', porPagar);
+  await A.subir();
+  await B.abrir();
+  await B.caja.recuperarEvento();
+  await marcarListo(B, 1);
+  await B.subir();
+  for (const venta of A.memoria.ventas) venta.anulada = true;   // ninguno de los dos vino
+  await A.caja.guardarAvance();
+  await A.subir();
+  const [ana, beto] = enNube().contenido.ventas;
+  assert.deepEqual([ana, beto].map(A.memoria.volvioAlCamion), [false, true]);
+  // Al abrir de nuevo, el camión descuenta solo lo de Ana, que ya estaba cocinado.
+  await A.abrir();
+  await A.caja.recuperarEvento();
+  assert.equal(A.memoria.stock.vienesa.cantidad, 9);
+});
+
+test('cierre.porProducto llega completo, y una venta atrasada o un segundo cierre no lo cambian', opciones, async () => {
+  const { resultadoPorProducto } = await import('./logica/mermas.js');
+  const { registroDesdeEvento } = await import('./logica/historial.js');
+  const { gananciaPorProducto } = await import('./logica/reportes.js');
+  await cajaYCocina();
+  const cerrarConProductos = async (celular) => {
+    const { ventas, productos, insumos } = celular.memoria;
+    const porProducto = resultadoPorProducto(ventas, productos, insumos);
+    await celular.caja.guardarCierre({ totalVendido: ventas.length * 2500, mermas: [], noAtendidos: [], agotamientos: {}, incidentes: [], porProducto });
+    return porProducto;
+  };
+  B.red = 'sin';
+  await vender(B, 'atrasada');
+  const esperado = await cerrarConProductos(A);
+  assert.equal(esperado[0].unidades, 4);
+  await A.subir();
+  await cerrarConProductos(B);   // el otro celular también lo cierra, con 5 ventas
+  await B.subir();
+  const final = enNube().contenido;
+  assert.equal(final.ventas.length, 5);
+  assert.deepEqual(final.cierre.porProducto, esperado);
+  assert.equal(final.cierre.porProducto[0].vendido, final.cierre.totalVendido);
+  const [leido] = await A.datos.leerEventos();
+  assert.equal(gananciaPorProducto([registroDesdeEvento(leido)])[0].ganancia, esperado[0].ganancia);
+});
+
+test('lo reservado de la bodega se ve desde otro celular, y se libera al cargar el camión o eliminar', opciones, async () => {
+  const { reservado, porQueRevisarCarga } = await import('./logica/reservas.js');
+  const { conCargaConfirmada, sinCargaConfirmada } = await import('./logica/inventario.js');
+  const HOY = '2027-01-01';
+  const elegir = (cantidad) => ({ carga: { productos: [{ productoId: 'completo-italiano', sugerido: 5, elegido: 5 }], sugerida: [], elegida: [{ insumoId: 'papas', cantidad }] }, compras: [] });
+  const enBodega = async (celular) => reservado(await celular.datos.leerEventos(), HOY).papas ?? 0;
+  await A.abrir();
+  await B.abrir();
+  await A.datos.guardarEvento({ ...await A.datos.leerEvento('feria'), ...elegir(5000) });
+  const { id: ignorado, ...datos } = feria;
+  const domingo = await A.datos.guardarEvento({ ...datos, fecha: '2027-01-10', ...elegir(3000) });
+  await A.subir();
+  assert.equal(await enBodega(B), 8000);
+  // Con 5 kg en bodega alcanza para el sábado; avisa el domingo.
+  const eventos = await B.datos.leerEventos();
+  const revisar = eventos.map((evento) => porQueRevisarCarga(evento, { eventos, bodega: { papas: 5000 }, idsDelMenu: new Set(['completo-italiano']), hoy: HOY }));
+  assert.deepEqual(revisar, ['', 'no-alcanza']);
+  await A.datos.leerEventos();
+  // Inventario carga el camión del sábado sin señal: en ese celular se libera al tiro, en el otro al subir.
+  A.red = 'sin';
+  await A.datos.guardarEvento(conCargaConfirmada(await A.datos.leerEvento('feria'), { papas: 5000 }));
+  assert.deepEqual([await enBodega(A), await enBodega(B)], [3000, 8000]);
+  await A.subir();
+  assert.equal(await enBodega(B), 3000);
+  await B.datos.guardarEvento(sinCargaConfirmada(await B.datos.leerEvento('feria')));
+  await B.subir();
+  assert.equal(await enBodega(A), 8000);
+  await B.datos.eliminarEvento(domingo.id);
+  await B.subir();
+  assert.equal(await enBodega(A), 5000);
+  assert.equal([...nube.values()].some(({ contenido }) => 'lectura' in contenido), false);   // el número no se guarda
+});
+
+test('compras: el mismo insumo dos veces (al rehacer la carga) no borra lo que marcó otro celular', opciones, async () => {
+  const { marcarComprado, actualizarCompras } = await import('./logica/compras.js');
+  const compra = (insumoId, cantidad) => ({ insumoId, unidadesDeCompra: 1, cantidad, costoEstimado: 1000, comprado: false, precio: null, fecha: null });
+  const verCompras = () => enNube().contenido.compras.map((c) => `${c.insumoId} ${c.cantidad}${c.comprado ? ' ✓' : ''}`);
+  await A.abrir();
+  await B.abrir();
+  const cambiar = async (celular, funcion) => {
+    const evento = await celular.datos.leerEvento('feria');
+    await celular.datos.guardarEvento({ ...evento, compras: funcion(evento.compras) });
+  };
+  await cambiar(A, () => marcarComprado([compra('papas', 5000), compra('pan', 20)], 0, 9000, 'x'));
+  await A.subir();
+  await B.datos.leerEvento('feria');
+  // A rehace la carga (faltan más papas) mientras B, sin señal, compra el pan.
+  B.red = 'sin';
+  await cambiar(B, (compras) => marcarComprado(compras, 1, 3000, 'x'));
+  await cambiar(A, (compras) => actualizarCompras(compras, [compra('papas', 2000), compra('pan', 20)]));
+  await A.subir();
+  await B.subir();
+  assert.deepEqual(verCompras(), ['papas 5000 ✓', 'papas 2000', 'pan 20 ✓']);
+  // Ahora con la lista repetida en los dos: cada uno compra una cosa.
+  await cambiar(A, (compras) => compras.map((c) => (c.insumoId === 'pan' ? compra('pan', 20) : c)));
+  await A.subir();
+  await B.datos.leerEvento('feria');
+  B.red = 'sin';
+  await cambiar(B, (compras) => marcarComprado(compras, 1, 4000, 'x'));
+  await cambiar(A, (compras) => marcarComprado(compras, 2, 3000, 'x'));
+  await A.subir();
+  await B.subir();
+  assert.deepEqual(verCompras(), ['papas 5000 ✓', 'papas 2000 ✓', 'pan 20 ✓']);
+});
+
+// ---------- Cuenta: subir, salir, cambiar de sesión ----------
+
+test('subir los eventos del navegador: solo los que faltan, sin duplicar ni revivir eliminados', opciones, async () => {
+  const locales = [feria, { ...feria, id: 'mio', ventas: [{ numero: 1, total: 100 }] }, { ...feria, id: 'borrado' }];
+  A.guardado.set('tetristruck-eventos', JSON.stringify(locales));
+  nube.set(`negocios/${UID}/eventos/feria`, { contenido: { ...feria, lugar: 'El de la cuenta' }, cambios: [] });
+  nube.set(`negocios/${UID}/eventos/borrado`, { contenido: { ...feria, id: 'borrado' }, cambios: [], eliminado: true });
+  await A.abrir();
+  const { faltan, enCuenta } = await A.eventos.revisarEventosPorSubir();
+  assert.deepEqual([faltan.map((e) => e.id), enCuenta], [['mio'], 1]);
+  await A.eventos.subirEventosDelNavegador();
+  await A.eventos.subirEventosDelNavegador();
+  assert.deepEqual((await A.datos.leerEventos()).map((e) => e.id).sort(), ['feria', 'mio']);
+  assert.equal(enNube().contenido.lugar, 'El de la cuenta');
+  assert.equal(enNube('mio').contenido.ventas[0].id, 'venta-antiguo-1');
+  assert.deepEqual(JSON.parse(A.guardado.get('tetristruck-eventos')), locales);
+  const ejemplos = eventosPasados.map(({ evento }) => evento.id);
+  assert.equal([...nube.keys()].some((ruta) => ejemplos.includes(ruta.split('/').at(-1))), false);
+});
+
+test('al cerrar sesión se borran las copias, pero no los pendientes', opciones, async () => {
+  await A.abrir();
+  await A.datos.leerEventos();
+  A.red = 'sin';
+  await A.datos.guardarEvento({ ...await A.datos.leerEvento('feria'), lugar: 'Parque' });
+  A.red = 'nunca';
+  await A.firebase.cerrarSesion();
+  assert.deepEqual([...A.guardado.keys()].filter((clave) => clave.startsWith('tetristruck-copia')), []);
+  assert.deepEqual(A.avisos(), []);
+  assert.equal(A.pendientes().length, 1);
+  assert.deepEqual(await A.datos.leerEventos(), []);   // los del navegador
+  A.auth.currentUser = { uid: UID };
+  A.guardado.set('tetristruck-cuenta', UID);
+  A.red = 'bien';
+  await A.abrir();
+  assert.equal((await A.datos.leerEventos())[0].lugar, 'Parque');
+  await A.subir();
+  assert.equal(enNube().contenido.lugar, 'Parque');
+});
+
+test('si se cierra la sesión con un evento abierto en pantalla, no se guarda en el lado equivocado', opciones, async () => {
+  await A.abrir();
+  const evento = await A.datos.leerEvento('feria');
+  await A.firebase.cerrarSesion();
+  await assert.rejects(A.datos.guardarEvento({ ...evento, lugar: 'x' }), { code: 'sesion-cambiada' });
+  assert.equal(A.guardado.has('tetristruck-eventos'), false);
+});
+
+// ---------- Agrupar da lo mismo que no agrupar ----------
+
+test('agrupar cambios al azar deja el evento igual que subirlos de a uno', async () => {
+  let semilla = 7;
+  const azar = (n) => { semilla = (semilla * 16807) % 2147483647; return semilla % n; };
+  const ruta = 'eventos/x';
+  for (let vuelta = 0; vuelta < 60; vuelta += 1) {
+    const cuenta = new Map([[ruta, { contenido: { id: 'x', estado: 'en-curso', ventas: [], enCurso: { agotamientos: {}, noAtendidos: [], incidentes: [], ultimoNumero: 0 } }, cambios: [] }]]);
+    const juntos = structuredClone(cuenta);
+    const conRed = (donde, internet) => {
+      let lista = [];
+      return crearSincronizador({ enLinea: internet, pendientes: { leer: () => structuredClone(lista), escribir: (l) => { lista = structuredClone(l); } },
+        nube: { leer: async (r) => structuredClone(donde.get(r)), transaccion: async (r, f) => { const n = f(structuredClone(donde.get(r))); if (n) donde.set(r, structuredClone(n)); } } });
+    };
+    let senal = true;
+    const [deAUno, agrupado] = [conRed(cuenta, () => true), conRed(juntos, () => senal)];
+    await deAUno.leer(ruta); await agrupado.leer(ruta);
+    senal = false;
+    let base = structuredClone(cuenta.get(ruta).contenido);
+    for (let paso = 0; paso < 8; paso += 1) {
+      const mio = structuredClone(base);
+      const accion = azar(6);
+      if (accion <= 1) { mio.enCurso.ultimoNumero += 1; mio.ventas.push({ id: `v${paso}`, numero: mio.enCurso.ultimoNumero, listo: null, hora: `h${paso}` }); }
+      if (accion === 2 && mio.ventas.length) { const venta = mio.ventas[azar(mio.ventas.length)]; venta.listo = venta.listo ? null : 'hora'; }
+      if (accion === 3) { if (mio.enCurso.agotamientos.pan) delete mio.enCurso.agotamientos.pan; else mio.enCurso.agotamientos.pan = 'hora'; }
+      if (accion === 4) { if (mio.stockInicial) { delete mio.stockInicial; delete mio.cargaConfirmadaEn; } else { mio.stockInicial = { pan: azar(5) }; mio.cargaConfirmadaEn = 'hora'; } }
+      if (accion === 5) mio.enCurso.noAtendidos.push({ id: `n${paso}` });
+      await deAUno.guardar(ruta, mio, base); await deAUno.subir();
+      await agrupado.guardar(ruta, mio, base);
+      base = mio;
+    }
+    senal = true;
+    assert.ok(agrupado.cuantosPendientes() <= 1);
+    await agrupado.subir();
+    assert.deepEqual(juntos.get(ruta).contenido, cuenta.get(ruta).contenido, `vuelta ${vuelta}`);
+    assert.deepEqual(juntos.get(ruta).contenido, base);
+  }
+});

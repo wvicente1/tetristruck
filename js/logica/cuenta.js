@@ -10,6 +10,7 @@
 // 3. Sin internet el cambio queda pendiente, y se aplica igual cuando vuelve la señal.
 // 4. Cada dato leído o subido deja una copia en este dispositivo, para poder verlo sin internet.
 // Si los dos cambian el MISMO dato (ej.: el precio del mismo producto), queda lo último que se sube.
+// Los eventos van en un documento cada uno y se juntan con sus propias reglas: ver combinarEvento.
 
 // ---------- ¿En la cuenta o en el navegador? ----------
 
@@ -31,6 +32,11 @@ export const RUTAS = {
   negocio: 'datos/negocio',
   contabilidad: 'privado/contabilidad',   // aparte, para poder cerrársela a Caja y Cocina en la etapa 2
 };
+
+// Los eventos no son un documento sino una lista de ellos: 'eventos/{id}'.
+export const EVENTOS = 'eventos';
+export const rutaDeEvento = (id) => `${EVENTOS}/${id}`;
+const esEvento = (ruta) => ruta.startsWith(`${EVENTOS}/`);
 
 // ('abc', 'datos/menu') → ['negocios', 'abc', 'datos', 'menu']
 export function partesDeRuta(uid, ruta) {
@@ -97,14 +103,26 @@ function combinarObjetos(base, mio, suyo) {
   return resultado;
 }
 
+// En las compras un insumo puede estar dos veces (lo ya comprado y lo que falta, al rehacer la carga):
+// se reconocen como "papas 1" y "papas 2", por su orden en la lista.
+const esListaDeInsumos = (lista) => lista.every((elemento) => typeof elemento?.insumoId === 'string');
+
+function conTurno(lista) {
+  const veces = {};
+  return lista.map((elemento) => {
+    veces[elemento.insumoId] = (veces[elemento.insumoId] ?? 0) + 1;
+    return [`${elemento.insumoId} ${veces[elemento.insumoId]}`, elemento];
+  });
+}
+
 function combinarListas(base, mio, suyo) {
   if ([base, mio, suyo].every(esListaDeTextos)) {
     const queda = suyo.filter((texto) => mio.includes(texto) || !base.includes(texto));
     return [...queda, ...mio.filter((texto) => !suyo.includes(texto) && !base.includes(texto))];
   }
   const clave = claveDeListas(base, mio, suyo);
-  if (!clave) return mio;
-  const porClave = (lista) => new Map(lista.map((elemento) => [elemento[clave], elemento]));
+  if (!clave && ![base, mio, suyo].every(esListaDeInsumos)) return mio;
+  const porClave = (lista) => new Map(clave ? lista.map((elemento) => [elemento[clave], elemento]) : conTurno(lista));
   const [enBase, enMio, enSuyo] = [base, mio, suyo].map(porClave);
   return [...new Set([...enSuyo.keys(), ...enMio.keys()])]
     .map((id) => combinar(enBase.get(id), enMio.get(id), enSuyo.get(id)))
@@ -133,7 +151,121 @@ export function combinarMenu(base, mio, suyo) {
   return faltan.length > 0 ? { ...menu, insumos: [...menu.insumos, ...faltan] } : menu;
 }
 
+// ---------- Juntar un evento ----------
+// Caja guarda siempre su lista completa, desde su memoria. Que ahí falte una venta no significa que se
+// borró: la anotó otro celular. Por eso ventas, no atendidos e incidentes nunca se borran al juntar.
+
+const LISTAS_DE_CAJA = { noAtendidos: 'no-atendido', incidentes: 'incidente' };   // campo → prefijo de su id
+const ORDEN_ESTADOS = ['planificado', 'en-curso', 'cerrado'];
+
+// Los eventos antiguos no traen ids. Se ponen según el lugar en la lista, igual que conIds en
+// js/pestanas/evento-guardado.js (Matias): así la misma venta tiene el mismo id en todos lados.
+export function eventoConIds(evento) {
+  const conIds = (lista, prefijo) => lista.map((dato, i) => (dato.id ? dato : { ...dato, id: `${prefijo}-antiguo-${i + 1}` }));
+  const resultado = { ...evento };
+  if (Array.isArray(evento.ventas)) resultado.ventas = conIds(evento.ventas, 'venta');
+  for (const parte of ['enCurso', 'cierre']) {
+    if (!esObjeto(evento[parte])) continue;
+    resultado[parte] = { ...evento[parte] };
+    for (const [campo, prefijo] of Object.entries(LISTAS_DE_CAJA)) {
+      if (Array.isArray(evento[parte][campo])) resultado[parte][campo] = conIds(evento[parte][campo], prefijo);
+    }
+  }
+  return resultado;
+}
+
+// Une dos listas por id, sin borrar nada. De cada elemento se toma solo lo que "mio" cambió.
+function unirPorId(base, mio, suyo) {
+  if (!mio) return suyo;
+  if (!suyo) return mio;
+  const [enBase, enMio] = [base ?? [], mio].map((lista) => new Map(lista.map((dato) => [dato.id, dato])));
+  const unidos = suyo.map((dato) => {
+    const propio = enMio.get(dato.id);
+    enMio.delete(dato.id);
+    if (!propio) return dato;
+    const antes = enBase.get(dato.id);
+    if (antes) return combinar(antes, propio, dato);
+    // No se sabe cómo estaba: un campo vacío no borra uno con dato (ej.: el "listo" de Cocina).
+    const conDato = Object.fromEntries(Object.entries(propio).filter(([campo, valor]) => valor !== null || !(campo in dato)));
+    return { ...dato, ...conDato };
+  });
+  return [...unidos, ...enMio.values()];
+}
+
+// { productoId: hora }. Borrar uno sí cuenta (volvió a haber stock); si los dos lo anotaron, la primera hora.
+function combinarAgotamientos(base = {}, mio = {}, suyo = {}) {
+  const resultado = combinar(base, mio, suyo);
+  return Object.fromEntries(Object.entries(resultado).map(([id, hora]) => (
+    [id, !(id in base) && id in suyo && suyo[id] < hora ? suyo[id] : hora]
+  )));
+}
+
+function combinarEnCurso(base = {}, mio, suyo, ventas) {
+  if (!mio || !suyo) return mio ?? suyo;
+  const junto = { ...combinar(base, mio, suyo), agotamientos: combinarAgotamientos(base.agotamientos, mio.agotamientos, suyo.agotamientos) };
+  for (const campo of Object.keys(LISTAS_DE_CAJA)) junto[campo] = unirPorId(base[campo], mio[campo], suyo[campo]);
+  // El próximo pedido parte desde el número más alto.
+  junto.ultimoNumero = Math.max(mio.ultimoNumero ?? 0, suyo.ultimoNumero ?? 0, ...(ventas ?? []).map((venta) => venta.numero ?? 0));
+  return junto;
+}
+
+// Vale el primer cierre que llegó. Lo que otro celular anotó y no alcanzó a entrar se suma a sus listas,
+// que son las que usa la sugerencia de carga. Los totales no se tocan: ver diferenciaConCierre.
+function combinarCierre(base, mio, suyo, enCurso) {
+  const cierre = suyo.cierre ?? mio.cierre;
+  if (!cierre || !enCurso) return cierre;
+  const yaEstaban = base.enCurso?.agotamientos ?? {};
+  const nuevos = Object.entries(enCurso.agotamientos ?? {}).filter(([id]) => !(id in yaEstaban));
+  const resultado = { ...cierre, agotamientos: { ...Object.fromEntries(nuevos), ...cierre.agotamientos } };
+  for (const campo of Object.keys(LISTAS_DE_CAJA)) resultado[campo] = unirPorId([], cierre[campo], enCurso[campo]) ?? [];
+  return resultado;
+}
+
+// "base" es lo que esa pantalla conocía, no lo que hay ahora en la cuenta: así un "listo" vacío que
+// siempre estuvo vacío en Caja no borra el que marcó Cocina, pero quitarlo a propósito sí funciona.
+export function combinarEvento(base, mio, suyoComoEsta) {
+  const suyo = eventoConIds(suyoComoEsta);
+  const separar = ({ ventas, enCurso, cierre, estado, ...resto }) => resto;
+  const evento = { ...combinar(separar(base), separar(mio), separar(suyo)) };
+
+  const ventas = unirPorId(base.ventas, mio.ventas, suyo.ventas);
+  // En orden de hora: dos celulares sin señal suben sus ventas en bloques.
+  if (ventas) evento.ventas = ventas.every((venta) => venta.hora) ? [...ventas].sort((a, b) => a.hora.localeCompare(b.hora)) : ventas;
+
+  // El estado solo avanza: un cambio atrasado no reabre un evento cerrado.
+  const lugar = Math.max(...[mio, suyo].map(({ estado }) => ORDEN_ESTADOS.indexOf(estado)));
+  const estado = ORDEN_ESTADOS[lugar] ?? mio.estado ?? suyo.estado;
+  if (estado !== undefined) evento.estado = estado;
+
+  const enCurso = combinarEnCurso(base.enCurso, mio.enCurso, suyo.enCurso, ventas);
+  const cierre = combinarCierre(base, mio, suyo, enCurso);
+  if (cierre) evento.cierre = cierre;
+  else if (enCurso) evento.enCurso = enCurso;
+  return evento;
+}
+
+// Lo que hay que recordar de un evento para saber después si alguien lo usó.
+function resumenDeUso({ ventas, estado, cargaConfirmadaEn }) {
+  return { ventas: (ventas ?? []).map((venta) => venta.id), estado, cargaConfirmadaEn };
+}
+
+// ¿Desde "antes" le anotaron ventas, lo iniciaron, lo cerraron o cargaron el camión? Entonces no se elimina.
+function seUsoDespues(antes, evento) {
+  const conocidas = new Set(antes.ventas);
+  return (evento.ventas ?? []).some((venta) => !conocidas.has(venta.id))
+    || ORDEN_ESTADOS.indexOf(evento.estado) > Math.max(0, ORDEN_ESTADOS.indexOf(antes.estado))
+    || Boolean(evento.cargaConfirmadaEn && evento.cargaConfirmadaEn !== antes.cargaConfirmadaEn);
+}
+
+// Cuánto suman las ventas que el cierre no contó (0 si calza). Pasa si llega una venta atrasada.
+export function diferenciaConCierre({ ventas = [], cierre }) {
+  if (!Number.isFinite(cierre?.totalVendido)) return 0;
+  const cuentan = ventas.filter((venta) => !venta.anulada && venta.pagado !== false);
+  return cuentan.reduce((suma, venta) => suma + venta.total, 0) - cierre.totalVendido;
+}
+
 function combinadorDe(ruta) {
+  if (esEvento(ruta)) return combinarEvento;
   if (ruta === RUTAS.bodega) return combinarBodega;
   if (ruta === RUTAS.menu) return combinarMenu;
   return combinar;
@@ -157,7 +289,10 @@ export function soloCambios(base, mio) {
 function soloCambiosDeLista(base, mio) {
   const clave = claveDeListas(base, mio);
   if (!clave) return { base, mio };
-  const distintoEn = (otra) => (elemento) => !sonIguales(elemento, otra.find((o) => o[clave] === elemento[clave]));
+  const distintoEn = (otra) => {
+    const porClave = new Map(otra.map((elemento) => [elemento[clave], elemento]));
+    return (elemento) => !sonIguales(elemento, porClave.get(elemento[clave]));
+  };
   return { base: base.filter(distintoEn(mio)), mio: mio.filter(distintoEn(base)) };
 }
 
@@ -265,17 +400,27 @@ export function crearEspera({ limite, pausa }) {
 //   devuelve (null = no guardar nada).
 // - pendientes.leer() y pendientes.escribir(lista): los cambios que faltan por subir.
 // - enLinea(): ¿hay internet?   alCambiar({ pendientes, error }): avisa cómo va la subida.
+// - nube.leerLista(coleccion) → Map de ruta → documento, con todos los de esa lista (los eventos).
+// - alVer(documento, anterior): cada vez que se conoce un documento de la cuenta (ver recordar).
+// - alFaltar(cantidad): sin internet, eventos que existen pero ya no tienen copia en este dispositivo.
 // - limitar(promesa): cuánto se espera una lectura antes de usar la copia (ver crearEspera).
 //
 // En Firestore cada documento es { contenido, cambios }. "cambios" son los ids de los últimos ya
 // aplicados: si se corta la señal justo después de guardar, el mismo cambio no se aplica dos veces.
+// Un evento eliminado queda con "eliminado: true" y su contenido: así un cambio atrasado no lo revive, y
+// si otro celular le anotó ventas se puede recuperar completo.
+//
+// En los eventos, los cambios seguidos que todavía no se intentan subir se agrupan en uno (muchas ventas
+// sin señal). Uno que ya partió ("enviado") no se toca más: la cuenta pudo recibirlo aunque no
+// respondiera, y con el mismo id no volvería a aplicarse.
 export function crearSincronizador({
-  nube, pendientes, copias = SIN_COPIAS, enLinea, alCambiar = () => {}, limitar = (promesa) => promesa,
+  nube, pendientes, copias = SIN_COPIAS, enLinea, alCambiar = () => {}, alVer = () => {}, alFaltar = () => {}, limitar = (promesa) => promesa,
   limiteSubida = 30000, limiteDirecto = 20000, avisarA = 4000,
 }) {
   const enNube = new Map();      // ruta → último documento visto en la cuenta (o null si no existe)
   const vistoEn = new Map();     // ruta → turno de lo que hay en enNube
   const enCamino = new Map();    // ruta → { promesa, desde }: lectura que todavía no responde
+  const listasVistas = new Set();   // listas leídas al menos una vez desde que se abrió la app
   const creados = new Map();     // ruta → id del cambio con que este dispositivo creó el documento
   let turno = 0;
   let subiendo = null;           // la subida en curso, o null
@@ -289,37 +434,100 @@ export function crearSincronizador({
       // (el primer cambio anotado no es el nuestro), no se le borra nada.
       const creador = cambio.completo ? cambio.id : cambio.creador;
       const loCreoOtro = creador && documento && documento.cambios[0] !== creador;
-      return juntar(loCreoOtro ? sinBorrados(cambio.base, cambio.mio) : cambio.base, cambio.mio, contenido);
+      const { base = {}, mio = cambio.completo } = cambio;
+      return juntar(loCreoOtro ? sinBorrados(base, mio) : base, mio, contenido);
     }
     if (cambio.completo) return juntar({}, cambio.completo, {});
     // Alguien borró el documento en la consola: se rehace con lo último que se vio.
     return juntar(cambio.base, cambio.mio, enNube.get(cambio.ruta)?.contenido ?? {});
   }
 
-  // Lo que se ve en este dispositivo: lo de la cuenta más los cambios que faltan por subir.
-  function conPendientes(ruta) {
+  // Lo mismo, pero también con eventos eliminados. "actual" y el resultado son { contenido, eliminado } o null.
+  function avanzar(cambio, actual, documento) {
+    if (cambio.eliminar) {
+      return actual && { contenido: actual.contenido, eliminado: actual.eliminado || !seUsoDespues(cambio.visto, actual.contenido) };
+    }
+    const contenido = aplicar(cambio, actual?.contenido ?? null, documento);
+    const eliminado = Boolean(actual?.eliminado) && !seUsoDespues(resumenDeUso(actual.contenido), contenido);
+    return { contenido, eliminado };
+  }
+
+  // Cómo está un documento en este dispositivo: lo de la cuenta más los cambios de "lista" sin subir.
+  function estadoLocal(ruta, lista = pendientes.leer()) {
     const documento = enNube.get(ruta) ?? null;
-    const faltan = pendientes.leer().filter((c) => c.ruta === ruta && !documento?.cambios.includes(c.id));
-    const contenido = faltan.reduce((actual, cambio) => aplicar(cambio, actual, documento), documento?.contenido ?? null);
-    return contenido && copiar(contenido);
+    const partida = documento && { contenido: documento.contenido, eliminado: documento.eliminado === true };
+    return lista.filter((c) => c.ruta === ruta && !documento?.cambios.includes(c.id))
+      .reduce((actual, cambio) => avanzar(cambio, actual, documento), partida);
+  }
+
+  // Lo que se ve en este dispositivo, o null si no existe o se eliminó.
+  function conPendientes(ruta, lista) {
+    const estado = estadoLocal(ruta, lista);
+    return estado && !estado.eliminado ? copiar(estado.contenido) : null;
   }
 
   // Recuerda lo que hay en la cuenta, en memoria y en la copia de este dispositivo.
   // Las respuestas pueden llegar desordenadas: una lectura atrasada no reemplaza algo más nuevo.
-  function recordar(ruta, documento, miTurno = turno += 1) {
+  function recordar(ruta, documento, miTurno = turno += 1, anterior = enNube.get(ruta)) {
     if (miTurno < (vistoEn.get(ruta) ?? 0)) return;
     vistoEn.set(ruta, miTurno);
     enNube.set(ruta, documento);
     copias.escribir(ruta, documento);
+    if (!documento) return;
+    if (esEvento(ruta)) agregarALaLista(ruta);
+    alVer(documento, anterior);
+  }
+
+  // ---------- Lista de eventos ----------
+  // La copia de la lista son solo sus rutas; cada evento tiene su propia copia. Si no hay copia de la
+  // lista es porque nunca se leyó: no se responde "vacía".
+
+  const rutasDeLaCopia = (coleccion) => copias.leer(coleccion)?.contenido.rutas;
+  const guardarRutas = (coleccion, rutas) => copias.escribir(coleccion, { contenido: { rutas }, cambios: [] });
+
+  function agregarALaLista(ruta) {
+    const rutas = rutasDeLaCopia(EVENTOS);
+    if (rutas && !rutas.includes(ruta)) guardarRutas(EVENTOS, [...rutas, ruta]);
+  }
+
+  // Todas las rutas que este dispositivo conoce, también las de eventos eliminados o sin subir.
+  function rutasConocidas(coleccion, lista = pendientes.leer()) {
+    const enMemoria = [...enNube].filter(([ruta, documento]) => documento && ruta.startsWith(`${coleccion}/`)).map(([ruta]) => ruta);
+    const sinSubir = lista.map((cambio) => cambio.ruta).filter((ruta) => ruta.startsWith(`${coleccion}/`));
+    return [...new Set([...(rutasDeLaCopia(coleccion) ?? []), ...enMemoria, ...sinSubir])];
+  }
+
+  function recordarLista(coleccion, documentos, miTurno) {
+    const conocidas = rutasConocidas(coleccion);
+    guardarRutas(coleccion, [...documentos.keys()]);
+    for (const [ruta, documento] of documentos) recordar(ruta, documento, miTurno);
+    // Los que ya no vienen se borraron en la consola (o se crearon recién aquí: esos tienen un turno mayor).
+    for (const ruta of conocidas) if (!documentos.has(ruta)) recordar(ruta, null, miTurno);
+    for (const ruta of conocidas) if (enNube.get(ruta)) agregarALaLista(ruta);
+    listasVistas.add(coleccion);
+  }
+
+  async function leerLista(coleccion) {
+    try {
+      await limitar(pedir(coleccion, async (miTurno) => recordarLista(coleccion, await nube.leerLista(coleccion), miTurno)));
+    } catch (error) {
+      if (SIN_PERMISO.includes(error?.code)) throw error;
+      if (!listasVistas.has(coleccion) && !rutasDeLaCopia(coleccion)) throw esSinInternet(error) ? errorConCodigo('sin-copia') : error;
+    }
+    const lista = pendientes.leer();
+    const rutas = rutasConocidas(coleccion, lista);
+    const seSabe = rutas.filter((ruta) => sabeDe(ruta, lista));
+    alFaltar(rutas.length - seSabe.length);
+    return seSabe.map((ruta) => conPendientes(ruta, lista)).filter(Boolean);
   }
 
   // Pide el documento. Aunque nadie siga esperando, si llega queda recordado para la próxima vez.
-  function pedir(ruta) {
+  function pedir(ruta, traer = async (miTurno) => recordar(ruta, await nube.leer(ruta), miTurno)) {
     const anterior = enCamino.get(ruta);
     if (anterior && Date.now() - anterior.desde < REPETIR_LECTURA) return anterior.promesa;
     const miTurno = turno += 1;
     const pedido = { desde: Date.now() };
-    pedido.promesa = nube.leer(ruta).then((documento) => recordar(ruta, documento, miTurno)).finally(() => {
+    pedido.promesa = traer(miTurno).finally(() => {
       if (enCamino.get(ruta) === pedido) enCamino.delete(ruta);
     });
     enCamino.set(ruta, pedido);
@@ -361,10 +569,18 @@ export function crearSincronizador({
     return enNube.has(ruta);
   }
 
+  // Igual, pero un evento creado aquí sin señal también se conoce: está entero en los pendientes.
+  function sabeDe(ruta, lista = pendientes.leer()) {
+    return seConoce(ruta) || (esEvento(ruta) && lista.some((c) => c.ruta === ruta && c.completo));
+  }
+
   // Vuelve apenas el cambio queda anotado en este dispositivo; se sube por detrás. Si no se pudo anotar
   // (ej.: sin espacio), falla. "nuevo": lo que se editó partió del ejemplo, porque no había documento.
-  async function guardar(ruta, valor, base, { nuevo = false } = {}) {
-    if (!seConoce(ruta)) await leer(ruta);
+  // "recienCreado": es un evento con un id nuevo, así que en la cuenta no puede estar.
+  async function guardar(ruta, valor, base, { nuevo = false, recienCreado = false } = {}) {
+    if (recienCreado) enNube.set(ruta, null);
+    if (!sabeDe(ruta)) await leer(ruta);
+    if (esEvento(ruta)) return guardarEvento(ruta, copiar(valor), copiar(base ?? {}));
     const antes = conPendientes(ruta);
     const mio = copiar(valor);
     if (antes && sonIguales(mio, base)) return antes;   // no cambió nada
@@ -385,6 +601,48 @@ export function crearSincronizador({
     subir();
     if (lenta) avisarEstado(errorConCodigo('sin-respuesta'));
     return resultado;
+  }
+
+  function guardarEvento(ruta, mio, base) {
+    const lista = pendientes.leer();
+    const antes = estadoLocal(ruta, lista);
+    const documento = enNube.get(ruta) ?? null;
+    let cambio = { id: idNuevo(), ruta, enviado: false, ...(antes ? soloCambios(base, mio) : { completo: mio }) };
+    if (antes && !antes.eliminado && estaVacio(cambio)) return copiar(antes.contenido);
+    const despues = avanzar(cambio, antes, documento);
+    if (tamanoDocumento(despues.contenido) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
+
+    let otros = lista;
+    const ultimo = lista.filter((c) => c.ruta === ruta).at(-1);
+    if (ultimo && ultimo.enviado === false && !ultimo.eliminar && !antes?.eliminado) {
+      // Se agrupa: queda un solo cambio, desde como estaba antes del pendiente hasta como quedó ahora.
+      const sinUltimo = lista.filter((c) => c !== ultimo);
+      const partida = estadoLocal(ruta, sinUltimo);
+      if (!partida?.eliminado) {
+        otros = sinUltimo;
+        const contenido = copiar(despues.contenido);
+        cambio = { id: ultimo.id, ruta, enviado: false, ...(partida ? soloCambios(eventoConIds(partida.contenido), contenido) : { completo: contenido }) };
+      }
+    }
+    anotar(estaVacio(cambio) ? otros : [...otros, cambio]);
+    return copiar(despues.contenido);
+  }
+
+  const estaVacio = ({ completo, base, mio }) => !completo && Object.keys({ ...base, ...mio }).length === 0;
+
+  function anotar(lista) {
+    pendientes.escribir(lista);
+    subir();
+    if (lenta) avisarEstado(errorConCodigo('sin-respuesta'));
+  }
+
+  // Elimina un evento. Al subir se revisa de nuevo: si otro celular ya lo usó, no se elimina.
+  async function eliminar(ruta) {
+    if (!sabeDe(ruta)) await leer(ruta);
+    const lista = pendientes.leer();
+    const estado = estadoLocal(ruta, lista);
+    if (!estado || estado.eliminado) return;
+    anotar([...lista, { id: idNuevo(), ruta, enviado: false, eliminar: true, visto: resumenDeUso(estado.contenido) }]);
   }
 
   // Sube los pendientes en orden y de a uno. Si ya se está subiendo, esa misma subida toma los nuevos.
@@ -416,16 +674,24 @@ export function crearSincronizador({
   // después, no se aplica dos veces: su id ya está en "cambios".
   async function subirUno(cambio) {
     try {
+      // Se anota antes de partir, para que ya no se le agrupen más ventas aunque se cierre la app.
+      if (cambio.enviado === false) {
+        pendientes.escribir(pendientes.leer().map((c) => (c.id === cambio.id ? { ...c, enviado: true } : c)));
+      }
       let final;
+      let anterior = enNube.get(cambio.ruta);
       await conLimite(nube.transaccion(cambio.ruta, (documento) => {
         final = documento;
+        if (cambio.eliminar || documento?.eliminado) anterior = { eliminado: true };
         if (documento?.cambios.includes(cambio.id)) return null;   // ya se había aplicado
-        const contenido = aplicar(cambio, documento?.contenido ?? null, documento);
+        const estado = avanzar(cambio, documento, documento);
+        if (!estado) return null;   // eliminar algo que nunca llegó a la cuenta
+        const { contenido, eliminado } = estado;
         if (tamanoDocumento(contenido) > TAMANO_MAXIMO) throw errorConCodigo('muy-grande');
-        final = { contenido, cambios: [...(documento?.cambios ?? []), cambio.id].slice(-CAMBIOS_RECORDADOS) };
+        final = { contenido, ...(eliminado && { eliminado }), cambios: [...(documento?.cambios ?? []), cambio.id].slice(-CAMBIOS_RECORDADOS) };
         return final;
       }), limiteSubida);
-      recordar(cambio.ruta, final);   // antes de quitarlo de pendientes: así nunca deja de verse
+      recordar(cambio.ruta, final, undefined, anterior);   // antes de quitarlo de pendientes: así nunca deja de verse
       pendientes.escribir(pendientes.leer().filter((c) => c.id !== cambio.id));
       return null;
     } catch (error) {
@@ -450,9 +716,9 @@ export function crearSincronizador({
   }
 
   return {
-    leer, guardar, subir, crearSiFalta,
+    leer, leerLista, guardar, eliminar, subir, crearSiFalta, rutasConocidas,
     // Lo último conocido, sin volver a preguntar a la cuenta: null si no existe, undefined si no se sabe.
-    leerConocido: (ruta) => (seConoce(ruta) ? conPendientes(ruta) : undefined),
+    leerConocido: (ruta) => (sabeDe(ruta) ? conPendientes(ruta) : undefined),
     cuantosPendientes: () => pendientes.leer().length,
   };
 }
