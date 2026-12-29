@@ -27,8 +27,12 @@ import { leerMenu } from './menu-datos.js';
 import { agruparPorCategoria } from '../logica/menu.js';
 import { leerBodega } from '../logica/stock.js';
 import { leerEventos } from '../datos.js';
+import { leerEventos as leerEventosDeLaCuenta } from '../eventos-datos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, limpiarEntero } from './calendario-ayudantes.js';
+
+// ¿datos.js ya entrega los eventos desde la cuenta? Mientras no, no se promete ni se ofrece subirlos.
+const eventosEnCuenta = () => leerEventos === leerEventosDeLaCuenta;
 
 const PASOS = ['Tu negocio', 'Tipos de evento', 'El menú', 'La bodega', 'Contraseña'];
 
@@ -350,7 +354,7 @@ async function buscarQueSubir() {
   subida = { porSubir: [], yaEstan: [] };
   if (!usandoCuenta()) return true;
   try {
-    subida = await revisarSubida();
+    subida = await revisarSubida(eventosEnCuenta());
     return true;
   } catch (error) {
     console.warn('No se pudo revisar qué falta subir:', error);
@@ -391,8 +395,8 @@ function cuerpoCuenta() {
   }
   return `
     <p class="aju-texto">Entraste como <strong>${escaparHtml(usuario.correo ?? 'dueño')}</strong></p>
-    <p class="texto-suave">El negocio, el menú, la bodega y la contabilidad se guardan en tu cuenta. Los eventos del
-      Calendario y las ventas de Caja todavía quedan solo en este dispositivo.</p>
+    <p class="texto-suave">${eventosEnCuenta() ? 'Tus datos se guardan en tu cuenta.'
+      : 'Los eventos y las ventas todavía quedan solo en este dispositivo.'}</p>
     ${hayQueOfrecerSubida() ? cajaSubida() : ''}
     ${detallesCuenta()}
     ${confirmar === 'salir'

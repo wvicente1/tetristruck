@@ -12,6 +12,7 @@ import { crearAlmacen, leerClave } from '../firebase.js';
 import { almacenBodega } from '../logica/stock.js';
 import { almacenMenu } from './menu-datos.js';
 import { almacenContabilidad } from './contabilidad-datos.js';
+import { revisarEventosPorSubir, subirEventosDelNavegador } from '../eventos-datos.js';
 
 const CLAVE_MODO = 'tetristruck-modo';
 export const CLAVE_CONTRASENA = 'tetristruck-contrasena';   // se muestra en la ayuda de Ajustes
@@ -45,16 +46,25 @@ export async function guardarNegocio(negocio, base) {
 const ALMACENES = { negocio: almacenNegocio, menu: almacenMenu, bodega: almacenBodega, contabilidad: almacenContabilidad };
 
 // { porSubir: [{ parte, nombre, detalle }], yaEstan: [nombres] }. Necesita una sesión iniciada.
-export async function revisarSubida() {
+// "conEventos": si los eventos ya se guardan en la cuenta (ver eventosEnCuenta en ajustes.js).
+export async function revisarSubida(conEventos = false) {
   const partes = Object.keys(ALMACENES);
   const enCuenta = await Promise.all(partes.map((parte) => ALMACENES[parte].existe()));
   const juntar = (valor) => Object.fromEntries(partes.map((parte, i) => [parte, valor(parte, i)]));
-  return resumenDeSubida(juntar((parte) => ALMACENES[parte].delNavegador()), juntar((_, i) => enCuenta[i]));
+  const resumen = resumenDeSubida(juntar((parte) => ALMACENES[parte].delNavegador()), juntar((_, i) => enCuenta[i]));
+  if (!conEventos) return resumen;
+  const { faltan, enCuenta: cuantos } = await revisarEventosPorSubir();
+  if (faltan.length > 0) resumen.porSubir.push({ parte: 'eventos', nombre: 'Eventos', detalle: `${faltan.length} por subir` });
+  else if (cuantos > 0) resumen.yaEstan.push('Eventos');
+  return resumen;
 }
 
 // Sube solo lo que la cuenta no tiene. La copia del navegador no se borra.
 export async function subirDatosDelNavegador(partes) {
-  for (const parte of partes) await ALMACENES[parte].subirDelNavegador();
+  for (const parte of partes) {
+    if (parte === 'eventos') await subirEventosDelNavegador();
+    else await ALMACENES[parte].subirDelNavegador();
+  }
 }
 
 // ---------- Contraseña ({ sal, hash }, ver js/logica/ajustes.js) ----------

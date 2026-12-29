@@ -9,11 +9,12 @@
 // - Sin internet, o si Firebase no carga, se usa la copia de la cuenta que quedó en este dispositivo.
 // - Con mala señal se espera poco (ESPERA_DATOS en total) y también se usa la copia. Lo que llega tarde
 //   queda guardado y se ve al volver a abrir la pestaña: aquí nunca se redibuja una pantalla.
+// - Los eventos van aparte, uno por documento: js/eventos-datos.js usa la misma sesión y sincronizador.
 // - Firebase se importa directo desde Google (sin npm), y solo si hay configuración.
 
 import {
   elegirDestino, partesDeRuta, crearSincronizador, errorConCodigo, esSinInternet, mensajeDeError, tamanoDocumento,
-  conLimite, crearEspera, RUTAS, TAMANO_AVISO,
+  conLimite, crearEspera, diferenciaConCierre, RUTAS, EVENTOS, TAMANO_AVISO,
 } from './logica/cuenta.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
@@ -185,7 +186,8 @@ export async function cerrarSesion() {
   const uid = usuarioActual()?.uid;
   await conAuth((m, auth) => m.signOut(auth));
   if (uid) borrarCopias(uid);
-  quitarAviso('pendientes');
+  avisos.clear();   // eran de esa cuenta
+  dibujarAvisos();
 }
 
 // ---------- Leer y guardar en la cuenta ----------
@@ -202,7 +204,11 @@ function sincronizadorDe(uid) {
 function nuevoSincronizador(uid) {
   const documento = (ruta) => conexion.moduloFirestore.doc(conexion.db, ...partesDeRuta(uid, ruta));
   const enLinea = () => conexion !== null && navigator.onLine;
-  const datosDe = (foto) => (foto.exists() ? { contenido: foto.data().contenido, cambios: foto.data().cambios ?? [] } : null);
+  const datosDe = (foto) => {
+    if (!foto.exists()) return null;
+    const { contenido, cambios = [], eliminado } = foto.data();
+    return { contenido, cambios, ...(eliminado && { eliminado }) };
+  };
   const clave = `${CLAVE_PENDIENTES}-${uid}`;
   const propio = crearSincronizador({
     nube: {
@@ -210,6 +216,12 @@ function nuevoSincronizador(uid) {
       async leer(ruta) {
         if (!enLinea()) throw errorConCodigo('sin-conexion');
         return datosDe(await conexion.moduloFirestore.getDocFromServer(documento(ruta)));
+      },
+      async leerLista(coleccion) {
+        if (!enLinea()) throw errorConCodigo('sin-conexion');
+        const { collection, getDocsFromServer } = conexion.moduloFirestore;
+        const fotos = await getDocsFromServer(collection(conexion.db, 'negocios', uid, coleccion));
+        return new Map(fotos.docs.map((foto) => [`${coleccion}/${foto.id}`, datosDe(foto)]));
       },
       async leerCache(ruta) {
         return conexion ? datosDe(await conexion.moduloFirestore.getDocFromCache(documento(ruta))) : null;
@@ -224,7 +236,7 @@ function nuevoSincronizador(uid) {
     },
     pendientes: {
       leer: () => leerClave(clave) ?? [],
-      escribir: (lista) => localStorage.setItem(clave, JSON.stringify(lista)),
+      escribir: (lista) => escribirConEspacio(uid, clave, JSON.stringify(lista)),
     },
     copias: {
       leer: (ruta) => leerCopia(uid, ruta),
@@ -234,13 +246,15 @@ function nuevoSincronizador(uid) {
     enLinea,
     limitar: espera.esperar,
     alCambiar: (estado) => { if (propio === sincronizador) mostrarEstado(estado); },
+    alVer: (dato, anterior) => { if (propio === sincronizador) avisarDelEvento(uid, dato, anterior); },
+    alFaltar: (cantidad) => { if (propio === sincronizador) avisarFaltan(cantidad); },
   });
   return propio;
 }
 
-// ('abc', 'datos/menu') → 'tetristruck-copia-abc-menu'
+// ('abc', 'datos/menu') → 'tetristruck-copia-abc-menu'; ('abc', 'eventos/x') → 'tetristruck-copia-abc-eventos/x'
 function claveCopia(uid, ruta) {
-  return `${CLAVE_COPIA}-${uid}-${ruta.split('/').at(-1)}`;
+  return `${CLAVE_COPIA}-${uid}-${ruta.startsWith(`${EVENTOS}/`) ? ruta : ruta.split('/').at(-1)}`;
 }
 
 // La copia, null si se leyó con internet y no existe, o undefined si nunca se leyó (o está dañada).
@@ -254,20 +268,52 @@ function leerCopia(uid, ruta) {
 // Si no cabe en el navegador se borra: es mejor sin copia que con una vieja.
 function escribirCopia(uid, ruta, documento) {
   const clave = claveCopia(uid, ruta);
+  const texto = JSON.stringify(documento ?? { noExiste: true });
+  if (leerTexto(clave) === texto) return;   // al leer la lista, casi todos los eventos vienen iguales
+  const { estado, fecha } = documento?.contenido ?? {};
   try {
-    localStorage.setItem(clave, JSON.stringify(documento ?? { noExiste: true }));
+    escribirConEspacio(uid, clave, texto, estado === 'cerrado' ? fecha : undefined);
   } catch {
     localStorage.removeItem(clave);
   }
 }
 
+// Si el navegador está lleno, borra copias de eventos cerrados (del más antiguo al más nuevo) hasta que
+// quepa: una venta vale más que la copia de un evento viejo, que sigue en la cuenta. Si no alcanza, falla.
+// "antesDe": un evento cerrado solo le quita el lugar a otros más antiguos que él.
+function escribirConEspacio(uid, clave, texto, antesDe = '9999') {
+  let viejas = null;
+  for (;;) {
+    try {
+      localStorage.setItem(clave, texto);
+      return;
+    } catch (error) {
+      viejas ??= copiasQueSePuedenBorrar(uid, antesDe).filter((otra) => otra !== clave);
+      if (viejas.length === 0) throw error;
+      localStorage.removeItem(viejas.shift());
+    }
+  }
+}
+
+function copiasQueSePuedenBorrar(uid, antesDe) {
+  const conPendientes = new Set((leerClave(`${CLAVE_PENDIENTES}-${uid}`) ?? []).map((cambio) => cambio.ruta));
+  return (leerCopia(uid, EVENTOS)?.contenido.rutas ?? [])
+    .filter((ruta) => !conPendientes.has(ruta))
+    .map((ruta) => ({ clave: claveCopia(uid, ruta), evento: leerCopia(uid, ruta)?.contenido }))
+    .filter(({ evento }) => evento?.estado === 'cerrado' && evento.fecha < antesDe)
+    .sort((a, b) => a.evento.fecha.localeCompare(b.evento.fecha))
+    .map((copia) => copia.clave);
+}
+
 function borrarCopias(uid) {
-  for (const ruta of Object.values(RUTAS)) localStorage.removeItem(claveCopia(uid, ruta));
+  const eventos = leerCopia(uid, EVENTOS)?.contenido.rutas ?? [];
+  for (const ruta of [...Object.values(RUTAS), ...eventos, EVENTOS]) localStorage.removeItem(claveCopia(uid, ruta));
+  localStorage.removeItem(claveCierresVistos(uid));
 }
 
 // El sincronizador de la cuenta, o null si hay que usar el navegador.
 // "rapida": si ya se está usando la cuenta, no espera a que termine de conectar (para guardar).
-async function sesion({ rapida = false } = {}) {
+export async function sesion({ rapida = false } = {}) {
   if (conexion) return sincronizador;
   const uid = leerTexto(CLAVE_CUENTA);
   if (!uid) {
@@ -430,15 +476,20 @@ function guardarClave(clave, texto) {
 // ---------- Avisos en la pantalla ----------
 // Van sobre la barra de pestañas, en cualquier pantalla: guardar puede fallar en Menú, Inventario, etc.
 
-const avisos = new Map();   // tipo → texto
+const avisos = new Map();   // tipo → { texto, alCerrar }
 
-async function conAviso(hacer) {
+export async function conAviso(hacer) {
   try {
     return await hacer();
   } catch (error) {
     ponerAviso('error', mensajeDeError(error));
     throw error;
   }
+}
+
+// Al volver a leer o guardar, el error anterior ya no corre.
+export function olvidarError() {
+  quitarAviso('error');
 }
 
 function mostrarEstado({ pendientes, error }) {
@@ -449,14 +500,41 @@ function mostrarEstado({ pendientes, error }) {
   ponerAviso('pendientes', sinSenal ? `Sin conexión: ${cuantos}` : `${mensajeDeError(error)} ${cuantos}.`);
 }
 
-function avisarTamano(datos) {
+// ---------- Avisos de un evento ----------
+
+const nombreDelEvento = ({ tipo, fecha }) => `"${tipo}" (${fecha?.split('-').reverse().slice(0, 2).join('-')})`;
+const claveCierresVistos = (uid) => `${CLAVE_COPIA}-${uid}-cierres-vistos`;
+
+function avisarDelEvento(uid, { contenido: evento, eliminado }, anterior) {
+  if (eliminado) return;
+  if (anterior?.eliminado) {
+    ponerAviso('eliminado', `El evento ${nombreDelEvento(evento)} no se eliminó: otro celular ya lo estaba usando.`);
+  }
+  // Una venta atrasada llegó después del cierre. Se avisa hasta que alguien toque la ✕.
+  const diferencia = diferenciaConCierre(evento);
+  const tipo = `cierre-${evento.id}`;
+  const visto = `${evento.id}:${diferencia}`;
+  const vistos = leerClave(claveCierresVistos(uid)) ?? [];
+  if (diferencia === 0 || vistos.includes(visto)) { quitarAviso(tipo); return; }
+  const monto = `${diferencia < 0 ? '-' : ''}$${Math.abs(diferencia).toLocaleString('es-CL')}`;
+  ponerAviso(tipo, `Evento ${nombreDelEvento(evento)}: hay ventas que llegaron después del cierre (${monto}) y no están en sus totales.`,
+    () => guardarClave(claveCierresVistos(uid), JSON.stringify([...vistos, visto])));
+}
+
+function avisarFaltan(cantidad) {
+  if (cantidad === 0) { quitarAviso('faltan'); return; }
+  ponerAviso('faltan', `${cantidad === 1 ? 'Falta 1 evento antiguo' : `Faltan ${cantidad} eventos antiguos`}: se ${cantidad === 1 ? 've' : 'ven'} con internet.`);
+}
+
+export function avisarTamano(datos) {
   if (tamanoDocumento(datos) > TAMANO_AVISO) {
     ponerAviso('tamano', 'Estos datos ya ocupan más del 80 % de lo que cabe en la cuenta. Avísale a quien mantiene la app.');
   }
 }
 
-function ponerAviso(tipo, texto) {
-  avisos.set(tipo, texto);
+// "alCerrar" se llama solo si la persona toca la ✕.
+function ponerAviso(tipo, texto, alCerrar) {
+  avisos.set(tipo, { texto, alCerrar });
   dibujarAvisos();
 }
 
@@ -475,7 +553,7 @@ function dibujarAvisos() {
       bottom: calc(var(--alto-barra-pestanas) + var(--margen-seguro-abajo) + 8px); display: grid; gap: 6px;`;
     document.body.append(caja);
   }
-  caja.replaceChildren(...[...avisos].map(([tipo, texto]) => cajaAviso(tipo, texto)));
+  caja.replaceChildren(...[...avisos].map(([tipo, aviso]) => cajaAviso(tipo, aviso)));
   dejarEspacio();
 }
 
@@ -488,7 +566,7 @@ function dejarEspacio() {
   contenido.style.paddingBottom = avisos.size > 0 ? `calc(var(--espacio) + ${alto + 8}px)` : '';
 }
 
-function cajaAviso(tipo, texto) {
+function cajaAviso(tipo, { texto, alCerrar }) {
   const aviso = document.createElement('div');
   aviso.style.cssText = `display: flex; gap: 8px; align-items: center; padding: 8px 8px 8px 12px; border-radius: 10px;
     background: #1f2328; color: #fff; font-size: 0.85rem; line-height: 1.35; box-shadow: 0 4px 16px rgb(0 0 0 / 30%);`;
@@ -500,7 +578,7 @@ function cajaAviso(tipo, texto) {
   cerrar.textContent = '✕';
   cerrar.setAttribute('aria-label', 'Cerrar aviso');
   cerrar.style.cssText = 'flex: none; width: 40px; height: 40px; border: none; background: none; color: inherit; font: inherit; cursor: pointer;';
-  cerrar.addEventListener('click', () => quitarAviso(tipo));
+  cerrar.addEventListener('click', () => { alCerrar?.(); quitarAviso(tipo); });
   aviso.append(parrafo, cerrar);
   return aviso;
 }
