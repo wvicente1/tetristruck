@@ -68,11 +68,20 @@ export async function guardarAvance() {
   }
 }
 
+// ¿Ya se cerró, por ejemplo en otro celular?
+function yaSeCerro(guardado) {
+  return guardado?.estado === 'cerrado' && Boolean(guardado.cierre);
+}
+
 // Guarda el evento cerrado. Si falla lanza el error, para que Cierre no lo dé por cerrado.
+// Devuelve { cierre, yaEstabaCerrado }. Si otro celular lo cerró antes, vale ese cierre: no se guarda
+// este, y Cierre no debe devolver el sobrante a la bodega, porque el otro ya lo hizo.
 export function guardarCierre(cierre) {
   return enOrden(async () => {
     const guardado = await leerEvento(evento.id) ?? evento;
+    if (yaSeCerro(guardado)) return { cierre: guardado.cierre, yaEstabaCerrado: true };
     await guardarEvento(eventoCerrado(guardado, [...ventas], cierre));
+    return { cierre, yaEstabaCerrado: false };
   });
 }
 
@@ -107,10 +116,15 @@ export async function recuperarEvento() {
 }
 
 // Si la carga se confirmó (o se deshizo) en Inventario con el evento ya iniciado, se toma la nueva:
-// así lo que sobre vuelve bien a la bodega. Devuelve true si cambió.
+// así lo que sobre vuelve bien a la bodega. Si otro celular ya cerró el evento, aquí también queda cerrado.
+// Devuelve true si algo cambió.
 export async function actualizarCarga() {
   if (!cajaEvento.iniciado || cajaEvento.cerrado) return false;
   const guardado = await leerEvento(evento.id);
+  if (yaSeCerro(guardado)) {
+    Object.assign(cajaEvento, { cerrado: true, cierre: guardado.cierre });
+    return true;
+  }
   if (!guardado || guardado.cargaConfirmadaEn === evento.cargaConfirmadaEn) return false;
   evento.stockInicial = guardado.stockInicial;
   evento.cargaConfirmadaEn = guardado.cargaConfirmadaEn;

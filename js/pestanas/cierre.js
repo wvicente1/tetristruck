@@ -245,8 +245,9 @@ async function cerrarEvento() {
   // y se puede intentar de nuevo sin sumar dos veces lo que sobró.
   cerrando = true;
   mostrarCerrando(true);
+  let resultado;
   try {
-    await guardarCierre(cierre);
+    resultado = await guardarCierre(cierre);
   } catch (error) {
     console.error('No se pudo guardar el cierre:', error);
     alert('No se pudo guardar el cierre en este celular. El evento sigue abierto: inténtalo de nuevo.');
@@ -255,7 +256,12 @@ async function cerrarEvento() {
   } finally {
     cerrando = false;
   }
-  Object.assign(cajaEvento, { cerrado: true, cierre });
+  Object.assign(cajaEvento, { cerrado: true, cierre: resultado.cierre });
+  if (resultado.yaEstabaCerrado) {  // el sobrante ya volvió a la bodega con el otro cierre
+    dibujar();
+    alert('Este evento ya se había cerrado en otro celular. Te mostramos ese cierre.');
+    return;
+  }
   try {
     for (const { insumoId, cantidad } of vuelveABodega) await agregarStock(insumoId, cantidad);
   } catch (error) {
