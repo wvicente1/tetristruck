@@ -13,6 +13,7 @@ import {
 } from './evento-en-curso.js';
 import { iconoSeCayo } from './caja-dibujos.js';
 import { dibujarHielera, jugar, ESTILOS_DECORACION } from './caja-decoracion.js';
+import { productosSinCobrar } from './caja.js';
 import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
 import { guardarCierre, recuperarEvento, actualizarCarga } from './evento-guardado.js';
 import { agregarStock } from '../logica/stock.js';
@@ -20,11 +21,26 @@ import { limpiarEntero } from './calendario-ayudantes.js';
 import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento, sobranteSinContar,
+  conteoDeNoClave, resultadoPorProducto,
 } from '../logica/mermas.js';
 
 const DESTINOS = { bota: 'Se bota', proximo: 'Vuelve a bodega' };
 
 let raiz = null;
+
+// Lo que ya se escribió en el cierre, para no perderlo si se va a Caja y se vuelve.
+// conteo: { insumoId: { texto, destino } }, solo lo que se cambió a mano.
+let borrador = { eventoId: null, conteo: {}, contado: '' };
+
+function borradorDelEvento() {
+  if (borrador.eventoId !== evento.id) borrador = { eventoId: evento.id, conteo: {}, contado: '' };
+  return borrador;
+}
+
+function anotarEnBorrador(insumoId, cambios) {
+  const { conteo } = borradorDelEvento();
+  conteo[insumoId] = { ...conteo[insumoId], ...cambios };
+}
 
 // ---------- Cálculos (sin pantalla) ----------
 
@@ -92,9 +108,14 @@ function formatoCantidad(cantidad, unidad) {
 
 // ---------- Acciones ----------
 
-// Primer insumo cuyo conteo no se entiende como número (null si están todos bien).
+// Como leerCantidad, pero en blanco no vale 0: puede que se haya olvidado contar ese insumo.
+function leerSobrante(texto) {
+  return texto.trim() === '' ? NaN : leerCantidad(texto);
+}
+
+// Primer insumo sin contar o cuyo conteo no se entiende como número (null si están todos bien).
 function campoMalEscrito() {
-  return [...raiz.querySelectorAll('[data-conteo]')].find((campo) => Number.isNaN(leerCantidad(campo.value))) ?? null;
+  return [...raiz.querySelectorAll('[data-conteo]')].find((campo) => Number.isNaN(leerSobrante(campo.value))) ?? null;
 }
 
 // Lee lo que el cajero escribió en el conteo: { insumoId: { sobrante, destino } }
@@ -103,24 +124,31 @@ function leerConteo() {
   for (const insumoId of insumosClave()) {
     const campo = raiz.querySelector(`[data-conteo="${insumoId}"]`);
     const destino = raiz.querySelector(`[data-destino="${insumoId}"]`).value;
-    conteo[insumoId] = { sobrante: leerCantidad(campo.value), destino };
+    conteo[insumoId] = { sobrante: leerSobrante(campo.value), destino };
   }
   return conteo;
 }
 
-// Mientras se cuenta, muestra al lado la merma operacional de ese insumo.
+// Lo que se muestra al lado de cada insumo según lo contado: su merma operacional, o qué falta escribir.
+// La merma puede existir aunque se cuente justo lo que debería quedar: por ejemplo, si una
+// transferencia no llegó y el cliente igual se llevó la comida.
+function avisoDeMerma(insumoId, textoContado) {
+  if (textoContado.trim() === '') return { clase: 'cierre-merma cierre-merma-si', texto: '✍️ Falta contarlo. Si no quedó, escribe 0' };
+  const sobrante = leerSobrante(textoContado);
+  if (Number.isNaN(sobrante)) return { clase: 'cierre-merma cierre-merma-si', texto: '✍️ Escribe solo números, ej: 1.500 o 1,5' };
+  const consumo = consumoPorVentas(ventas, productos)[insumoId] ?? 0;
+  const merma = mermaOperacional(stockInicial[insumoId], consumo, sobrante);
+  return {
+    clase: merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma',
+    texto: textoMerma(merma, stock[insumoId].unidad),
+  };
+}
+
 function actualizarMerma(insumoId) {
-  const consumo = consumoPorVentas(ventas, productos);
-  const sobrante = leerCantidad(raiz.querySelector(`[data-conteo="${insumoId}"]`).value);
   const aviso = raiz.querySelector(`[data-merma="${insumoId}"]`);
-  if (Number.isNaN(sobrante)) {
-    aviso.textContent = '✍️ Escribe solo números, ej: 1.500 o 1,5';
-    aviso.className = 'cierre-merma cierre-merma-si';
-    return;
-  }
-  const merma = mermaOperacional(stockInicial[insumoId], consumo[insumoId] ?? 0, sobrante);
-  aviso.textContent = textoMerma(merma, stock[insumoId].unidad);
-  aviso.className = merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma';
+  const { clase, texto } = avisoDeMerma(insumoId, raiz.querySelector(`[data-conteo="${insumoId}"]`).value);
+  aviso.className = clase;
+  aviso.textContent = texto;
 }
 
 function textoMerma(merma, unidad) {
@@ -152,7 +180,7 @@ function actualizarDiferencia() {
 let cerrando = false;  // evita cerrar dos veces si se toca el botón dos veces seguidas
 
 async function cerrarEvento() {
-  if (cerrando) return;
+  if (cerrando || cajaEvento.cerrado) return;
   const contado = efectivoContado();
   if (contado === null) {
     alert('Primero escribe cuánto efectivo contaste en la caja.');
@@ -160,8 +188,16 @@ async function cerrarEvento() {
   }
   const malEscrito = campoMalEscrito();
   if (malEscrito) {
-    alert('Revisa lo que contaste: hay una cantidad que no es un número.');
+    const { nombre } = stock[malEscrito.dataset.conteo];
+    alert(malEscrito.value.trim() === ''
+      ? `Falta contar ${nombre}. Si no quedó nada, escribe 0.`
+      : `Revisa lo que contaste de ${nombre}: no es un número.`);
     malEscrito.focus();
+    return;
+  }
+  const sinCobrar = productosSinCobrar();
+  if (sinCobrar > 0
+    && !confirm(`Hay un pedido sin cobrar en Caja (${sinCobrar} ${sinCobrar === 1 ? 'producto' : 'productos'}). No se contará como venta. ¿Cerrar igual?`)) {
     return;
   }
   const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
@@ -176,7 +212,7 @@ async function cerrarEvento() {
   // Mermas y ganancia
   const conteo = leerConteo();
   const consumo = consumoPorVentas(ventas, productos);
-  const mermas = calcularMermas(stock, stockInicial, consumo, conteo);
+  const mermas = calcularMermas(stock, stockInicial, consumo, { ...conteo, ...conteoDeNoClave(stock, stockInicial) });
   const costoVendido = costoDeLoVendido(consumo, insumos);
   const { costoMermas, ganancia } = gananciaDelEvento(resumen.totalVendido, costoVendido, mermas);
 
@@ -199,6 +235,7 @@ async function cerrarEvento() {
     costoVendido,
     costoMermas,
     ganancia,
+    porProducto: resultadoPorProducto(ventas, productos, insumos),  // lo muestra Vicente en Reportes
     vuelveABodega,
     noAtendidos: [...noAtendidos],        // para la sugerencia de carga de Vicente
     agotamientos: { ...agotamientos },
@@ -207,11 +244,13 @@ async function cerrarEvento() {
   // Primero se guarda el cierre y después se devuelve a bodega: si guardar falla, no cambia nada
   // y se puede intentar de nuevo sin sumar dos veces lo que sobró.
   cerrando = true;
+  mostrarCerrando(true);
   try {
     await guardarCierre(cierre);
   } catch (error) {
     console.error('No se pudo guardar el cierre:', error);
     alert('No se pudo guardar el cierre en este celular. El evento sigue abierto: inténtalo de nuevo.');
+    mostrarCerrando(false);
     return;
   } finally {
     cerrando = false;
@@ -225,6 +264,14 @@ async function cerrarEvento() {
   }
   dibujar();
   celebrarCierre();
+}
+
+// Con mala señal la bodega puede demorar: el botón queda apagado para que no se toque otra vez.
+function mostrarCerrando(activo) {
+  const boton = raiz.querySelector('[data-accion="cerrar"]');
+  if (!boton) return;
+  boton.disabled = activo;
+  boton.textContent = activo ? 'Cerrando…' : '■ Cerrar evento';
 }
 
 // Al cerrar: la ganancia sube como un marcador y, si se ganó, fanfarria y confeti.
@@ -317,27 +364,27 @@ function dibujarResumen(resumen) {
 function filaConteo(insumoId) {
   const insumo = stock[insumoId];
   const teorico = insumo.cantidad;  // stock inicial menos lo vendido según las recetas
+  const escrito = borradorDelEvento().conteo[insumoId] ?? {};
+  const contado = escrito.texto ?? escribirCantidad(teorico);
+  const elegido = escrito.destino ?? insumo.destino;
   const opciones = Object.entries(DESTINOS)
-    .map(([valor, texto]) => `<option value="${valor}" ${insumo.destino === valor ? 'selected' : ''}>${texto}</option>`)
+    .map(([valor, texto]) => `<option value="${valor}" ${elegido === valor ? 'selected' : ''}>${texto}</option>`)
     .join('');
   const dura = insumo.duraDias ? ` · dura ${insumo.duraDias} días` : '';
-  // La merma se calcula desde el principio: puede haber aunque se cuente justo lo que debería
-  // quedar, por ejemplo si una transferencia no llegó y el cliente igual se llevó la comida.
-  const consumo = consumoPorVentas(ventas, productos)[insumoId] ?? 0;
-  const merma = mermaOperacional(stockInicial[insumoId], consumo, teorico);
+  const aviso = avisoDeMerma(insumoId, contado);
   return `
-    <li class="cierre-conteo cierre-destino-${insumo.destino}">
+    <li class="cierre-conteo cierre-destino-${elegido}">
       <div class="cierre-conteo-nombre">
         <strong>${escaparHtml(insumo.nombre)}</strong>
         <small class="texto-suave">Debería quedar ${escaparHtml(formatoCantidad(teorico, insumo.unidad))}${dura}</small>
       </div>
       <label class="cierre-conteo-campo">
-        <input type="text" inputmode="decimal" autocomplete="off" value="${escribirCantidad(teorico)}" data-conteo="${insumoId}"
+        <input type="text" inputmode="decimal" autocomplete="off" value="${escaparHtml(contado)}" data-conteo="${insumoId}"
           aria-label="Sobrante contado de ${escaparHtml(insumo.nombre)}">
         <span>${escaparHtml(insumo.unidad)}</span>
       </label>
       <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${escaparHtml(insumo.nombre)}">${opciones}</select>
-      <small class="${merma > 0 ? 'cierre-merma cierre-merma-si' : 'cierre-merma'}" data-merma="${insumoId}">${escaparHtml(textoMerma(merma, insumo.unidad))}</small>
+      <small class="${aviso.clase}" data-merma="${insumoId}">${escaparHtml(aviso.texto)}</small>
     </li>`;
 }
 
@@ -397,7 +444,8 @@ function dibujarCuadratura(resumen) {
       ${tituloPaso(3, 'Cuenta el dinero')}
       ${ecuacionEfectivo(cajaEvento.sencilloInicial, resumen.totales.efectivo, resumen.efectivoEsperado)}
       <label class="cierre-campo">💵 Efectivo contado
-        <input id="cierre-contado" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej: ${resumen.efectivoEsperado}">
+        <input id="cierre-contado" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej: ${resumen.efectivoEsperado}"
+          value="${escaparHtml(borradorDelEvento().contado)}">
       </label>
       <p id="cierre-diferencia" class="cierre-diferencia">Cuenta los billetes y monedas de la caja.</p>
       <button class="boton cierre-rojo" data-accion="cerrar">■ Cerrar evento</button>
@@ -531,6 +579,7 @@ function dibujar() {
   }
   const resumen = resumenPagos(ventas, cajaEvento.sencilloInicial);
   raiz.innerHTML = dibujarResumen(resumen) + dibujarConteo() + dibujarCuadratura(resumen);
+  actualizarDiferencia();
 }
 
 export function mostrar(contenedor) {
@@ -550,14 +599,20 @@ export function mostrar(contenedor) {
     if (escritura.target.id === 'cierre-contado') {
       const limpio = limpiarEntero(escritura.target.value);  // "30.000" → "30000"
       if (limpio !== escritura.target.value) escritura.target.value = limpio;
+      borradorDelEvento().contado = escritura.target.value;
       actualizarDiferencia();
     }
-    if (escritura.target.dataset.conteo) actualizarMerma(escritura.target.dataset.conteo);
+    const insumoId = escritura.target.dataset.conteo;
+    if (insumoId) {
+      anotarEnBorrador(insumoId, { texto: escritura.target.value });
+      actualizarMerma(insumoId);
+    }
   });
   // Al cambiar el destino, la franja de la fila cambia de color (rojo = se bota, verde = bodega).
   raiz.addEventListener('change', (cambio) => {
     const destino = cambio.target.dataset.destino ? cambio.target.value : null;
     if (!destino) return;
+    anotarEnBorrador(cambio.target.dataset.destino, { destino });
     const fila = cambio.target.closest('.cierre-conteo');
     fila.classList.remove('cierre-destino-bota', 'cierre-destino-proximo');
     fila.classList.add(`cierre-destino-${destino}`);

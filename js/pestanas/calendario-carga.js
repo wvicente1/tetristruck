@@ -19,16 +19,17 @@
 
 import { leerEvento, leerEventos, guardarEvento, leerMenu, leerNegocio, leerBodega } from '../datos.js';
 import {
-  sugerirCarga, eventosParecidos, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS, MAXIMO_POR_PRODUCTO,
+  sugerirCarga, eventosParecidos, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS,
 } from '../logica/newsvendor.js';
 import { listaDeCompras, actualizarCompras, conFormaDeCompra } from '../logica/compras.js';
+import { reservado, disponible, otrosEventos, porQueRevisarCarga } from '../logica/reservas.js';
 import { historialParaAprender, contarOrigen } from '../logica/historial.js';
-import { duracionEnHoras, textoHorario, separarPorMenu } from '../logica/eventos.js';
+import { duracionEnHoras, textoHorario, separarPorMenu, fechaComoTexto } from '../logica/eventos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { cargaConfirmada } from '../logica/inventario.js';
 import { textoNoSeGuardo } from './aviso-error.js';
 import {
-  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero,
+  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero, TEXTO_REVISAR,
 } from './calendario-ayudantes.js';
 
 let zona = null;        // donde se dibuja esta pantalla
@@ -37,7 +38,9 @@ let sugerencia = null;  // resultado de sugerirCarga
 let elegidos = {};      // { productoId: texto escrito por el dueño }
 let productos = [];     // los del Menú
 let insumos = [];       // los de Inventario
-let bodega = {};        // { insumoId: cantidad } que hay en bodega
+let bodega = {};        // { insumoId: cantidad } que hay en bodega y este evento puede usar
+let reservas = {};      // { insumoId: cantidad } que hay en bodega, pero es para otros eventos
+let guardando = false;  // mientras se guarda, un segundo toque no hace nada
 let historial = [];     // eventos cerrados y simulados, para comparar
 let borrados = [];      // productos del evento que ya no están en el Menú
 let mensaje = '';
@@ -82,6 +85,12 @@ function comoCarga(lista) {
   return lista.map(({ insumoId, necesitas }) => ({ insumoId, cantidad: necesitas }));
 }
 
+// Lo que este evento puede usar de la bodega: lo que hay, menos lo que es para otros eventos.
+function repartirBodega(enBodega, eventos) {
+  reservas = reservado(otrosEventos(evento, eventos), fechaComoTexto());
+  bodega = disponible(enBodega, reservas);
+}
+
 async function guardarCarga() {
   mensaje = problemasAlGuardar();
   if (mensaje) return;
@@ -93,7 +102,7 @@ async function guardarCarga() {
     return;
   }
   evento = actual;
-  bodega = await leerBodega();
+  repartirBodega(await leerBodega(), await leerEventos());
   if (cargaConfirmada(evento)) {
     elegidos = elegidosAlPartir();
     mensaje = '⚠️ No se guardó: la carga de este evento ya se confirmó en Inventario.';
@@ -215,7 +224,7 @@ function dibujarProducto(s) {
         </div>
         <label class="carga-numero carga-elegido">
           <small>Llevar</small>
-          <input type="text" inputmode="numeric" maxlength="${String(MAXIMO_POR_PRODUCTO).length}"
+          <input type="text" inputmode="numeric" maxlength="6"
             data-elegido="${escaparHtml(s.productoId)}" value="${escaparHtml(elegidos[s.productoId])}"
             aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}" ${confirmada ? 'disabled' : ''}>
         </label>
@@ -234,6 +243,13 @@ function textoComprar(fila) {
   return `<span class="carga-comprar">Comprar ${fila.unidadesDeCompra} × ${escaparHtml(insumo.compra.nombre)}</span>`;
 }
 
+// "tienes 0 g (5.000 g son para otros eventos)"
+function textoTienes(fila, insumo) {
+  const deOtros = reservas[fila.insumoId] ?? 0;
+  const nota = deOtros > 0 ? ` (${formatoCantidad(deOtros, insumo.unidad)} son para otros eventos)` : '';
+  return `tienes ${formatoCantidad(fila.tienes, insumo.unidad)}${nota}`;
+}
+
 function dibujarInsumos() {
   const lista = listaElegida();
   if (lista.length === 0) return '<p class="texto-suave">No hay nada que llevar todavía.</p>';
@@ -243,7 +259,7 @@ function dibujarInsumos() {
     return `
       <li class="carga-insumo">
         <strong>${escaparHtml(insumo.nombre)}</strong>
-        <span class="texto-suave">Necesitas ${formatoCantidad(fila.necesitas, insumo.unidad)} · tienes ${formatoCantidad(fila.tienes, insumo.unidad)}</span>
+        <span class="texto-suave">Necesitas ${formatoCantidad(fila.necesitas, insumo.unidad)} · ${escaparHtml(textoTienes(fila, insumo))}</span>
         ${textoComprar(fila)}
       </li>`;
   }).join('');
@@ -349,11 +365,15 @@ async function alHacerClic(clic) {
     mensaje = '';
   }
   if (accion === 'guardar') {
+    if (guardando) return;
+    guardando = true;
     try {
       await guardarCarga();
     } catch (error) {
       console.error('No se pudo guardar la carga:', error);
       mensaje = `⚠️ ${escaparHtml(textoNoSeGuardo(error))}`;
+    } finally {
+      guardando = false;
     }
   }
   dibujar();
@@ -402,7 +422,11 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   historial = historialParaAprender(eventos, eventosPasados);
   productos = menu.productos;
   insumos = conFormaDeCompra(menu.insumos);
-  bodega = enBodega;
+  repartirBodega(enBodega, eventos);
+  const revisar = porQueRevisarCarga(evento, {
+    eventos, bodega: enBodega, hoy: fechaComoTexto(), idsDelMenu: new Set(productos.map((producto) => producto.id)),
+  });
+  if (revisar) mensaje = `⚠️ ${TEXTO_REVISAR[revisar]}. Revisa las cantidades y guarda la carga otra vez.`;
   // Un producto borrado del Menú ya no tiene receta ni costo: queda fuera de la sugerencia.
   const separados = separarPorMenu(evento.productos, productos);
   borrados = separados.borrados;

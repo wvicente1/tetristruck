@@ -1,7 +1,7 @@
 // Pestaña Reportes: qué se aprendió de los eventos cerrados.
 // Responsable: Vicente (Persona 2).
 //
-// Muestra, por tipo de evento: promedios de venta, ganancia y merma; los productos que se agotan;
+// Muestra, por tipo de evento: promedios de venta, ganancia y merma; los productos que más dejan; los que se agotan;
 // la sugerencia del factor de rendimiento de cada insumo; y el historial de eventos. Al tocar un
 // evento del historial se ve su detalle: productos (llevó, vendió, sobró), compras y mermas.
 // Los cálculos están en js/logica/reportes.js.
@@ -13,7 +13,7 @@
 
 import {
   eventosDelTipo, resumenDeEventos, productosQueSeAgotan, sugerirFactores, detalleDeProductos, totalDeCompras,
-  productosAgotados,
+  productosAgotados, gananciaPorProducto,
   UMBRAL_MERMA, MINIMO_EVENTOS_FACTOR,
 } from '../logica/reportes.js';
 import { registroDesdeEvento, historialParaAprender, contarOrigen } from '../logica/historial.js';
@@ -23,6 +23,7 @@ import * as catalogo from '../../datos-simulados/catalogo.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
 
+const MAXIMO_GANANCIA = 5;  // cuántos productos mostrar en "Lo que más te deja" antes de "Ver los demás"
 const MAXIMO_AGOTADOS = 8;  // cuántos productos mostrar en "Se agotan seguido"
 const MAXIMO_MERMAS = 5;    // cuántos insumos mostrar en las mermas de un evento
 
@@ -89,6 +90,36 @@ function dibujarResumen(registros) {
       No descuenta permisos, gas ni sueldos.</p>`;
 }
 
+// 12,34 → "12"; 3,46 → "3,5" (con pocas unidades importa el decimal)
+function unidadesPromedio(unidades) {
+  return unidades.toLocaleString('es-CL', { maximumFractionDigits: unidades < 10 ? 1 : 0 });
+}
+
+function dibujarGanancia(registros) {
+  const lista = gananciaPorProducto(registros);
+  if (lista.length === 0) return '<p class="texto-suave">Se verá desde el próximo evento que cierres.</p>';
+  const mayor = lista[0].ganancia;
+  // El nombre actual del Menú o, si el producto se borró, el que tenía al cerrar.
+  const nombreDe = (p) => escaparHtml(menu.productos.find(({ id }) => id === p.productoId)?.nombre ?? p.nombre);
+  const filas = lista.map((p) => {
+    const ancho = mayor > 0 ? Math.max(0, Math.round((p.ganancia / mayor) * 100)) : 0;
+    return `
+      <li class="rep-medidor">
+        <span class="rep-medidor-nombre">${nombreDe(p)}
+          <small>${unidadesPromedio(p.unidades)} por evento · ${pesosConSigno(Math.round(p.porUnidad))} c/u</small></span>
+        <span class="rep-medidor-cifra ${p.ganancia < 0 ? 'rep-pierde' : ''}">${pesosConSigno(Math.round(p.ganancia))}</span>
+        <span class="rep-barra" aria-hidden="true"><span style="width: ${ancho}%"></span></span>
+      </li>`;
+  });
+  const pierden = lista.filter((p) => p.ganancia < 0);
+  const resto = filas.slice(MAXIMO_GANANCIA);
+  return `
+    <p class="texto-suave">Ganancia promedio por evento, sin contar mermas.</p>
+    ${pierden.length ? `<p class="rep-pierde">⚠️ Se vende a menos de lo que cuesta: ${pierden.map(nombreDe).join(', ')}.</p>` : ''}
+    <ul class="rep-lista">${filas.slice(0, MAXIMO_GANANCIA).join('')}</ul>
+    ${resto.length ? `<details class="rep-subdetalle"><summary>Ver los demás (${resto.length})</summary><ul class="rep-lista">${resto.join('')}</ul></details>` : ''}`;
+}
+
 function dibujarAgotados(registros) {
   const lista = productosQueSeAgotan(registros).slice(0, MAXIMO_AGOTADOS);
   if (lista.length === 0) return '<p class="texto-suave">Ningún producto se agotó en estos eventos.</p>';
@@ -138,7 +169,7 @@ function dibujarFactores(registros) {
     <details class="rep-como">
       <summary>¿Cómo se calcula?</summary>
       <ul>
-        <li>Al cerrar cada evento: merma = lo que subió al camión − lo que piden las recetas de lo vendido − lo que sobró.</li>
+        <li>Al cerrar cada evento: merma = lo que subió al camión − lo que piden las recetas de lo vendido − lo que sobró. Los incidentes no cuentan.</li>
         <li>Se sugiere un factor si en al menos ${MINIMO_EVENTOS_FACTOR} eventos la merma se repite: en 2 de cada 3, se gastó ${formatoPorcentaje(UMBRAL_MERMA)} o más que la receta.</li>
         <li>Factor = 1 + la merma promedio, redondeada de a 5 %. Ej.: 9 % → ×1,10 (lleva 10 % más).</li>
         <li>El factor se guarda en cada insumo, en Inventario → Insumos.</li>
@@ -156,6 +187,7 @@ function horaCorta(iso) {
 function dibujarDetalleProductos(registro) {
   const filas = detalleDeProductos(registro).map((fila) => {
     const notas = [];
+    if (fila.dejo !== null) notas.push(`Dejó ${pesosConSigno(fila.dejo)}`);
     if (fila.llevo === 0) notas.push('No se llevó');
     if (fila.agotadoA) notas.push(`Se agotó a las ${horaCorta(fila.agotadoA)}`);
     if (fila.noAtendidos) notas.push(`${fila.noAtendidos} sin atender`);
@@ -163,11 +195,11 @@ function dibujarDetalleProductos(registro) {
     const numero = (columna, valor) => `<span><span class="rep-oculto">${columna}: </span>${valor === null ? '—' : valor}</span>`;
     return `
       <li class="rep-tabla-fila">
-        <span class="rep-tabla-nombre">${escaparHtml(buscarProducto(fila.productoId).nombre)}
-          ${notas.length ? `<small>${notas.join(' · ')}</small>` : ''}</span>
+        <span class="rep-tabla-nombre">${escaparHtml(buscarProducto(fila.productoId).nombre)}</span>
         ${numero('Llevó', fila.llevo)}
         ${numero('Vendió', fila.vendio)}
         ${numero('Sobró', fila.sobro)}
+        ${notas.length ? `<small class="rep-tabla-notas">${notas.join(' · ')}</small>` : ''}
       </li>`;
   }).join('');
   return `
@@ -278,6 +310,10 @@ function dibujar() {
       ${dibujarResumen(registros)}
     </section>
     <section class="tarjeta">
+      <h2>Lo que más te deja</h2>
+      ${dibujarGanancia(registros)}
+    </section>
+    <section class="tarjeta">
       <h2>Se agotan seguido</h2>
       ${dibujarAgotados(registros)}
     </section>
@@ -354,7 +390,9 @@ const ESTILOS = `
     padding: 8px 0; border-top: 1px solid var(--color-borde);
   }
   .rep-medidor-nombre { min-width: 0; overflow-wrap: anywhere; }
-  .rep-medidor-cifra { font-weight: 700; }
+  .rep-medidor-nombre small { display: block; color: var(--color-texto-suave); font-size: 0.8rem; }
+  .rep-medidor-cifra { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .rep-pierde { color: #b3261e; font-weight: 600; }
   .rep-barra { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--color-principal-suave); overflow: hidden; }
   .rep-barra span { display: block; height: 100%; border-radius: 4px; background: var(--color-principal); }
 
@@ -390,6 +428,7 @@ const ESTILOS = `
   .rep-detalle p { margin: 4px 0; }
   .tarjeta .rep-tabla, .tarjeta .rep-compras { list-style: none; margin: 0; padding: 0; }
   .rep-tabla-fila {
+    position: relative;  /* sin esto, los textos ocultos (.rep-oculto) alargan la página entera */
     display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 44px); gap: 6px; align-items: baseline;
     padding: 5px 0; border-top: 1px solid var(--color-borde);
   }
@@ -397,7 +436,8 @@ const ESTILOS = `
   .rep-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .rep-tabla-cabeza { border-top: none; color: var(--color-texto-suave); font-size: 0.75rem; }
   .rep-tabla-nombre { min-width: 0; overflow-wrap: anywhere; }
-  .rep-tabla-nombre small, .rep-compra small { display: block; color: var(--color-texto-suave); font-size: 0.8rem; }
+  .rep-compra small { display: block; color: var(--color-texto-suave); font-size: 0.8rem; }
+  .rep-tabla-notas { grid-column: 1 / -1; margin-top: -4px; color: var(--color-texto-suave); font-size: 0.8rem; }
   .rep-compra {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
     padding: 5px 0; border-top: 1px solid var(--color-borde); overflow-wrap: anywhere;

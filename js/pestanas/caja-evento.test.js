@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   agruparPorCategoria, ambienteDelTipo, esParaHoy, estiloDeCategoria, eventosParaCaja, momentoDelDia,
-  tiempoDelEvento, yaTermino,
+  quedoAbierto, tiempoDelEvento, yaTermino,
 } from './caja-evento.js';
 
 const feria = { id: 'feria', fecha: '2026-12-31', horaInicio: '12:00', horaFin: '18:00', estado: 'planificado' };
@@ -69,4 +69,13 @@ test('una categoría inventada tiene emoji y colores fijos', () => {
   assert.equal(estiloDeCategoria('Pizzas').emoji, '🍕');
   assert.equal(estiloDeCategoria('Cafés').emoji, '☕');
   assert.deepEqual(estiloDeCategoria('Cosas raras'), estiloDeCategoria('Cosas raras'));
+});
+
+test('un evento quedó abierto si terminó hace más de 6 horas, también si terminó de madrugada', () => {
+  assert.equal(quedoAbierto(feria, el31(15)), false, 'durante el evento');
+  assert.equal(quedoAbierto(feria, el31(20)), false, 'un rato después');
+  assert.equal(quedoAbierto(feria, el1(10)), true, 'al día siguiente');
+  assert.equal(quedoAbierto(fiesta, el1(3)), false, 'recién terminado');
+  assert.equal(quedoAbierto(fiesta, el1(12)), true, 'el mismo día en que terminó');
+  assert.equal(quedoAbierto(enero, el31(12)), false, 'iniciado antes de su fecha');
 });

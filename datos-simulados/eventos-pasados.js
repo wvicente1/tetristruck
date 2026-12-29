@@ -19,7 +19,9 @@
 // El azar usa una "semilla": cada vez que se carga la página da exactamente los mismos números.
 
 import { productos, insumos } from './catalogo.js';
-import { consumoPorVentas, calcularMermas, costoDeLoVendido, gananciaDelEvento } from '../js/logica/mermas.js';
+import {
+  consumoPorVentas, calcularMermas, costoDeLoVendido, gananciaDelEvento, resultadoPorProducto,
+} from '../js/logica/mermas.js';
 import { listaDeCompras } from '../js/logica/compras.js';
 
 // ---------- Los 15 eventos ----------
@@ -222,7 +224,10 @@ function generarCierre(definicion, carga, ventas) {
   const mermas = calcularMermas(insumosPorId, stockInicial, vendido, conteo);
   const costoVendido = costoDeLoVendido(vendido, insumosPorId);
   const { costoMermas, ganancia } = gananciaDelEvento(totalVendido, costoVendido, mermas);
-  return { eventoId: definicion.id, totalVendido, mermas, costoVendido, costoMermas, ganancia };
+  return {
+    eventoId: definicion.id, totalVendido, mermas, costoVendido, costoMermas, ganancia,
+    porProducto: resultadoPorProducto(ventas, productos, insumosPorId),
+  };
 }
 
 // ---------- Lo que se llevó y lo que se compró ----------

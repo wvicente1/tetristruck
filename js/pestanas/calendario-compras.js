@@ -6,13 +6,14 @@
 // a la bodega con agregarStock (js/logica/stock.js, de Simon). Los cálculos están en
 // js/logica/compras.js.
 
-import { leerEvento, guardarEvento, leerMenu, leerBodega, agregarStock } from '../datos.js';
+import { leerEvento, leerEventos, guardarEvento, leerMenu, leerBodega, agregarStock } from '../datos.js';
 import {
   listaDeCompras, revisarPrecio, marcarComprado, desmarcarComprado, resumenCompras,
   revisarDeshacer, esLaMismaCompra, conFormaDeCompra,
 } from '../logica/compras.js';
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
 import { cargaConfirmada } from '../logica/inventario.js';
+import { reservado, disponible, otrosEventos } from '../logica/reservas.js';
 import { textoNoSeGuardo } from './aviso-error.js';
 import {
   formatoPesos, formatoCantidad, escaparHtml, partesDeFecha, leerNumero, limpiarEntero,
@@ -25,6 +26,7 @@ let preciosEscritos = {};  // { número de fila: texto escrito en "Pagaste" }
 let problema = null;       // { indice, texto } si un precio está mal escrito
 let mensaje = '';
 let volver = () => {};
+let ocupado = false;       // mientras se guarda, un segundo toque no hace nada (sumaría dos veces a la bodega)
 
 // 42000 → "42.000" (para mostrar en el campo "Pagaste")
 function comoTexto(monto) {
@@ -208,6 +210,8 @@ async function alHacerClic(clic) {
     volver();
     return;
   }
+  if (ocupado) return;
+  ocupado = true;
   problema = null;
   mensaje = '';
   try {
@@ -216,6 +220,8 @@ async function alHacerClic(clic) {
   } catch (error) {
     console.error('No se pudo guardar la compra:', error);
     mensaje = `⚠️ ${escaparHtml(textoNoSeGuardo(error))}`;
+  } finally {
+    ocupado = false;
   }
   dibujar();
   if (mensaje.startsWith('⚠️')) document.getElementById('contenido')?.scrollTo(0, 0);  // el aviso sale arriba
@@ -237,7 +243,10 @@ function alEscribir(evento) {
 async function conListaDeCompras(eventoPlanificado) {
   if (eventoPlanificado.compras) return eventoPlanificado;
   // Con el camión ya cargado no falta comprar nada (la bodega está vacía porque ya se usó).
-  const compras = cargaConfirmada(eventoPlanificado) ? [] : listaDeCompras(eventoPlanificado.carga.elegida, insumos, await leerBodega());
+  // De la bodega solo cuenta lo que no es para otros eventos.
+  const reservas = reservado(otrosEventos(eventoPlanificado, await leerEventos()), fechaComoTexto());
+  const bodega = disponible(await leerBodega(), reservas);
+  const compras = cargaConfirmada(eventoPlanificado) ? [] : listaDeCompras(eventoPlanificado.carga.elegida, insumos, bodega);
   return guardarEvento({ ...eventoPlanificado, compras });
 }
 

@@ -6,17 +6,19 @@
 // Los botones abren el Calendario directo en la vista que corresponde (abrirEnCalendario).
 // Los cálculos están en js/logica/inicio.js.
 
-import { leerEventos } from '../datos.js';
-import { fechaComoTexto, separarPorFecha, textoHorario } from '../logica/eventos.js';
+import { leerEventos, leerMenu, leerBodega } from '../datos.js';
+import { eventosSinCerrar, fechaComoTexto, separarPorFecha, textoHorario } from '../logica/eventos.js';
 import { diasHasta, textoCuandoFalta, preparacion } from '../logica/inicio.js';
+import { porQueRevisarCarga } from '../logica/reservas.js';
 import { historialParaAprender } from '../logica/historial.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { abrirEnCalendario } from './calendario.js';
-import { formatoPesos, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
+import { formatoPesos, escaparHtml, partesDeFecha, TEXTO_REVISAR } from './calendario-ayudantes.js';
 
 const OTROS_EVENTOS = 3;  // cuántos de los que vienen después se muestran
 
 let raiz = null;
+let porRevisar = {};      // { eventoId: por qué hay que revisar su carga }
 
 // ---------- Próximo evento: sus pasos ----------
 
@@ -39,6 +41,10 @@ function boton(texto, accion, evento, principal) {
 }
 
 function pasoCarga(evento, estado) {
+  const revisar = porRevisar[evento.id];
+  if (revisar) {
+    return paso(1, 'ahora', '⚠️ Revisa la carga', `${TEXTO_REVISAR[revisar]}.`, boton('Revisar la carga', 'carga', evento, true));
+  }
   if (!estado.carga) {
     return paso(1, 'ahora', 'Elegir cuánto llevar', 'La app sugiere cuánto llevar de cada producto.',
       boton('Ver sugerencia de carga', 'carga', evento, true));
@@ -49,6 +55,7 @@ function pasoCarga(evento, estado) {
 
 function pasoCompras(evento, estado) {
   if (!estado.carga) return paso(2, 'despues', 'Comprar', 'Después de elegir la carga.');
+  if (porRevisar[evento.id]) return paso(2, 'despues', 'Comprar', 'Después de revisar la carga.');
   if (!estado.compras) {
     return paso(2, 'ahora', 'Comprar', 'La lista de compras está lista para revisar.',
       boton('Ir a la lista de compras', 'compras', evento, true));
@@ -90,7 +97,7 @@ function pasoAtender(evento, estado) {
 
 function dibujarProximo(evento) {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
-  const estado = preparacion(evento);
+  const estado = preparacion(evento, porRevisar[evento.id]);
   const falta = textoCuandoFalta(diasHasta(evento.fecha, fechaComoTexto()));
   return `
     <section class="tarjeta">
@@ -115,6 +122,20 @@ function dibujarProximo(evento) {
     </section>`;
 }
 
+// Un evento de otro día que nunca se cerró: la Caja sigue vendiendo en él.
+function dibujarSinCerrar(eventos) {
+  return eventosSinCerrar(eventos, fechaComoTexto()).map((evento) => {
+    const { dia, mes, semana } = partesDeFecha(evento.fecha);
+    return `
+    <section class="tarjeta ini-sin-cerrar" role="alert">
+      <h2>⚠️ Quedó un evento sin cerrar</h2>
+      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${escaparHtml(evento.lugar)}</p>
+      <p>Ciérralo antes de atender otro.</p>
+      <a class="boton ini-boton" href="#caja">Ir a Caja</a>
+    </section>`;
+  }).join('');
+}
+
 function dibujarSinEventos() {
   return `
     <section class="tarjeta">
@@ -127,8 +148,9 @@ function dibujarSinEventos() {
 // ---------- Los que vienen después ----------
 
 function textoEstado(evento) {
-  const estado = preparacion(evento);
+  const estado = preparacion(evento, porRevisar[evento.id]);
   if (!estado.carga) return 'Falta elegir la carga';
+  if (porRevisar[evento.id]) return '⚠️ Revisa la carga';
   if (estado.cargado) return '🚚 Camión cargado';
   if (estado.listo) return '✓ Todo comprado';
   if (!estado.compras) return 'Falta revisar las compras';
@@ -184,6 +206,7 @@ async function dibujar() {
     const { proximos } = separarPorFecha(eventos, fechaComoTexto());
     const [proximo, ...otros] = proximos;
     raiz.innerHTML = `
+      ${dibujarSinCerrar(eventos)}
       ${proximo ? dibujarProximo(proximo) : dibujarSinEventos()}
       ${dibujarOtros(otros)}
       ${dibujarUltimo(eventos)}`;
@@ -195,6 +218,21 @@ async function dibujar() {
         <p>Revisa la consola del navegador (F12) para ver el detalle.</p>
       </section>`;
   }
+}
+
+// Busca los eventos cuya carga hay que revisar. Necesita el Menú y la bodega, que con la cuenta pueden
+// tardar o fallar: por eso Inicio se dibuja antes, y si no se puede saber, sigue sin ese aviso.
+async function buscarPorRevisar() {
+  const miRaiz = raiz;
+  try {
+    const [eventos, menu, bodega] = await Promise.all([leerEventos(), leerMenu(), leerBodega()]);
+    const datos = { eventos, bodega, hoy: fechaComoTexto(), idsDelMenu: new Set(menu.productos.map((p) => p.id)) };
+    porRevisar = Object.fromEntries(eventos.map((evento) => [evento.id, porQueRevisarCarga(evento, datos)]));
+  } catch (error) {
+    console.warn('Inicio: no se pudo revisar la carga de los eventos:', error);
+    return;
+  }
+  if (raiz === miRaiz && Object.values(porRevisar).some(Boolean)) dibujar();
 }
 
 function alHacerClic(clic) {
@@ -209,13 +247,16 @@ export function mostrar(contenedor) {
   raiz.className = 'inicio';
   raiz.addEventListener('click', alHacerClic);
   contenedor.appendChild(raiz);
+  porRevisar = {};
   dibujar();
+  buscarPorRevisar();
 }
 
 // Estilos solo de Inicio (para no tocar css/estilos.css, que es compartido).
 const ESTILOS = `
   .ini-cabeza { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
   .ini-cabeza h2 { margin: 0; }
+  .ini-sin-cerrar { background: #fff5f5; border-color: #f1aeb5; }
   .ini-falta {
     padding: 4px 12px; border-radius: 14px; background: var(--color-principal-suave);
     color: var(--color-principal-oscuro); font-weight: 700;

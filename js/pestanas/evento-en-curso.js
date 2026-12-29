@@ -60,6 +60,13 @@ export function hayCarga() {
   return Boolean(evento.cargaConfirmadaEn && evento.stockInicial);
 }
 
+// ¿Los insumos de esta venta volvieron al camión? Solo si el cliente no vino y no se alcanzó a cocinar.
+// - Ya estaba lista: la comida está hecha, el pan y las papas no se pueden volver a usar.
+// - "No llegó" (transferencia, queda pagada): el cliente se llevó la comida.
+export function volvioAlCamion(venta) {
+  return Boolean(venta.anulada && !venta.pagado && !venta.listo);
+}
+
 // Calcula lo que queda en el camión: lo cargado − lo vendido − los incidentes.
 // Se usa al elegir un evento, al recuperarlo después de recargar y si la carga cambia.
 export function recalcularStock() {
@@ -76,9 +83,7 @@ export function recalcularStock() {
     stock[insumoId] = { ...buscarInsumo(insumoId), cantidad };
   }
   for (const venta of ventas) {
-    // "No vino": el pedido quedó sin pagar y sus insumos volvieron al camión.
-    // "No llegó" (transferencia) sí descuenta: el cliente se llevó la comida.
-    if (venta.anulada && !venta.pagado) continue;
+    if (volvioAlCamion(venta)) continue;
     for (const item of venta.items) descontarPorReceta(buscarProducto(item.productoId), item.cantidad, stock);
   }
   for (const { insumoId, cantidad } of incidentes) {
@@ -153,8 +158,9 @@ export function registrarIncidente(eventoId, insumoId, cantidad, motivo) {
 // Sin carga confirmada no hay stock que controlar: alcanza para infinitas.
 export function unidadesQueAlcanzan(producto, ocupado = {}) {
   const controlados = producto.insumos.filter((insumo) => stock[insumo.insumoId]);
+  // El 0,000001 corrige los decimales: en JavaScript 0,3 / 0,1 da 2,9999..., y son 3 unidades.
   return Math.min(...controlados.map((insumo) => (
-    Math.floor((stock[insumo.insumoId].cantidad - (ocupado[insumo.insumoId] ?? 0)) / insumo.cantidad)
+    Math.floor((stock[insumo.insumoId].cantidad - (ocupado[insumo.insumoId] ?? 0)) / insumo.cantidad + 1e-6)
   )));
 }
 
