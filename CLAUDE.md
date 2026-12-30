@@ -81,7 +81,7 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 
 ### Comandos
 
-- **Servidor local** (desde la carpeta del proyecto): `python3 -m http.server 8000` y abrir `http://localhost:8000`. También sirve la extensión *Live Server* de VS Code. No abrir `index.html` con doble clic: los módulos JS (`import`/`export`) no cargan desde `file://`.
+- **Servidor local** (desde la carpeta del proyecto): `python3 -m http.server 8000` y abrir `http://localhost:8000`. También sirve la extensión *Live Server* de VS Code. **Usar siempre `localhost`, no `127.0.0.1`** (Live Server abre en `127.0.0.1`: cambiarlo a mano en la dirección). Son la misma app, pero Firebase solo autoriza `localhost`: con la otra, la ventana de Google se abre y se cierra al tiro. No abrir `index.html` con doble clic: los módulos JS (`import`/`export`) no cargan desde `file://`.
 - **Pruebas automáticas:** `node --test` desde la carpeta del proyecto. Corre todos los archivos `*.test.js` con el probador que ya trae Node.js (sin instalar nada). Cada archivo de prueba va al lado del código que prueba, p. ej. `datos-simulados/datos-simulados.test.js`.
 - **Despliegue** (*decisión de los tres, 27-12-2026*): **GitHub Pages**, desde la rama `main` y la carpeta raíz. Activo desde el 28-12-2026 en `https://wvicente1.github.io/tetristruck/`. Cada PR que se une a `main` se publica solo, unos minutos después.
 
