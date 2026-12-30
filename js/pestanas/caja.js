@@ -397,7 +397,9 @@ function registrarNoAtendido(productoId) {
 function mostrarAvisoFlotante() {
   if (!avisoFlotante) return;
   const aviso = document.createElement('p');
-  aviso.className = 'caja-flotante';
+  // Verde si es una buena noticia, naranjo si hay que hacer algo; los demás, oscuros como siempre.
+  const color = { '✅': 'caja-flotante-listo', '⚠': 'caja-flotante-cuidado' }[[...avisoFlotante][0]] ?? '';
+  aviso.className = `caja-flotante ${color}`;
   aviso.setAttribute('role', 'status');
   aviso.textContent = avisoFlotante;
   raiz.appendChild(aviso);
@@ -992,6 +994,7 @@ function dibujarEventoOlvidado() {
 function dibujarEventoCerrado() {
   return `
     <section class="tarjeta caja-pedido">
+      ${dibujarCamionDormido()}
       <h2>✅ Evento cerrado</h2>
       <p>Ya no se pueden registrar ventas en este evento.</p>
       <div class="caja-acciones">
@@ -1218,8 +1221,13 @@ function alPasarUnSegundo() {
 function ponerAlDia() {
   const partes = raiz.querySelectorAll('[data-vivo]');
   if (cambioDePantalla() || partes.length === 0) {
-    if (firmaDibujada === 'sin iniciar') mensaje = '📲 Este evento ya se había iniciado en otro celular.';
+    const seInicio = firmaDibujada === 'sin iniciar' && cajaEvento.iniciado;
+    if (seInicio) mensaje = '📲 Este evento ya se había iniciado en otro celular.';
     dibujar();
+    if (seInicio) {  // la misma persiana que al iniciarlo aquí
+      sonar('persiana');
+      subirPersiana();
+    }
     return;
   }
   // El medio más usado puede cambiar con las ventas del otro celular, pero no a mitad de un pedido.
@@ -1228,7 +1236,10 @@ function ponerAlDia() {
   sinMoverLaPantalla(() => partes.forEach(redibujarParte));
   firmaDibujada = firmaActual();
   listosDibujados = idsListos();
-  if (anunciados) sonar('listo');
+  if (anunciados) {
+    sonar('listo');
+    animar(raiz.querySelector('.caja-en-cocina summary strong'), 'efecto-rebote');
+  }
   mostrarAvisoFlotante();
 }
 
@@ -1625,10 +1636,15 @@ const ESTILOS = `
   .caja-stock-alerta p { margin: 2px 0; }
   .caja-flotante {
     position: fixed; left: 50%; bottom: 90px; z-index: 5; transform: translateX(-50%);
-    max-width: 90vw; margin: 0; padding: 10px 16px; border-radius: 999px;
+    width: max-content; max-width: 90vw; margin: 0; padding: 10px 16px; border-radius: 999px;
     background: var(--color-texto); color: #fff; font-weight: 600; text-align: center;
     box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+    animation: caja-flotante-sube 0.3s ease-out;
   }
+  .caja-flotante-listo { background: #2b8a3e; }
+  .caja-flotante-cuidado { background: #b34700; border-radius: 18px; }
+  @keyframes caja-flotante-sube { from { opacity: 0; transform: translate(-50%, 24px) scale(0.9); } 70% { transform: translate(-50%, -4px) scale(1.03); } }
+  @media (prefers-reduced-motion: reduce) { .caja-flotante { animation: none; } }
   .caja-pagos .boton:disabled, .caja-mini:disabled { opacity: 0.5; cursor: not-allowed; }
   .caja-contador {
     position: absolute; top: 8px; right: 8px; min-width: 28px; height: 28px; padding: 0 6px;
@@ -1713,6 +1729,6 @@ const ESTILOS = `
   /* En cocina: pedidos por preparar, para marcarlos listos desde la caja */
   .caja-en-cocina { border-left: 6px solid #2f9e44; }
   .caja-cocina-linea { flex-wrap: wrap; }
-  .caja-cocina-mensaje { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; font-weight: 600; }
+  .caja-cocina-mensaje { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; background: #e8f5e9; color: #1b5e20; font-weight: 600; }
   .caja-mensaje-espera { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #fff4e6; color: #9a3f0b; font-weight: 700; }
 `;
