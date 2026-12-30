@@ -24,7 +24,16 @@ globalThis.fetch = async () => ({ ok: true });
 const UID = 'dueno';
 const nube = new Map();   // 'negocios/dueno/eventos/feria' → documento
 const enNube = (id = 'feria') => nube.get(`negocios/${UID}/eventos/${id}`);
-const foto = (ruta) => ({ id: ruta.split('/').at(-1), exists: () => nube.has(ruta), data: () => structuredClone(nube.get(ruta)) });
+const foto = (ruta) => {
+  const dato = nube.get(ruta);   // cómo está ahora: un aviso que llega tarde trae lo de este momento
+  return { id: ruta.split('/').at(-1), exists: () => dato !== undefined, data: () => structuredClone(dato), metadata: { fromCache: false } };
+};
+// Como Firestore: cada vez que algo cambia, avisa a los que están escuchando.
+nube.set = (ruta, dato) => {
+  Map.prototype.set.call(nube, ruta, dato);
+  for (const celular of Object.values(celulares)) for (const escucha of celular.escuchas) escucha.cambio(ruta);
+  return nube;
+};
 
 // ---------- Un celular ----------
 // red: 'bien', 'sin' (sin internet), 'nunca' (mala señal: no responde) o 'llega' (la cuenta recibe lo que
@@ -42,8 +51,55 @@ class Elemento {
 
 function nuevoCelular(letra) {
   const guardado = new Map();
+  let red = 'bien';
   const celular = {
-    letra, guardado, red: 'bien', espacio: Infinity, veces: 0,
+    letra, guardado, espacio: Infinity, veces: 0,
+    get red() { return red; },
+    set red(nueva) {
+      const volvio = red !== 'bien' && nueva === 'bien';
+      red = nueva;
+      if (volvio) for (const escucha of celular.escuchas) escucha.ponerseAlDia();
+    },
+    // Avisos de la cuenta. "demora": cuánto tarda cada uno. "retener": quedan guardados hasta soltarlos.
+    escuchas: new Set(), demora: 40, retener: false, avisosRecibidos: 0,
+    escuchar(prefijo, cumple, alLlegar, alFallar) {
+      if (!celular.auth.currentUser) throw new Error('escucha sin sesión');
+      const rutas = () => (cumple ? [...nube.keys()].filter((ruta) => ruta.startsWith(`${prefijo}/`) && cumple(nube.get(ruta))) : [prefijo]);
+      const tomar = (fromCache = false) => (
+        cumple ? { docs: rutas().map(foto), metadata: { fromCache } } : { ...foto(prefijo), metadata: { fromCache } });
+      const escucha = {
+        retenidos: [], alFallar,
+        entregar(aviso) {
+          if (!celular.escuchas.has(escucha)) return;
+          celular.avisosRecibidos += 1;
+          alLlegar(aviso);
+        },
+        mandar(aviso) {
+          if (celular.retener) escucha.retenidos.push(aviso);
+          else setTimeout(() => escucha.entregar(aviso), celular.demora);
+        },
+        cambio(ruta) {
+          if (red !== 'bien' || !(cumple ? ruta.startsWith(`${prefijo}/`) : ruta === prefijo)) return;
+          escucha.mandar(tomar());
+        },
+        // Al partir o al volver la señal: primero llega la copia de Firestore, que aquí es una vieja y vacía.
+        ponerseAlDia() {
+          const vieja = { docs: [], exists: () => true, data: () => ({ contenido: { id: 'feria', estado: 'planificado', ventas: [] }, cambios: [] }), metadata: { fromCache: true } };
+          escucha.entregar(vieja);
+          escucha.mandar(tomar());
+        },
+      };
+      celular.escuchas.add(escucha);
+      if (red === 'bien') setTimeout(() => escucha.ponerseAlDia(), 1);
+      return () => celular.escuchas.delete(escucha);
+    },
+    soltarAvisos() {
+      celular.retener = false;
+      for (const escucha of celular.escuchas) for (const aviso of escucha.retenidos.splice(0)) escucha.entregar(aviso);
+    },
+    cortarEscuchas(code) {
+      for (const escucha of [...celular.escuchas]) { celular.escuchas.delete(escucha); escucha.alFallar(Object.assign(new Error('x'), { code })); }
+    },
     localStorage: {
       getItem: (clave) => guardado.get(clave) ?? null,
       setItem: (clave, valor) => {
@@ -84,6 +140,7 @@ function nuevoCelular(letra) {
     // Abrir la app (o volver a abrirla): memoria nueva, mismo localStorage.
     async abrir() {
       celular.veces += 1;
+      celular.escuchas.clear();
       const quien = `?${letra}${celular.veces}-${corrida}`;
       celular.document = { body: new Elemento(), createElement: () => new Elemento(), getElementById: (id) => (id === 'avisos-cuenta' ? celular.document.body.hijos[0] ?? null : null) };
       celular.window = { escuchas: {}, addEventListener(tipo, funcion) { this.escuchas[tipo] = funcion; } };
@@ -120,7 +177,7 @@ const FUENTES = (letra) => ({
   'firebase-config.js': 'export const firebaseConfig = { apiKey: "x", projectId: "x" };',
   'firebase-app.js': 'export const getApps = () => []; export const initializeApp = () => ({});',
   'firebase-auth.js': `const c = globalThis.celulares.${letra}; export const getAuth = () => c.auth;
-    export const onAuthStateChanged = () => {}; export const signOut = async () => { c.auth.currentUser = null; };`,
+    export const onAuthStateChanged = (auth, avisar) => { c.sesionCambio = avisar; }; export const signOut = async () => { c.auth.currentUser = null; };`,
   'firebase-firestore.js': `const c = globalThis.celulares.${letra};
     export const initializeFirestore = () => ({}); export const persistentLocalCache = () => 0;
     export const persistentMultipleTabManager = () => 0;
@@ -128,13 +185,19 @@ const FUENTES = (letra) => ({
     export const getDocFromServer = (ruta) => c.responder(() => c.foto(ruta));
     export const getDocsFromServer = (ruta) => c.responder(() => c.lista(ruta));
     export const getDocFromCache = async () => { throw new Error('sin cache'); };
-    export const runTransaction = (db, funcion) => c.transaccion(funcion);`,
+    export const runTransaction = (db, funcion) => c.transaccion(funcion);
+    export const where = (campo, igual, valor) => (dato) => campo.split('.').reduce((d, parte) => d?.[parte], dato) === valor;
+    export const query = (prefijo, cumple) => ({ prefijo, cumple });
+    export const onSnapshot = (que, opciones, alLlegar, alFallar) => {
+      if (!opciones.includeMetadataChanges) throw new Error('falta includeMetadataChanges');
+      return c.escuchar(que.prefijo ?? que, que.cumple, alLlegar, alFallar);
+    };`,
 });
 // Lo que Vicente va a dejar en js/datos.js.
 const DATOS = `export { leerMenu, guardarMenu } from './pestanas/menu-datos.js';
   export { leerNegocio, guardarNegocio } from './pestanas/ajustes-datos.js';
   export { leerBodega, agregarStock } from './logica/stock.js';
-  export { leerEventos, leerEvento, guardarEvento, eliminarEvento } from './eventos-datos.js';`;
+  export { leerEventos, leerEvento, guardarEvento, eliminarEvento, escucharEvento, escucharEnCurso } from './eventos-datos.js';`;
 
 modulos.registerHooks?.({
   resolve(nombre, contexto, seguir) {
@@ -1013,6 +1076,367 @@ test('si se cierra la sesión con un evento abierto en pantalla, no se guarda en
   await A.firebase.cerrarSesion();
   await assert.rejects(A.datos.guardarEvento({ ...evento, lugar: 'x' }), { code: 'sesion-cambiada' });
   assert.equal(A.guardado.has('tetristruck-eventos'), false);
+});
+
+// ---------- Cocina en vivo (docs/cocina-en-vivo.md) ----------
+
+const ESPERA_AVISO = 1200;   // 60 ms reales: de sobra para que suba un cambio y llegue el aviso
+
+// Lo que va a hacer Matias en evento-guardado.js (M2): reemplaza la memoria por lo que llegó.
+function ponerAlDia({ memoria }, llego) {
+  const { evento, cajaEvento, ventas, noAtendidos, incidentes, agotamientos, recalcularStock } = memoria;
+  if (!cajaEvento.iniciado || cajaEvento.cerrado || evento.id !== llego.id) return false;
+  ventas.splice(0, ventas.length, ...llego.ventas);
+  if (llego.estado === 'cerrado') {
+    Object.assign(cajaEvento, { cerrado: true, cierre: llego.cierre });
+    return true;
+  }
+  noAtendidos.splice(0, noAtendidos.length, ...llego.enCurso.noAtendidos);
+  incidentes.splice(0, incidentes.length, ...llego.enCurso.incidentes);
+  for (const id of Object.keys(agotamientos)) delete agotamientos[id];
+  Object.assign(agotamientos, llego.enCurso.agotamientos);
+  cajaEvento.ultimoNumero = llego.enCurso.ultimoNumero;
+  recalcularStock();
+  return true;
+}
+
+function escucharEnVivo(celular) {
+  celular.entregas = [];
+  celular.dejar = celular.datos.escucharEvento('feria', (evento) => {
+    celular.entregas.push(ver(evento));
+    return ponerAlDia(celular, evento);
+  });
+}
+
+// Caja en A y Cocina en B, las dos escuchando.
+async function enVivo() {
+  await cajaYCocina();
+  escucharEnVivo(A);
+  escucharEnVivo(B);
+  await dormir(ESPERA_AVISO);
+}
+
+const verMemoria = (celular) => ver(celular.memoria);
+
+test('en vivo: la venta de A llega sola a B, y el "listo" de B vuelve solo a A', opciones, async (t) => {
+  await enVivo();
+  await vender(A, 'caja5');
+  await dormir(ESPERA_AVISO);
+  assert.deepEqual(verMemoria(B).at(-1), '#5 caja5');
+  assert.equal(B.memoria.cajaEvento.ultimoNumero, 5);
+  await marcarListo(B, 5);
+  await dormir(ESPERA_AVISO);
+  assert.deepEqual(verMemoria(A).at(-1), '#5 caja5 LISTO');
+  // Lo delicado: A sigue vendiendo y no parece que hubiera borrado el "listo".
+  await vender(A, 'caja6');
+  await dormir(ESPERA_AVISO);
+  assert.deepEqual(verNube().slice(-2), ['#5 caja5 LISTO', '#6 caja6']);
+  // "Volver a la cola", desde el celular que no lo había marcado.
+  await marcarListo(A, 5, null);
+  await dormir(ESPERA_AVISO);
+  for (const lista of [verNube(), verMemoria(A), verMemoria(B)]) assert.deepEqual(lista.slice(-2), ['#5 caja5', '#6 caja6']);
+  t.diagnostic(`en B: ${verMemoria(B).join(' | ')}`);
+});
+
+test('en vivo: Cocina marca "listo" y se arrepiente: Caja no lo vuelve a poner', opciones, async () => {
+  await enVivo();
+  await marcarListo(B, 1);
+  await dormir(ESPERA_AVISO);
+  assert.equal(verMemoria(A)[0], '#1 caja1 LISTO');
+  await marcarListo(B, 1, null);   // A no guardó nada entre medio: su referencia es solo la del aviso
+  await dormir(ESPERA_AVISO);
+  assert.equal(verMemoria(A)[0], '#1 caja1');
+  await vender(A, 'caja5');
+  await dormir(ESPERA_AVISO);
+  for (const lista of [verNube(), verMemoria(A), verMemoria(B)]) assert.deepEqual([lista[0], lista[4]], ['#1 caja1', '#5 caja5']);
+});
+
+test('en vivo: a Caja no se le avisa de sus propias ventas', opciones, async () => {
+  await enVivo();
+  const antes = A.entregas.length;
+  for (const n of [5, 6, 7]) { await vender(A, `caja${n}`); await dormir(ESPERA_AVISO); }
+  assert.equal(A.entregas.length, antes);
+  assert.equal(verMemoria(B).length, 7);
+});
+
+test('en vivo: un aviso atrasado no borra una venta que se acaba de subir', opciones, async () => {
+  await enVivo();
+  A.retener = true;
+  await marcarListo(B, 1);
+  await dormir(ESPERA_AVISO);       // este aviso queda en camino, sin la #5
+  await vender(A, 'caja5');
+  await dormir(ESPERA_AVISO);       // ya subió
+  assert.equal(A.pendientes().length, 0);
+  const [escucha] = A.escuchas;
+  const siguientes = escucha.retenidos.splice(1);
+  A.soltarAvisos();                 // llega solo el viejo
+  assert.equal(verMemoria(A).at(-1), '#5 caja5');
+  assert.deepEqual(ver(await A.datos.leerEvento('feria')), ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4', '#5 caja5']);
+  for (const aviso of siguientes) escucha.entregar(aviso);
+  assert.deepEqual(verMemoria(A), ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4', '#5 caja5']);
+});
+
+test('en vivo: si llega un aviso mientras se guarda, espera, y no se pierde nada', opciones, async () => {
+  await enVivo();
+  A.retener = true;
+  await marcarListo(B, 1);
+  await vender(B, 'cajaB');
+  await dormir(ESPERA_AVISO);
+  // La lectura antes de guardar se demora (pantalla de Cierre con mala señal) y ahí llegan los avisos.
+  A.location.hash = '#cierre';
+  A.red = 'nunca';
+  A.firebase.volverAEsperar();
+  const { ventas, crearId, cajaEvento } = A.memoria;
+  const guardando = A.caja.guardarAvance();
+  await dormir(500);
+  const antes = A.entregas.length;
+  A.soltarAvisos();
+  assert.equal(A.entregas.length, antes, 'no se avisa a mitad de un guardado');
+  cajaEvento.ultimoNumero = 5;
+  ventas.push({ ...structuredClone(ventas[3]), id: crearId('venta'), numero: 5, nombre: 'cajaA', hora: new Date().toISOString() });
+  assert.equal(await guardando, true);
+  await dormir(50);
+  assert.equal(A.entregas.length, antes + 1);
+  const todas = ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4', '#5 cajaA', '#5 cajaB'];
+  assert.deepEqual(verMemoria(A).sort(), todas);
+  await A.subir();
+  await dormir(ESPERA_AVISO);
+  assert.deepEqual(verNube().sort(), todas);
+  assert.deepEqual(verMemoria(B).sort(), todas);
+});
+
+test('en vivo: una venta que no se pudo guardar sigue en Caja cuando llega un aviso, y se sube después', opciones, async () => {
+  await enVivo();
+  A.espacio = 0;
+  const { ventas, crearId, cajaEvento } = A.memoria;
+  cajaEvento.ultimoNumero = 5;
+  ventas.push({ ...structuredClone(ventas[3]), id: crearId('venta'), numero: 5, nombre: 'caja5', hora: new Date().toISOString() });
+  assert.equal(await A.caja.guardarAvance(), false);
+  await marcarListo(B, 2);
+  await dormir(ESPERA_AVISO);
+  const todas = ['#1 caja1', '#2 caja2 LISTO', '#3 caja3', '#4 caja4', '#5 caja5'];
+  assert.deepEqual(verMemoria(A), todas);
+  assert.equal(verNube().length, 4);
+  A.espacio = Infinity;
+  assert.equal(await A.caja.guardarAvance(), true);   // la referencia no la dio por guardada
+  await dormir(ESPERA_AVISO);
+  assert.deepEqual(verNube(), todas);
+  assert.deepEqual(verMemoria(B), todas);
+});
+
+test('en vivo, sin señal: al volver llega todo, sin perder ni duplicar', opciones, async () => {
+  await enVivo();
+  A.red = B.red = 'sin';
+  await vender(A, 'cajaA');
+  await marcarListo(B, 1);
+  await vender(B, 'cajaB');
+  await dormir(ESPERA_AVISO);
+  assert.equal(verMemoria(A).length, 5);
+  await A.subir();
+  await B.subir();
+  await dormir(ESPERA_AVISO);
+  const todas = ['#1 caja1 LISTO', '#2 caja2', '#3 caja3', '#4 caja4', '#5 cajaA', '#5 cajaB'];
+  for (const lista of [verNube(), verMemoria(A), verMemoria(B)]) assert.deepEqual(lista, todas);
+  // La cuenta recibe la venta, pero la respuesta se pierde: el aviso la trae igual y no se duplica.
+  A.red = 'llega';
+  await vender(A, 'cajaA-6');
+  await dormir(ESPERA_AVISO);
+  assert.equal(verMemoria(B).at(-1), '#6 cajaA-6');
+  await A.subir();
+  await dormir(ESPERA_AVISO);
+  assert.deepEqual(verNube(), [...todas, '#6 cajaA-6']);
+  assert.deepEqual(verMemoria(A), verNube());
+});
+
+test('en vivo: B cierra el evento y A tiene una venta sin guardar: primero se guarda la venta', opciones, async () => {
+  await enVivo();
+  const { ventas, crearId, cajaEvento } = A.memoria;
+  A.espacio = 0;
+  cajaEvento.ultimoNumero = 5;
+  ventas.push({ ...structuredClone(ventas[3]), id: crearId('venta'), numero: 5, nombre: 'caja5', hora: new Date().toISOString() });
+  assert.equal(await A.caja.guardarAvance(), false);
+  await cerrar(B);
+  await dormir(ESPERA_AVISO);
+  assert.equal(cajaEvento.cerrado, false);
+  A.espacio = Infinity;
+  assert.equal(await A.caja.guardarAvance(), true);
+  await dormir(ESPERA_AVISO);
+  assert.equal(cajaEvento.cerrado, true);
+  assert.equal(enNube().contenido.estado, 'cerrado');
+  assert.equal(verNube().at(-1), '#5 caja5');
+  assert.match(A.avisos().join(), /ventas que llegaron después del cierre/);
+});
+
+test('en vivo: al cerrar sesión se deja de escuchar en el momento, y al volver a entrar se sigue', opciones, async () => {
+  await enVivo();
+  await A.firebase.cerrarSesion();
+  assert.equal(A.escuchas.size, 0);
+  const antes = A.entregas.length;
+  await marcarListo(B, 1);
+  await dormir(ESPERA_AVISO);
+  assert.equal(A.entregas.length, antes);
+  assert.deepEqual([...A.guardado.keys()].filter((clave) => clave.startsWith('tetristruck-copia')), []);
+  A.auth.currentUser = { uid: UID };
+  A.sesionCambio(A.auth.currentUser);
+  await dormir(ESPERA_AVISO);
+  assert.equal(verMemoria(A)[0], '#1 caja1 LISTO');
+  // Entra otra persona: lo de la memoria es de la primera cuenta, y no se mezcla.
+  A.auth.currentUser = { uid: 'otra' };
+  A.sesionCambio(A.auth.currentUser);
+  const alCambiar = A.entregas.length;
+  await marcarListo(B, 2);
+  await dormir(ESPERA_AVISO);
+  assert.equal(A.entregas.length, alCambiar);
+  assert.equal(verMemoria(A)[1], '#2 caja2');
+  B.dejar();
+  assert.equal(B.escuchas.size, 0);
+});
+
+test('en vivo: si se corta por un error, vuelve a escuchar solo', opciones, async () => {
+  await enVivo();
+  A.cortarEscuchas('unavailable');
+  await marcarListo(B, 1);
+  assert.equal(A.escuchas.size, 0);
+  await dormir(3500);
+  assert.equal(A.escuchas.size, 1);
+  assert.equal(verMemoria(A)[0], '#1 caja1 LISTO');
+  A.cortarEscuchas('unavailable');
+  A.dejar();                       // se dejó de escuchar mientras esperaba para reintentar
+  await dormir(3500);
+  assert.equal(A.escuchas.size, 0);
+});
+
+test('en vivo: Cocina abierta antes de iniciar el evento se entera sola', opciones, async () => {
+  await A.abrir();
+  await B.abrir();
+  assert.equal(await B.caja.recuperarEvento(), false);
+  let avisos = 0;
+  const dejar = B.datos.escucharEnCurso(() => { avisos += 1; });
+  await dormir(ESPERA_AVISO);
+  assert.equal(avisos, 0);
+  await iniciarEvento(A);
+  await vender(A, 'caja1');
+  await dormir(ESPERA_AVISO);
+  assert.ok(avisos > 0);
+  assert.equal(await B.caja.recuperarEvento(), true);
+  dejar();
+  assert.equal(B.escuchas.size, 0);
+  assert.deepEqual(verMemoria(B), ['#1 caja1']);
+  // Uno que este celular ya cerró sin señal no aparece, aunque en la cuenta siga en curso.
+  B.red = 'sin';
+  await cerrar(B);
+  avisos = 0;
+  B.datos.escucharEnCurso(() => { avisos += 1; });
+  await dormir(50);
+  for (const escucha of B.escuchas) escucha.mandar({ docs: [foto(`negocios/${UID}/eventos/feria`)], metadata: { fromCache: false } });
+  await dormir(ESPERA_AVISO);
+  assert.equal(avisos, 0);
+});
+
+test('en vivo, sin sesión: no hacen nada y devuelven una función', opciones, async () => {
+  A.guardado.delete('tetristruck-cuenta');
+  A.auth.currentUser = null;
+  await A.abrir();
+  const dejar = [A.datos.escucharEvento('feria', () => assert.fail()), A.datos.escucharEnCurso(() => assert.fail())];
+  await dormir(ESPERA_AVISO);
+  assert.equal(A.escuchas.size, 0);
+  for (const funcion of dejar) funcion();
+});
+
+test('en vivo: vender sigue igual de rápido con 500 ventas y avisos llegando', opciones, async (t) => {
+  await enVivo();
+  const { ventas, crearId, cajaEvento } = A.memoria;
+  for (let n = 5; n <= 500; n += 1) ventas.push({ ...structuredClone(ventas[0]), id: crearId('venta') + n, numero: n, nombre: `caja${n}`, hora: new Date().toISOString() });
+  cajaEvento.ultimoNumero = 500;
+  await A.caja.guardarAvance();
+  await dormir(ESPERA_AVISO * 2);
+  assert.equal(B.memoria.ventas.length, 500);
+  const medir = async () => {
+    const tiempos = [];
+    for (let i = 0; i < 20; i += 1) {
+      const antes = performance.now();
+      await vender(A, `mas${i}`);
+      tiempos.push(performance.now() - antes);
+      await dormir(200);
+    }
+    return tiempos.sort((a, b) => a - b)[10];
+  };
+  const escuchando = await medir();
+  A.dejar();
+  const sinEscuchar = await medir();
+  t.diagnostic(`una venta con 500 anteriores: ${escuchando.toFixed(1)} ms escuchando y ${sinEscuchar.toFixed(1)} ms sin escuchar (en este computador)`);
+  assert.ok(escuchando < 100, 'guardar una venta se puso lento');
+});
+
+// S6. Cada cambio vuelve a bajar el evento completo a cada celular que escucha.
+test('en vivo: cuánto consume un evento de 200 ventas', opciones, async (t) => {
+  await A.abrir();
+  await iniciarEvento(A);
+  await A.subir();
+  const enFormatoDeRed = (v) => {   // como lo escribe Firestore: cada dato con su tipo
+    if (Array.isArray(v)) return { arrayValue: { values: v.map(enFormatoDeRed) } };
+    if (v !== null && typeof v === 'object') return { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([c, d]) => [c, enFormatoDeRed(d)])) } };
+    if (typeof v === 'number') return { integerValue: String(v) };
+    if (typeof v === 'boolean') return { booleanValue: v };
+    return v === null ? { nullValue: null } : { stringValue: v };
+  };
+  const documento = structuredClone(enNube());
+  let [cambios, enRed, ultimo] = [0, 0, 0];
+  const subir = () => {
+    documento.cambios = [...documento.cambios, `cambio-de-largo-normal-${cambios}`].slice(-100);
+    cambios += 1;
+    ultimo = JSON.stringify(enFormatoDeRed(documento)).length;
+    enRed += ultimo;
+  };
+  for (let n = 1; n <= 200; n += 1) {
+    documento.contenido.ventas.push({
+      id: `venta-lq3x9k2a-${1000 + n}`, eventoId: 'evento-lq3x9k2a-4f7h', hora: '2027-01-09T15:00:00.000Z', numero: n, canal: 'ventanilla', nombre: 'Camila',
+      telefono: null, retiro: null, items: [{ productoId: 'completo-italiano', cantidad: 2, precio: 2500 }, { productoId: 'bebida-coca', cantidad: 1, precio: 1200 }],
+      total: 6200, medioPago: 'efectivo', pagado: true, verificada: true, listo: null });
+    subir();
+    if (n > 3) { documento.contenido.ventas[n - 4].listo = '2027-01-09T15:05:00.000Z'; subir(); }
+  }
+  const mb = (bytes) => (bytes / 1e6).toFixed(1);
+  t.diagnostic(`200 ventas y 197 "listo": ${cambios} cambios = ${cambios} lecturas por celular que escucha`);
+  t.diagnostic(`baja hasta ${mb(enRed)} MB por celular, sin comprimir; el evento termina en ${mb(ultimo)} MB en la red y ${mb(tamanoDocumento(documento))} MB guardado`);
+  assert.ok(tamanoDocumento(documento) < 200000);
+});
+
+test('en vivo, al azar: dos celulares venden y marcan a la vez, con cortes y avisos atrasados', opciones, async (t) => {
+  let semilla = 11;
+  const azar = (n) => { semilla = (semilla * 16807) % 2147483647; return semilla % n; };
+  await enVivo();
+  const vendidas = verNube().map((texto) => texto.split(' ')[1]);
+  const [listos, celus] = [new Map(), [A, B]];
+  for (let paso = 0; paso < 250; paso += 1) {
+    const celular = celus[azar(2)];
+    const accion = azar(12);
+    if (accion <= 4) {
+      vendidas.push(`p${paso}`);
+      const venta = vender(celular, `p${paso}`);
+      if (azar(2)) await venta;       // a veces la siguiente parte antes de que esta termine
+    } else if (accion <= 7) {
+      const venta = celular.memoria.ventas[azar(celular.memoria.ventas.length)];
+      if (!listos.has(venta.id)) {
+        listos.set(venta.id, `listo-${paso}`);
+        venta.listo ??= `listo-${paso}`;
+        celular.caja.guardarAvance();
+      }
+    } else if (accion === 8) celular.red = ['sin', 'nunca', 'llega'][azar(3)];
+    else if (accion === 9) { celular.red = 'bien'; celular.window.escuchas.online(); }
+    else if (accion === 10) celular.retener = true;
+    else celular.soltarAvisos();
+    if (azar(3) === 0) await dormir(azar(120));
+  }
+  for (const celular of celus) celular.soltarAvisos();
+  for (const celular of celus) await celular.subir();
+  await dormir(ESPERA_AVISO);
+  const { ventas } = enNube().contenido;
+  assert.deepEqual(ventas.map((venta) => venta.nombre).sort(), vendidas.sort());
+  assert.deepEqual(ventas.filter((venta) => venta.listo).map((venta) => venta.id).sort(), [...listos.keys()].sort());
+  const porId = (lista) => [...lista].sort((a, b) => a.id.localeCompare(b.id));
+  for (const celular of celus) assert.deepEqual(porId(celular.memoria.ventas), porId(ventas));
+  t.diagnostic(`al azar: ${ventas.length} ventas y ${listos.size} "listo", todos en la cuenta y en los dos celulares`);
 });
 
 // ---------- Agrupar da lo mismo que no agrupar ----------

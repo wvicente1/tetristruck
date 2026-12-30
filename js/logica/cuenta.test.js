@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   elegirDestino, RUTAS, partesDeRuta, sonIguales, combinar, combinarBodega, combinarMenu, soloCambios, sinBorrados,
-  tamanoDocumento, crearSincronizador, crearEspera, conLimite, resumenDeSubida, mensajeDeError, errorConCodigo,
+  tamanoDocumento, crearSincronizador, crearEspera, conLimite, resumenDeSubida, mensajeDeError, errorConCodigo, esAnterior,
 } from './cuenta.js';
 import { productos, insumos } from '../../datos-simulados/catalogo.js';
 import { negocio } from '../../datos-simulados/negocio.js';
@@ -516,4 +516,64 @@ test('mensajes de error en español', () => {
   assert.match(mensajeDeError({ code: 'auth/popup-blocked' }), /ventana/);
   assert.match(mensajeDeError({ code: 'otra-cosa' }), /Vuelve a intentarlo/);
   assert.match(mensajeDeError(undefined), /Vuelve a intentarlo/);
+});
+
+// ---------- Avisos de la cuenta ----------
+
+test('esAnterior reconoce un documento viejo por sus cambios', () => {
+  const doc = (cambios, contenido = {}) => ({ contenido, cambios });
+  assert.equal(esAnterior(doc(['a']), doc(['a', 'b'])), true);
+  assert.equal(esAnterior(doc([]), doc(['a'])), true);
+  assert.equal(esAnterior(doc(['a', 'b']), doc(['a'])), false);
+  assert.equal(esAnterior(doc(['a']), doc(['a'])), false);
+  assert.equal(esAnterior(doc(['a']), doc([])), false);
+  assert.equal(esAnterior(doc(['b', 'c', 'd']), doc(['a', 'b'])), false);   // solo se guardan los últimos
+  assert.equal(esAnterior(doc(['x']), doc(['a', 'b'])), false);             // no se sabe: se acepta
+  // La devolución del sobrante no agrega un cambio, pero tampoco se pierde.
+  assert.equal(esAnterior(doc(['a']), doc(['a'], { sobranteDevuelto: true })), true);
+  assert.equal(esAnterior(doc(['a'], { sobranteDevuelto: true }), doc(['a'])), false);
+});
+
+test('una subida que responde tarde no tapa un aviso más nuevo, y una lectura más nueva sí entra', async () => {
+  const ruta = 'eventos/x';
+  const venta = (id) => ({ id, hora: id });
+  const cuenta = { contenido: { id: 'x', estado: 'en-curso', ventas: [], enCurso: {} }, cambios: ['inicio'] };
+  let lista = [];
+  let avisar;
+  let responderLectura;
+  let lento = false;
+  const uno = crearSincronizador({
+    enLinea: () => true,
+    pendientes: { leer: () => structuredClone(lista), escribir: (nueva) => { lista = structuredClone(nueva); } },
+    nube: {
+      leer: () => (lento ? new Promise((responder) => { responderLectura = responder; }) : Promise.resolve(structuredClone(cuenta))),
+      async transaccion(_, funcion) {
+        Object.assign(cuenta, structuredClone(funcion(structuredClone(cuenta))));
+        cuenta.contenido.ventas.push(venta('2'));       // otro celular vende justo después…
+        cuenta.cambios.push('del-otro');
+        avisar(structuredClone(cuenta));                // …y ese aviso llega antes que la respuesta
+      },
+      escuchar: (_, alLlegar) => { avisar = alLlegar; return () => {}; },
+    },
+  });
+  const base = await uno.leer(ruta);
+  let avisos = 0;
+  uno.escuchar(ruta, () => { avisos += 1; });
+  await uno.guardar(ruta, { ...base, ventas: [venta('1')] }, base);
+  await uno.subir();
+  const ids = () => uno.leerConocido(ruta).ventas.map((v) => v.id);
+  assert.deepEqual(ids(), ['1', '2']);
+  assert.equal(avisos, 1);
+
+  // Se pide una lectura; antes de que responda llega un aviso viejo. La lectura trae algo más nuevo.
+  lento = true;
+  const antes = structuredClone(cuenta);
+  const leyendo = uno.leer(ruta);
+  avisar(antes);
+  responderLectura({ contenido: { ...antes.contenido, ventas: [...antes.contenido.ventas, venta('3')] }, cambios: [...antes.cambios, 'nuevo'] });
+  await leyendo;
+  assert.deepEqual(ids(), ['1', '2', '3']);
+  avisar(antes);   // repetido y viejo: no cambia nada ni avisa
+  assert.deepEqual(ids(), ['1', '2', '3']);
+  assert.equal(avisos, 2);
 });

@@ -12,10 +12,10 @@
 //   lo que se leyó al recuperar el evento, o lo último que guardaron. Comparar con una lectura más nueva
 //   haría parecer que Caja borró a propósito el "listo" que marcó Cocina en otro celular.
 
-import { sesion, conAviso, olvidarError, avisarTamano } from './firebase.js';
-import { EVENTOS, rutaDeEvento, eventoConIds, errorConCodigo, sonIguales } from './logica/cuenta.js';
+import { sesion, conAviso, olvidarError, avisarTamano, alCambiarUsuario } from './firebase.js';
+import { EVENTOS, rutaDeEvento, eventoConIds, errorConCodigo, sonIguales, combinarEvento } from './logica/cuenta.js';
 import { sobranteDevueltoAqui } from './logica/stock.js';
-import { evento as eventoEnCaja, cajaEvento, ventas, noAtendidos, incidentes } from './pestanas/evento-en-curso.js';   // solo se mira, no se cambia
+import { evento as eventoEnCaja, cajaEvento, ventas, noAtendidos, agotamientos, incidentes } from './pestanas/evento-en-curso.js';   // solo se mira, no se cambia
 
 const CLAVE_EVENTOS = 'tetristruck-eventos';
 
@@ -117,7 +117,12 @@ export async function leerEventos() {
 }
 
 // Un evento por su id, o null si no existe.
-export async function leerEvento(id) {
+export function leerEvento(id) {
+  // Antes de guardar, Caja siempre lee: desde aquí los avisos esperan (ver "Escuchar un evento").
+  return loAtiendeEstaPagina(id) ? ocupando(() => leerUno(id)) : leerUno(id);
+}
+
+async function leerUno(id) {
   olvidarError();
   const rapida = await conAviso(() => sesion({ rapida: true }));
   if (!rapida) return entregar(leerDelNavegador().find((evento) => evento.id === id) ?? null, null);
@@ -138,8 +143,9 @@ export async function leerEvento(id) {
 // ¿Caja tiene en memoria algo que todavía no guarda? (ej.: la venta que se está cobrando)
 function haySinGuardar(id) {
   const base = eventoConIds(memoriaDeCaja(id)?.base ?? {});
-  return !sonIguales(ventas, base.ventas ?? [])
-    || !sonIguales(noAtendidos, base.enCurso?.noAtendidos ?? []) || !sonIguales(incidentes, base.enCurso?.incidentes ?? []);
+  const porId = (lista) => Object.fromEntries(lista.map((dato) => [dato.id, dato]));   // no importa el orden
+  const cambio = (lista, antes) => !sonIguales(porId(lista), porId(antes ?? []));
+  return cambio(ventas, base.ventas) || cambio(noAtendidos, base.enCurso?.noAtendidos) || cambio(incidentes, base.enCurso?.incidentes);
 }
 
 // Si otro celular cerró el evento y aquí hay una venta sin guardar, Caja la perdería sin decir nada
@@ -152,7 +158,11 @@ function paraSeguirVendiendo(evento) {
 
 // Guarda un evento. Si no tiene id, es nuevo y se le crea uno; si ya existe, se reemplaza.
 // Devuelve el evento guardado (con su id). Con sesión no espera la subida.
-export async function guardarEvento(evento) {
+export function guardarEvento(evento) {
+  return ocupando(() => guardarUno(evento));
+}
+
+async function guardarUno(evento) {
   olvidarError();
   const guardado = { ...sinNumero(evento), id: evento.id ?? crearId('evento') };
   const cuenta = await conAviso(() => sesion({ rapida: true }));
@@ -187,6 +197,115 @@ export async function eliminarEvento(id) {
   const cuenta = await conAviso(() => sesion({ rapida: true }));
   if (cuenta) await conAviso(() => cuenta.eliminar(rutaDeEvento(id)));
   else escribirEnNavegador(leerDelNavegador().filter((evento) => evento.id !== id));
+}
+
+// ---------- Escuchar un evento (Cocina en vivo, ver docs/cocina-en-vivo.md) ----------
+// Lo que llega de la cuenta se junta con lo que Caja tiene en memoria y se le entrega ya junto. Todo eso
+// pasa de una vez, sin "await": en el medio no puede entrar una venta.
+// Caja nunca espera a un aviso. Es al revés: si se está guardando, el aviso espera a que termine. Si no,
+// se cambiaría la memoria de Caja o su referencia a mitad de camino.
+
+let guardando = 0;                // cuántas lecturas y guardados de Caja hay en marcha
+const enEspera = new Set();       // avisos que llegaron mientras tanto
+
+async function ocupando(hacer) {
+  guardando += 1;
+  try {
+    return await hacer();
+  } finally {
+    guardando -= 1;
+    if (enEspera.size > 0) setTimeout(entregarEnEspera, 0);   // después de lo que siga a esta lectura (ej.: guardar)
+  }
+}
+
+function entregarEnEspera() {
+  if (guardando > 0) return;   // empezó otro: se entregan cuando ese termine
+  const avisos = [...enEspera];
+  enEspera.clear();
+  for (const avisar of avisos) avisar();
+}
+
+// Escucha en la cuenta mientras haya sesión. Al salir o cambiar de cuenta se corta en el momento, y si
+// alguien vuelve a entrar se escucha de nuevo. "escuchar(cuenta)" devuelve cómo dejar de escuchar.
+function mientrasHayaSesion(escuchar) {
+  let terminado = false;
+  let vez = 0;
+  let cortar = () => {};
+  async function partir() {
+    cortar();
+    cortar = () => {};
+    const miVez = vez += 1;
+    const cuenta = await sesion({ rapida: true }).catch(() => null);
+    if (cuenta && !terminado && miVez === vez) cortar = escuchar(cuenta);
+  }
+  const olvidar = alCambiarUsuario(partir);
+  partir();
+  return () => {
+    terminado = true;
+    olvidar();
+    cortar();
+  };
+}
+
+// Avisa cada vez que cambia este evento en la cuenta. Devuelve una función para dejar de escuchar.
+// alLlegar(evento) recibe el evento completo, incluido lo que este celular todavía no guarda o no sube.
+// Debe ser sin "await" y devolver true si dejó esos datos en la memoria de Caja, o false si no los usó.
+export function escucharEvento(eventoId, alLlegar) {
+  return mientrasHayaSesion((cuenta) => {
+    const visto = { evento: null };
+    const avisar = () => {
+      if (guardando > 0 || !entregarAviso(cuenta, eventoId, alLlegar, visto)) enEspera.add(avisar);
+    };
+    const cortar = cuenta.escuchar(rutaDeEvento(eventoId), avisar);
+    return () => { enEspera.delete(avisar); cortar(); };
+  });
+}
+
+// Avisa si hay un evento en curso en la cuenta. Puede avisar más de una vez, hasta que se deje de escuchar.
+export function escucharEnCurso(alAparecer) {
+  return mientrasHayaSesion((cuenta) => cuenta.escucharEnCurso(alAparecer));
+}
+
+// Devuelve false si todavía no se puede entregar. "visto" recuerda lo último que se entregó.
+function entregarAviso(cuenta, id, alLlegar, visto) {
+  const enCuenta = cuenta.leerConocido(rutaDeEvento(id));   // con lo que falta por subir
+  if (!enCuenta) return true;
+  const memoria = memoriaDeCaja(id);
+  if (memoria && memoria.origen !== cuenta) return true;    // lo de la memoria es de otra cuenta, o del navegador
+  const vendiendo = loAtiendeEstaPagina(id) && !cajaEvento.cerrado;
+  // Si otro celular lo cerró y aquí hay una venta sin guardar, primero se guarda: Caja cerrada ya no guarda.
+  if (vendiendo && enCuenta.estado === 'cerrado' && haySinGuardar(id)) return false;
+
+  const enCaja = vendiendo && enCuenta.estado !== 'cerrado' ? loDeCaja() : null;
+  const { ventas: antes, enCurso } = eventoConIds(memoria?.base ?? {});
+  const evento = enCaja
+    ? combinarEvento({ ...enCuenta, ventas: antes, enCurso }, { ...enCuenta, ...enCaja }, enCuenta)
+    : eventoConIds(enCuenta);
+
+  // La cuenta también avisa de lo que subió este mismo celular: si Caja ya lo tiene, no se la molesta.
+  if (!sonIguales(evento, { ...visto.evento, ...enCaja }) && !loUso(alLlegar, evento)) return true;
+  visto.evento = structuredClone(evento);
+  // La referencia es lo de la cuenta, no lo junto: lo que Caja todavía no guarda tiene que seguir contando como cambio.
+  enMemoria.set(id, { origen: cuenta, base: eventoConIds(enCuenta), guardada: true });
+  return true;
+}
+
+// Se entrega una copia: lo que Caja cambie después en ella no puede cambiar la referencia.
+function loUso(alLlegar, evento) {
+  try {
+    return alLlegar(structuredClone(evento)) === true;
+  } catch (error) {
+    console.error('No se pudo mostrar lo que llegó de la cuenta:', error);
+    return false;
+  }
+}
+
+// Lo que Caja tiene en memoria, con la forma en que se guarda (igual que eventoEnCurso, de Matias).
+function loDeCaja() {
+  const { sencilloInicial, ultimoNumero } = cajaEvento;
+  return eventoConIds(structuredClone({
+    estado: 'en-curso', ventas, enCurso: { sencilloInicial, ultimoNumero, noAtendidos, agotamientos, incidentes },
+  }));
 }
 
 // ---------- Subir los eventos de este navegador a la cuenta (Ajustes) ----------

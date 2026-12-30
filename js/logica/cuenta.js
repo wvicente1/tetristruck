@@ -275,6 +275,16 @@ export function diferenciaConCierre({ ventas = [], cierre }) {
   return cuentan.reduce((suma, venta) => suma + venta.total, 0) - cierre.totalVendido;
 }
 
+// ¿"documento" es de antes que "conocido"? Los dos son { contenido, cambios } del mismo documento.
+// "cambios" solo crece por el final: si el último de uno está en el otro, ese otro es igual o más nuevo.
+export function esAnterior(documento, conocido) {
+  const [ultimo, ultimoConocido] = [documento, conocido].map(({ cambios }) => cambios.at(-1));
+  // La devolución del sobrante marca el evento sin agregar un cambio.
+  if (ultimo === ultimoConocido) return Boolean(conocido.contenido.sobranteDevuelto && !documento.contenido.sobranteDevuelto);
+  if (ultimoConocido === undefined || documento.cambios.includes(ultimoConocido)) return false;
+  return ultimo === undefined || conocido.cambios.includes(ultimo);
+}
+
 function combinadorDe(ruta) {
   if (esEvento(ruta)) return combinarEvento;
   if (ruta === RUTAS.bodega) return combinarBodega;
@@ -345,6 +355,7 @@ export function tamanoDocumento(valor) {
 const CAMBIOS_RECORDADOS = 100;
 const REPETIR_LECTURA = 20000;   // si una lectura no responde en este tiempo, se pide otra vez
 const LIMITE_CACHE = 1000;
+const REINTENTAR_ESCUCHA = [3000, 10000, 30000];   // si se corta por un error: cada vez espera un poco más
 const SIN_COPIAS = { leer: () => undefined, escribir: () => {} };
 const SIN_PERMISO = ['permission-denied', 'unauthenticated'];
 const copiar = (valor) => JSON.parse(JSON.stringify(valor));   // también quita los campos undefined
@@ -416,6 +427,8 @@ export function crearEspera({ limite, pausa }) {
 // - nube.leerLista(coleccion) → Map de ruta → documento, con todos los de esa lista (los eventos).
 // - alVer(documento, anterior): cada vez que se conoce un documento de la cuenta (ver recordar).
 // - alFaltar(cantidad): sin internet, eventos que existen pero ya no tienen copia en este dispositivo.
+// - nube.escuchar(ruta, alLlegar, alFallar) y nube.escucharEnCurso(alLlegar, alFallar): la cuenta avisa cuando
+//   cambia un documento, o los eventos en curso (Map de ruta → documento). Devuelven cómo dejar de escuchar.
 // - limitar(promesa): cuánto se espera una lectura antes de usar la copia (ver crearEspera).
 //
 // En Firestore cada documento es { contenido, cambios }. "cambios" son los ids de los últimos ya
@@ -497,13 +510,75 @@ export function crearSincronizador({
   // Recuerda lo que hay en la cuenta, en memoria y en la copia de este dispositivo.
   // Las respuestas pueden llegar desordenadas: una lectura atrasada no reemplaza algo más nuevo.
   function recordar(ruta, documento, miTurno = turno += 1, anterior = enNube.get(ruta)) {
-    if (miTurno < (vistoEn.get(ruta) ?? 0)) return;
-    vistoEn.set(ruta, miTurno);
+    const conocido = enNube.get(ruta);
+    const masNuevo = documento && conocido && esAnterior(conocido, documento);   // esto sí se sabe seguro
+    if (miTurno < (vistoEn.get(ruta) ?? 0) && !masNuevo) return;
+    vistoEn.set(ruta, Math.max(miTurno, vistoEn.get(ruta) ?? 0));
     enNube.set(ruta, documento);
     copias.escribir(ruta, documento);
     if (!documento) return;
     if (esEvento(ruta)) agregarALaLista(ruta);
     alVer(documento, anterior);
+  }
+
+  // Para lo que llega sin haberlo pedido (un aviso) o tarde (la respuesta de una subida): ahí el turno no
+  // dice qué es más nuevo. Devuelve false si ya se conocía algo más nuevo, y entonces no se cambia nada.
+  function recordarSiEsNuevo(ruta, documento, anterior = enNube.get(ruta)) {
+    const conocido = enNube.get(ruta);
+    if (documento && conocido && esAnterior(documento, conocido)) {
+      alVer(conocido, anterior);
+      return false;
+    }
+    recordar(ruta, documento, undefined, anterior);
+    return true;
+  }
+
+  // ---------- Escuchar ----------
+
+  // Llama a "abrir" y, si se corta por un error, lo vuelve a intentar. Devuelve cómo terminar.
+  function mantener(abrir) {
+    let terminado = false;
+    let fallas = 0;
+    let reloj;
+    let cortar = () => {};
+    function partir() {
+      try {
+        cortar = abrir((hacer) => { if (!terminado) { fallas = 0; hacer(); } }, alFallar);
+      } catch (error) {
+        alFallar(error);
+      }
+    }
+    function alFallar(error) {
+      cortar = () => {};
+      if (terminado || error?.code === 'sesion-cambiada') return;
+      reloj = setTimeout(partir, REINTENTAR_ESCUCHA[Math.min(fallas, REINTENTAR_ESCUCHA.length - 1)]);
+      fallas += 1;
+    }
+    partir();
+    return () => {
+      terminado = true;
+      clearTimeout(reloj);
+      cortar();
+    };
+  }
+
+  // Llama a "alCambiarAlgo" cada vez que la cuenta avisa algo que no es viejo. Lo nuevo ya queda recordado:
+  // se ve con leerConocido, junto con lo que este dispositivo todavía no sube.
+  function escuchar(ruta, alCambiarAlgo) {
+    return mantener((recibir, alFallar) => nube.escuchar(ruta, (documento) => recibir(() => {
+      if (documento && recordarSiEsNuevo(ruta, documento)) alCambiarAlgo();
+    }), alFallar));
+  }
+
+  // Llama a "alAparecer" si hay un evento en curso. Se mira con los pendientes: uno que se cerró aquí
+  // sin señal sigue "en curso" en la cuenta, pero para este dispositivo ya no.
+  function escucharEnCurso(alAparecer) {
+    return mantener((recibir, alFallar) => nube.escucharEnCurso((documentos) => recibir(() => {
+      for (const [ruta, documento] of documentos) recordarSiEsNuevo(ruta, documento);
+      const hay = [...documentos.keys()].map((ruta) => conPendientes(ruta))
+        .some((evento) => evento?.estado === 'en-curso' && evento.enCurso);
+      if (hay) alAparecer();
+    }), alFallar));
   }
 
   // ---------- Lista de eventos ----------
@@ -734,7 +809,7 @@ export function crearSincronizador({
         final = { contenido, ...(eliminado && { eliminado }), cambios: [...(documento?.cambios ?? []), cambio.id].slice(-CAMBIOS_RECORDADOS) };
         return final;
       }), limiteSubida);
-      recordar(cambio.ruta, final, undefined, anterior);   // antes de quitarlo de pendientes: así nunca deja de verse
+      recordarSiEsNuevo(cambio.ruta, final, anterior);   // antes de quitarlo de pendientes: así nunca deja de verse
       pendientes.escribir(pendientes.leer().filter((c) => c.id !== cambio.id));
       return null;
     } catch (error) {
@@ -755,8 +830,8 @@ export function crearSincronizador({
       if (evento) eventoFinal = { ...evento, contenido: { ...evento.contenido, sobranteDevuelto: true } };
       return [bodegaFinal, eventoFinal];
     }), limiteSubida);
-    recordar(cambio.ruta, bodegaFinal);
-    recordar(cambio.devolucion, eventoFinal);
+    recordarSiEsNuevo(cambio.ruta, bodegaFinal);
+    recordarSiEsNuevo(cambio.devolucion, eventoFinal);
   }
 
   // Crea el documento solo si no existe (subir los datos del navegador). Devuelve si lo creó.
@@ -776,7 +851,7 @@ export function crearSincronizador({
   }
 
   return {
-    leer, leerLista, guardar, eliminar, devolver, subir, crearSiFalta, rutasConocidas,
+    leer, leerLista, guardar, eliminar, devolver, subir, crearSiFalta, rutasConocidas, escuchar, escucharEnCurso,
     // Lo último conocido, sin volver a preguntar a la cuenta: null si no existe, undefined si no se sabe.
     leerConocido: (ruta) => (sabeDe(ruta) ? conPendientes(ruta) : undefined),
     cuantosPendientes: () => pendientes.leer().length,
