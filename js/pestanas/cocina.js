@@ -23,6 +23,7 @@
 import { dibujoProducto } from './caja-dibujos.js';
 import { dibujoMisterioso, relojDeRetiro, ESTILOS_DECORACION } from './caja-decoracion.js';
 import { guardarAvance, recuperarEvento } from './evento-guardado.js';
+import { usandoCuenta } from '../firebase.js';
 import {
   sonar, vibrar, animar, destello, confeti, estaEnSilencio, alternarSilencio, detenerAmbiente, ESTILOS_EFECTOS,
 } from './caja-efectos.js';
@@ -612,6 +613,9 @@ function alHacerClic(clic) {
     cantar('Listo, voy a cantar los pedidos.');
   }
   if (accion === 'simular') {
+    // Con sesión, los pedidos de mentira quedarían en la cuenta y en los reportes.
+    if (usandoCuenta() && !simuladorPrendido()
+      && !confirm('Esto crea pedidos de mentira en el evento de tu cuenta, y se ven en todos tus dispositivos. ¿Prender el simulador?')) return;
     prenderSimulador(id);
     marcarColaComoVista();  // los pedidos que ya estaban no hacen sonar la campanita
     sonar('inicio');
