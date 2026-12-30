@@ -113,6 +113,22 @@ export function revisarProducto(producto, insumos) {
   return errores;
 }
 
+// Una carta importada puede venir de otra persona: no se confía en nada de lo que trae. Los ids son solo
+// letras, números y guiones (terminan dentro del HTML de las pantallas) y los textos tienen un largo máximo,
+// igual que los campos para escribirlos a mano.
+const FORMATO_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const LARGO_MAXIMO = { nombre: 60, categoria: 40, unidad: 15, 'cómo se compra': 40 };
+export const MAXIMO_EN_CARTA = 500;   // productos o insumos
+
+const esIdValido = (id) => FORMATO_ID.test(id) && !(id in Object.prototype);
+
+// Los textos de { campo: valor } que se pasan del largo máximo.
+function textosLargos(textos) {
+  return Object.entries(textos)
+    .filter(([campo, valor]) => typeof valor === 'string' && valor.length > LARGO_MAXIMO[campo])
+    .map(([campo]) => `el texto de "${campo}" es muy largo (máximo ${LARGO_MAXIMO[campo]} letras)`);
+}
+
 function revisarInsumo(insumo) {
   const errores = [];
   const nombre = insumo.nombre ?? insumo.id;
@@ -134,19 +150,47 @@ function revisarInsumo(insumo) {
   if (insumo.destino !== undefined && !DESTINOS.includes(insumo.destino)) {
     errores.push('el destino debe ser "bota" o "proximo"');
   }
+  if (insumo.duraDias !== undefined && (!Number.isInteger(insumo.duraDias) || insumo.duraDias < 1)) {
+    errores.push('los días que dura deben ser un número entero mayor que 0');
+  }
+  errores.push(...textosLargos({ nombre: insumo.nombre, unidad: insumo.unidad, 'cómo se compra': insumo.compra?.nombre }));
   return errores.map((error) => `Insumo "${nombre}": ${error}.`);
 }
 
-// Ids vacíos o repetidos de una lista.
+// Ids vacíos, repetidos o con símbolos de una lista.
 function revisarIds(lista, queEs) {
   const errores = [];
   const vistos = new Set();
   for (const elemento of lista) {
     if (!esTexto(elemento?.id)) errores.push(`Hay un ${queEs} sin id.`);
-    else if (vistos.has(elemento.id)) errores.push(`El id de ${queEs} "${elemento.id}" está repetido.`);
+    else if (!esIdValido(elemento.id)) {
+      errores.push(`El id de ${queEs} "${elemento.id.slice(0, 30)}" no sirve: solo letras, números y guiones.`);
+    } else if (vistos.has(elemento.id)) errores.push(`El id de ${queEs} "${elemento.id}" está repetido.`);
     vistos.add(elemento?.id);
   }
   return errores;
+}
+
+// Copia solo los campos que la app conoce: cualquier otra cosa que traiga el archivo se descarta.
+function soloCampos(objeto, campos) {
+  return Object.fromEntries(campos.filter((campo) => objeto[campo] !== undefined).map((campo) => [campo, objeto[campo]]));
+}
+
+function limpiarInsumo(insumo) {
+  const { nombre, cantidad } = insumo.compra;
+  return {
+    ...soloCampos(insumo, ['id', 'nombre', 'unidad', 'costo', 'destino', 'duraDias']),
+    compra: { nombre, cantidad },
+    ...(insumo.clave !== undefined && { clave: insumo.clave === true }),
+    factorRendimiento: insumo.factorRendimiento ?? 1,
+  };
+}
+
+function limpiarProducto(producto) {
+  return {
+    ...soloCampos(producto, ['id', 'categoria', 'nombre', 'precioBase', 'popularidad', 'minutosPreparacion']),
+    insumos: producto.insumos.map(({ insumoId, cantidad }) => ({ insumoId, cantidad })),
+  };
 }
 
 // Revisa una carta importada ({ nombre, insumos, productos }). Si un producto no trae
@@ -159,6 +203,9 @@ export function revisarCarta(carta) {
   if (carta.insumos.length === 0 || carta.productos.length === 0) {
     return { errores: ['La carta debe tener al menos un insumo y un producto.'] };
   }
+  if (carta.insumos.length > MAXIMO_EN_CARTA || carta.productos.length > MAXIMO_EN_CARTA) {
+    return { errores: [`La carta es muy grande: máximo ${MAXIMO_EN_CARTA} productos y ${MAXIMO_EN_CARTA} insumos.`] };
+  }
   const esObjeto = (elemento) => elemento !== null && typeof elemento === 'object';
   if (!carta.insumos.every(esObjeto) || !carta.productos.every(esObjeto)) {
     return { errores: ['Hay insumos o productos vacíos en el archivo.'] };
@@ -166,22 +213,23 @@ export function revisarCarta(carta) {
   const errores = [...revisarIds(carta.insumos, 'insumo'), ...revisarIds(carta.productos, 'producto')];
   for (const insumo of carta.insumos) errores.push(...revisarInsumo(insumo));
 
-  const insumos = carta.insumos.map((insumo) => ({ ...insumo, factorRendimiento: insumo.factorRendimiento ?? 1 }));
   for (const producto of carta.productos) {
-    if (!Array.isArray(producto.insumos)) {
+    if (!Array.isArray(producto.insumos) || !producto.insumos.every(esObjeto)) {
       errores.push(`Producto "${producto.nombre ?? producto.id}": falta la receta.`);
       continue;
     }
     const completo = completarProductos([producto])[0];
-    for (const error of revisarProducto(completo, insumos)) {
+    const largos = textosLargos({ nombre: producto.nombre, categoria: producto.categoria });
+    for (const error of [...revisarProducto(completo, carta.insumos), ...largos]) {
       errores.push(`Producto "${producto.nombre ?? producto.id}": ${error}`);
     }
   }
   if (errores.length > 0) return { errores };
 
-  const productos = completarProductos(carta.productos);
+  const insumos = carta.insumos.map(limpiarInsumo);
+  const productos = completarProductos(carta.productos.map(limpiarProducto));
   const resumen = {
-    nombre: esTexto(carta.nombre) ? carta.nombre : 'Carta sin nombre',
+    nombre: esTexto(carta.nombre) ? carta.nombre.slice(0, LARGO_MAXIMO.nombre) : 'Carta sin nombre',
     productos: productos.length,
     insumos: insumos.length,
     categorias: agruparPorCategoria(productos).map((grupo) => ({

@@ -317,7 +317,14 @@ async function eliminarProducto() {
 
 // ---------- Vista: importar carta ----------
 
+const TAMANO_MAXIMO_CARTA = 1000000;   // 1 MB: una carta de verdad pesa mucho menos
+
 async function leerArchivo(archivo) {
+  if (archivo.size > TAMANO_MAXIMO_CARTA) {
+    cartaRevisada = { errores: ['El archivo es muy grande para ser una carta (máximo 1 MB).'], archivo: archivo.name };
+    irA('importar');
+    return;
+  }
   let carta;
   try {
     carta = JSON.parse(await archivo.text());

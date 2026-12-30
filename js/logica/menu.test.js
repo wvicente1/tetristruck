@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   minutosSugeridos, completarProductos, costoDelProducto, margenPorUnidad, agruparPorCategoria,
-  categoriasDelMenu, idDesdeNombre, revisarProducto, revisarCarta,
+  categoriasDelMenu, idDesdeNombre, revisarProducto, revisarCarta, MAXIMO_EN_CARTA,
 } from './menu.js';
+import * as ejemplo from '../../datos-simulados/catalogo.js';
 
 const insumos = [
   { id: 'pan', nombre: 'Pan', unidad: 'unid.', costo: 100, factorRendimiento: 1 },
@@ -225,4 +226,59 @@ test('revisarCarta no se cae con elementos vacíos', () => {
   carta.insumos.push(null);
   carta.productos.push(null);
   assert.ok(revisarCarta(carta).errores.length > 0);
+});
+
+// ---------- Seguridad: una carta puede venir de otra persona ----------
+
+const CODIGO = '"><img src=x onerror=alert(1)>';
+
+test('revisarCarta rechaza ids con código, símbolos o nombres reservados', () => {
+  for (const id of [CODIGO, 'pan"', 'a b', '<b>', '-pan', '__proto__', 'constructor', 'x'.repeat(81)]) {
+    const conInsumo = cartaDePrueba();
+    conInsumo.insumos[0].id = id;
+    conInsumo.productos[0].insumos[0].insumoId = id;
+    assert.match(revisarCarta(conInsumo).errores.join(' '), /id de insumo/, `insumo ${id}`);
+    const conProducto = cartaDePrueba();
+    conProducto.productos[0].id = id;
+    assert.match(revisarCarta(conProducto).errores.join(' '), /id de producto/, `producto ${id}`);
+  }
+});
+
+test('revisarCarta rechaza textos muy largos y días que no son un número', () => {
+  const carta = cartaDePrueba();
+  carta.insumos[0].unidad = CODIGO;
+  carta.insumos[1].duraDias = CODIGO;
+  carta.insumos[2].compra.nombre = 'x'.repeat(41);
+  carta.productos[0].nombre = 'x'.repeat(61);
+  const { errores, menu } = revisarCarta(carta);
+  assert.equal(errores.length, 4);
+  assert.match(errores.join(' '), /"unidad" es muy largo.*días que dura.*"cómo se compra" es muy largo.*"nombre" es muy largo/);
+  assert.equal(menu, undefined);
+});
+
+test('revisarCarta descarta los campos que la app no conoce', () => {
+  const carta = cartaDePrueba();
+  Object.assign(carta.insumos[0], { extra: CODIGO, clave: 'sí', compra: { nombre: 'kg', cantidad: 1, extra: CODIGO } });
+  Object.assign(carta.productos[0], { extra: CODIGO });
+  carta.productos[0].insumos[0].extra = CODIGO;
+  const { errores, menu } = revisarCarta(carta);
+  assert.deepEqual(errores, []);
+  assert.ok(!JSON.stringify(menu).includes('onerror'));
+  assert.equal(menu.insumos[0].clave, false);   // solo true o false
+});
+
+test('revisarCarta rechaza una carta gigante o con recetas dañadas', () => {
+  const carta = cartaDePrueba();
+  carta.productos = Array(MAXIMO_EN_CARTA + 1).fill(carta.productos[0]);
+  assert.match(revisarCarta(carta).errores[0], /muy grande/);
+  const danada = cartaDePrueba();
+  danada.productos[0].insumos = [null];
+  assert.match(revisarCarta(danada).errores.join(' '), /falta la receta/);
+});
+
+test('el menú de ejemplo pasa la revisión, tal como se importaría', () => {
+  const { errores, menu } = revisarCarta({ nombre: 'Ejemplo', insumos: ejemplo.insumos, productos: ejemplo.productos });
+  assert.deepEqual(errores, []);
+  assert.equal(menu.productos.length, ejemplo.productos.length);
+  assert.deepEqual(menu.insumos, ejemplo.insumos);
 });
