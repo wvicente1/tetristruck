@@ -14,7 +14,7 @@ globalThis.localStorage = {
 };
 
 const { guardarEvento, leerEvento, leerEventos } = await import('../datos.js');
-const { guardarAvance, guardarCierre, recuperarEvento, buscarEnCurso, actualizarCarga } = await import('./evento-guardado.js');
+const { guardarAvance, guardarCierre, recuperarEvento, buscarEnCurso, actualizarCarga, alLlegar } = await import('./evento-guardado.js');
 const enCurso = await import('./evento-en-curso.js');
 const { evento, ventas, cajaEvento, noAtendidos, agotamientos, incidentes, usarEvento, empezarNuevoEvento } = enCurso;
 
@@ -153,6 +153,49 @@ test('al volver a Caja o Cierre se nota que otro celular ya cerró el evento', a
   assert.equal(await actualizarCarga(), true);
   assert.equal(cajaEvento.cerrado, true);
   assert.deepEqual(cajaEvento.cierre, cierre);
+});
+
+// Lo que entrega escucharEvento (Simon): el evento completo, con los cambios de los dos celulares.
+const recibido = (lista, cambios = {}) => ({
+  ...feria, ...carga, estado: 'en-curso', ventas: lista,
+  enCurso: { sencilloInicial: 30000, ultimoNumero: 2, noAtendidos: [], agotamientos: {}, incidentes: [], ...cambios },
+});
+
+test('en vivo: lo que llega queda en las mismas listas, con el stock y el número al día', () => {
+  const lista = ventas;
+  ventas.push(venta(1));
+  const llego = recibido([venta(1, { listo: 'x' }), venta(4)]);
+  assert.equal(alLlegar(llego), true);
+  assert.equal(enCurso.ventas, lista);
+  assert.deepEqual(ventas.map((v) => [v.numero, v.listo]), [[1, 'x'], [4, null]]);
+  assert.equal(enCurso.stock.vienesa.cantidad, 3);
+  assert.equal(cajaEvento.ultimoNumero, 4);  // sigue desde el más alto
+  ventas[0].listo = null;
+  assert.equal(llego.ventas[0].listo, 'x', 'cambiar la memoria no puede cambiar lo que se recibió');
+});
+
+test('en vivo: si entre los dos celulares se acaba un producto, queda anotado', () => {
+  alLlegar(recibido([1, 2, 3, 4, 5].map((n) => venta(n))));
+  assert.ok(agotamientos['completo-italiano']);
+});
+
+test('en vivo: si otro celular cerró el evento, aquí queda cerrado con ese cierre', () => {
+  const { enCurso: _, ...resto } = recibido([venta(1)]);
+  const cierre = { hora: 'a', totalVendido: 2500 };
+  assert.equal(alLlegar({ ...resto, estado: 'cerrado', cierre }), true);
+  assert.equal(cajaEvento.cerrado, true);
+  assert.deepEqual(cajaEvento.cierre, cierre);
+  assert.equal(alLlegar(recibido([])), false, 'un aviso atrasado no lo vuelve a abrir');
+  assert.equal(ventas.length, 1);
+});
+
+test('en vivo: no se usa lo de otro evento ni lo que llega sin un evento iniciado', () => {
+  ventas.push(venta(1));
+  assert.equal(alLlegar({ ...recibido([]), id: 'otro' }), false);
+  assert.equal(ventas.length, 1);
+  recargarPagina();
+  assert.equal(alLlegar(recibido([venta(1)])), false);
+  assert.equal(ventas.length, 0);
 });
 
 test('Caja vende solo lo que se cargó', () => {
