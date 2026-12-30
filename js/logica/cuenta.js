@@ -884,6 +884,9 @@ export function resumenDeSubida(navegador, cuenta) {
 
 const SIN_INTERNET = 'No hay conexión con tu cuenta. Revisa internet y vuelve a intentarlo.';
 const DATOS_INCORRECTOS = 'El correo o la contraseña no son correctos.';
+// Para crear una cuenta. Las que ya existen con una más corta siguen entrando igual.
+export const MINIMO_CLAVE_CUENTA = 8;
+
 const MENSAJES = {
   'sin-conexion': SIN_INTERNET,
   'sin-copia': 'Sin internet y sin copia en este celular: conéctate una vez para descargar tus datos.',
@@ -899,7 +902,7 @@ const MENSAJES = {
   'auth/missing-email': 'Escribe el correo.',
   'auth/invalid-email': 'El correo no está bien escrito.',
   'auth/email-already-in-use': 'Ya existe una cuenta con ese correo. Prueba con "Entrar".',
-  'auth/weak-password': 'La contraseña es muy corta o muy fácil. Usa al menos 6 caracteres.',
+  'auth/weak-password': `La contraseña es muy corta o muy fácil. Usa al menos ${MINIMO_CLAVE_CUENTA} caracteres.`,
   'auth/password-does-not-meet-requirements': 'La contraseña no cumple lo que pide la cuenta. Prueba con una más larga.',
   'auth/too-many-requests': 'Demasiados intentos. Espera unos minutos y vuelve a probar.',
   'auth/user-disabled': 'Esta cuenta está desactivada.',

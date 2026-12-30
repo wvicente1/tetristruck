@@ -321,6 +321,31 @@ export async function revisarEventosPorSubir() {
   return { faltan: leerDelNavegador().filter(({ id }) => !conocidas.has(rutaDeEvento(id))), enCuenta: enCuenta.length };
 }
 
+// ¿Todo lo de la copia de este navegador está también en la cuenta? Si después de subirlo se siguió usando sin
+// sesión (ej.: se vendió algo), no: borrar la copia perdería esas ventas.
+function estaCompletoEnLaCuenta(copia, enCuenta) {
+  if (!enCuenta) return false;
+  const { ventas = [], enCurso, cierre, estado, ...resto } = eventoConIds(copia);
+  const conocidas = new Set((enCuenta.ventas ?? []).map((venta) => venta.id));
+  return ventas.every((venta) => conocidas.has(venta.id))
+    && (!cierre || Boolean(enCuenta.cierre))
+    && (estado === 'planificado' || enCuenta.estado !== 'planificado')
+    && Object.entries(resto).every(([campo, valor]) => sonIguales(valor, enCuenta[campo]));
+}
+
+// Los ids de los eventos de este navegador cuya copia ya no hace falta, porque la cuenta los tiene completos.
+export async function eventosYaSubidos() {
+  const cuenta = await sesion();
+  if (!cuenta) return [];
+  const enCuenta = new Map((await cuenta.leerLista(EVENTOS)).map((evento) => [evento.id, evento]));
+  return leerDelNavegador().filter((copia) => estaCompletoEnLaCuenta(copia, enCuenta.get(copia.id))).map((copia) => copia.id);
+}
+
+// Borra eventos de este navegador. No toca la cuenta.
+export function borrarEventosDelNavegador(ids) {
+  escribirEnNavegador(leerDelNavegador().filter((evento) => !ids.includes(evento.id)));
+}
+
 // Sube solo los que faltan. La copia del navegador no se borra.
 export async function subirEventosDelNavegador() {
   const { faltan } = await revisarEventosPorSubir();
