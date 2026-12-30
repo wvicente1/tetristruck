@@ -30,7 +30,7 @@ import { descontarPorReceta, devolverPorReceta } from '../logica/stock.js';
 import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
 import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
-import { guardarAvance, recuperarEvento, actualizarCarga } from './evento-guardado.js';
+import { guardarAvance, recuperarEvento, actualizarCarga, escucharCambios } from './evento-guardado.js';
 import { limpiarEntero } from './calendario-ayudantes.js';
 
 // ---------- Estado de la pantalla ----------
@@ -49,6 +49,9 @@ let cocinaAbierta = false;         // lista "En cocina" desplegada (para marcar 
 let mensajeCocina = '';            // aviso del último pedido marcado listo desde la caja
 let eventosDisponibles = [];       // eventos del Calendario que se pueden abrir
 let seguirVendiendoEn = null;      // evento olvidado en que el cajero eligió seguir vendiendo
+let avisoListoDe = null;           // id del pedido del que habla mensajeCocina
+let medioDibujado = 'efectivo';    // medio de pago que se ve elegido en pantalla
+let relojVivo = null;              // cada segundo mira si llegó algo de otro celular
 let relojEvento = null;            // cada 20 s mueve el camión de la carretera
 let raiz = null;                   // elemento donde se dibuja la pestaña
 
@@ -358,11 +361,17 @@ function marcarListoDesdeCaja(id) {
     return false;
   }
   venta.listo = new Date().toISOString();
+  anunciarListo(venta);
+  return true;
+}
+
+// Deja en "En cocina" el aviso de que el pedido está listo, con el botón para avisarle al cliente.
+function anunciarListo(venta) {
+  avisoListoDe = venta.id;
   mensajeCocina = `✅ Pedido #${venta.numero} de ${escaparHtml(venta.nombre)} listo.`;
   if (venta.canal === 'whatsapp' && venta.telefono) {
     mensajeCocina += ` <a class="boton caja-wsp" href="${linkAvisarListo(venta)}" target="_blank" rel="noopener">💬 Avisar listo</a>`;
   }
-  return true;
 }
 
 // Tocaron un producto agotado: no se vende, pero se anota como pedido no atendido.
@@ -397,6 +406,12 @@ function alHacerClic(clic) {
   }
   if (accion === 'deco') {  // decoración: solo suena y se mueve
     jugar(boton);
+    return;
+  }
+  // Otro celular acaba de cerrar (o iniciar) el evento y la pantalla todavía no cambia: no se hace lo que
+  // dice el botón antiguo, porque una venta en un evento cerrado no se guardaría.
+  if (cambioDePantalla()) {
+    ponerAlDia();
     return;
   }
   if (accion === 'elegir-evento') {
@@ -1081,6 +1096,9 @@ function dibujarPanelIncidente() {
 }
 
 function dibujar() {
+  firmaDibujada = firmaActual();
+  listosDibujados = idsListos();
+  medioDibujado = medioActual();
   const avisoMensaje = mensaje ? `<p class="caja-mensaje" role="status">${mensaje}</p>` : '';
   if (cajaEvento.cerrado) {
     raiz.innerHTML = dibujarEventoCerrado();
@@ -1096,24 +1114,23 @@ function dibujar() {
     return;
   }
 
-  const lineas = Object.entries(pedido);
-  const hayPedido = lineas.length > 0;
+  const hayPedido = productosSinCobrar() > 0;
 
   // El aviso ("Venta registrada") va dentro del pedido, que es donde está mirando el cajero.
   raiz.innerHTML = `
     ${dibujarEncabezadoEvento()}
     ${dibujarPanelIncidente()}
-    ${dibujarPorPagar()}
-    ${dibujarTransferenciasPendientes()}
-    ${dibujarEnCocina()}
-    ${dibujarAlertaStock()}
-    ${dibujarCategorias()}
+    ${parteViva('por-pagar')}
+    ${parteViva('transferencias')}
+    ${parteViva('en-cocina')}
+    ${parteViva('alerta-stock')}
+    ${parteViva('productos')}
     ${dibujarBarraTotal()}
     <section class="tarjeta caja-pedido" id="caja-pedido">
       <h2>🧾 Pedido actual</h2>
       ${avisoMensaje}
       ${hayPedido
-        ? `<ul class="caja-lista">${lineas.map(dibujarLineaPedido).join('')}</ul>`
+        ? parteViva('lineas')
         : '<p class="texto-suave">Toca un producto para agregarlo.</p>'}
       <p class="caja-total">Total: <strong>${formatoPesos(totalPedido())}</strong></p>
       <p class="caja-subtitulo">¿Por dónde llegó?</p>
@@ -1126,7 +1143,115 @@ function dibujar() {
       ${dibujarBotonCobrar(hayPedido)}
       ${hayPedido ? '<button class="caja-vaciar" data-accion="vaciar">Vaciar pedido</button>' : ''}
     </section>
-    ${dibujarStock()}`;
+    ${parteViva('stock')}`;
+}
+
+// ---------- Cambios que llegan de otro celular (Cocina en vivo, M4) ----------
+// Se cambian solo las partes que dependen de las ventas y del stock. El cliente, el teclado y el monto
+// recibido no se tocan, aunque se esté escribiendo.
+
+const PARTES_VIVAS = {
+  'por-pagar': dibujarPorPagar,
+  transferencias: dibujarTransferenciasPendientes,
+  'en-cocina': dibujarEnCocina,
+  'alerta-stock': dibujarAlertaStock,
+  productos: dibujarCategorias,
+  lineas: () => `<ul class="caja-lista">${Object.entries(pedido).map(dibujarLineaPedido).join('')}</ul>`,
+  stock: dibujarStock,
+};
+const ESPERA_TOQUE = 600;          // milisegundos: no se mueve nada debajo del dedo
+let firmaDibujada = '';
+let listosDibujados = new Set();
+let ultimoToque = 0;
+
+function parteViva(nombre) {
+  return `<div class="caja-viva" data-vivo="${nombre}">${PARTES_VIVAS[nombre]()}</div>`;
+}
+
+function idsListos() {
+  return new Set(ventas.filter((venta) => venta.listo && !venta.anulada).map((venta) => venta.id));
+}
+
+// Qué pantalla corresponde: si cambia (ej.: otro celular cerró el evento), se dibuja entera.
+function pantallaActual() {
+  if (!cajaEvento.iniciado) return 'sin iniciar';
+  return `${evento.id} ${cajaEvento.cerrado ? 'cerrado' : 'en curso'}`;
+}
+
+function cambioDePantalla() {
+  return firmaDibujada.split('|')[0] !== pantallaActual();
+}
+
+// Resumen de lo que puede cambiar otro celular. Si no cambió, no hace falta tocar la pantalla.
+function firmaActual() {
+  if (!cajaEvento.iniciado || cajaEvento.cerrado) return pantallaActual();
+  return [
+    pantallaActual(),
+    ventas.map((v) => [v.id, v.medioPago, v.pagado, v.verificada, v.anulada, v.listo].join(' ')).join(','),
+    noAtendidos.length, Object.keys(agotamientos).join(' '),
+    Object.entries(stock).map(([insumoId, { cantidad }]) => `${insumoId} ${cantidad}`).join(','),
+  ].join('|');
+}
+
+function alPasarUnSegundo() {
+  if (location.hash !== '#caja') {
+    clearInterval(relojVivo);
+    return;
+  }
+  if (Date.now() - ultimoToque < ESPERA_TOQUE || firmaActual() === firmaDibujada) return;
+  ponerAlDia();
+}
+
+function ponerAlDia() {
+  const partes = raiz.querySelectorAll('[data-vivo]');
+  if (cambioDePantalla() || partes.length === 0) {
+    if (firmaDibujada === 'sin iniciar') mensaje = '📲 Este evento ya se había iniciado en otro celular.';
+    dibujar();
+    return;
+  }
+  // El medio más usado puede cambiar con las ventas del otro celular, pero no a mitad de un pedido.
+  if (productosSinCobrar() > 0) medioElegido ??= medioDibujado;
+  const anunciados = anunciarLosDeCocina();
+  sinMoverLaPantalla(() => partes.forEach(redibujarParte));
+  firmaDibujada = firmaActual();
+  listosDibujados = idsListos();
+  if (anunciados) sonar('listo');
+  mostrarAvisoFlotante();
+}
+
+function redibujarParte(parte) {
+  const abierto = parte.querySelector('details')?.open;
+  const nueva = document.createElement('template');
+  nueva.innerHTML = PARTES_VIVAS[parte.dataset.vivo]();
+  const desplegable = nueva.content.querySelector('details');
+  if (desplegable && abierto !== undefined) desplegable.open = abierto;
+  if (nueva.innerHTML !== parte.innerHTML) parte.replaceChildren(nueva.content);
+}
+
+// Avisa de los pedidos que otro celular marcó listos. Devuelve si había alguno.
+function anunciarLosDeCocina() {
+  if (avisoListoDe && !buscarVenta(avisoListoDe)?.listo) {  // Cocina lo devolvió a la cola
+    avisoListoDe = null;
+    mensajeCocina = '';
+  }
+  const nuevos = ventas.filter((venta) => venta.listo && !venta.anulada && !listosDibujados.has(venta.id));
+  if (nuevos.length === 0) return false;
+  const ultimo = nuevos.at(-1);
+  anunciarListo(ultimo);
+  avisoFlotante = nuevos.length === 1
+    ? `✅ Listo en cocina: #${ultimo.numero} de ${ultimo.nombre}`
+    : `✅ ${nuevos.length} pedidos listos en cocina`;
+  return true;
+}
+
+// Si arriba aparece o desaparece un pedido, los productos y el pedido quedan donde los está mirando el cajero.
+function sinMoverLaPantalla(cambiar) {
+  const pedidoActual = raiz.querySelector('#caja-pedido');
+  const productosALaVista = raiz.querySelector('.caja-seccion')?.getBoundingClientRect().top < window.innerHeight / 2;
+  const antes = pedidoActual.getBoundingClientRect().top;
+  cambiar();
+  // Lo que se desliza es <main>, no la ventana (ver css/estilos.css).
+  if (productosALaVista) raiz.closest('main').scrollTop += pedidoActual.getBoundingClientRect().top - antes;
 }
 
 export function mostrar(contenedor) {
@@ -1136,6 +1261,8 @@ export function mostrar(contenedor) {
   mensaje = '';  // el aviso de la última venta no se repite al volver a la pestaña
   raiz = document.createElement('div');
   raiz.addEventListener('click', alHacerClic);
+  raiz.addEventListener('pointerdown', () => { ultimoToque = Date.now(); });
+  raiz.style.overflowAnchor = 'none';  // el lugar de la pantalla lo cuida sinMoverLaPantalla
   // Los datos del cliente se guardan al escribir, para no perderlos cuando se redibuja.
   raiz.addEventListener('input', (evento) => {
     const campo = evento.target.dataset.cliente;
@@ -1162,6 +1289,9 @@ export function mostrar(contenedor) {
   });
   contenedor.appendChild(raiz);
   vigilarSalidaDeCaja();
+  firmaDibujada = firmaActual();  // mientras se lee el evento, el reloj no dibuja nada
+  clearInterval(relojVivo);
+  relojVivo = setInterval(alPasarUnSegundo, 1000);
   clearInterval(relojEvento);
   relojEvento = setInterval(() => {
     if (location.hash !== '#caja') clearInterval(relojEvento);
@@ -1199,8 +1329,16 @@ function vigilarSalidaDeCaja() {
   });
 }
 
+// Escuchar a los otros celulares (M3). La app carga este archivo aunque se abra directo en Cocina, así que
+// esto sirve para las tres pantallas que usan el evento. Al iniciarlo, cerrarlo o cambiarlo, se ajusta solo.
+const PANTALLAS_DEL_EVENTO = ['#caja', '#cocina', '#cierre'];
+setInterval(() => {
+  if (PANTALLAS_DEL_EVENTO.includes(location.hash)) escucharCambios();
+}, 1000);
+
 // Estilos solo de Caja (para no tocar css/estilos.css, que es compartido).
 const ESTILOS = `
+  .caja-viva { display: contents; }  /* solo marca qué se pone al día: no cambia el diseño */
   /* Colores de cada categoría: fondo suave, borde y texto del título */
   .caja-seccion[data-categoria="Comida"] { --cat-fondo: #fff1e6; --cat-borde: #f6c39b; --cat-texto: #9a3f0b; }
   .caja-seccion[data-categoria="Empanadas"] { --cat-fondo: #f8ecdd; --cat-borde: #d9b48a; --cat-texto: #7a4a1d; }
