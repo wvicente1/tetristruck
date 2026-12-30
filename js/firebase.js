@@ -10,6 +10,7 @@
 // - Con mala señal se espera poco (ESPERA_DATOS en total) y también se usa la copia. Lo que llega tarde
 //   queda guardado y se ve al volver a abrir la pestaña: aquí nunca se redibuja una pantalla.
 // - Los eventos van aparte, uno por documento: js/eventos-datos.js usa la misma sesión y sincronizador.
+//   Además se pueden escuchar: la cuenta avisa sola cuando cambian (docs/cocina-en-vivo.md).
 // - Firebase se importa directo desde Google (sin npm), y solo si hay configuración.
 
 import {
@@ -210,6 +211,19 @@ function nuevoSincronizador(uid) {
     return { contenido, cambios, ...(eliminado && { eliminado }) };
   };
   const clave = `${CLAVE_PENDIENTES}-${uid}`;
+  // Escucha un documento o una consulta. "crear" recibe los módulos de Firestore y devuelve qué escuchar.
+  // Con includeMetadataChanges Firestore avisa también cuando confirma que su copia está al día: sin eso,
+  // al volver la señal podría llegar solo el aviso "de la copia", que aquí no se usa porque puede ser viejo.
+  const escuchar = (crear, alLlegar, alFallar) => {
+    if (propio !== sincronizador) throw errorConCodigo('sesion-cambiada');
+    if (!conexion) {
+      conectarFirebase().catch(() => {});   // el sincronizador vuelve a intentar en un rato
+      throw errorConCodigo('sin-conexion');
+    }
+    const { onSnapshot } = conexion.moduloFirestore;
+    return onSnapshot(crear(conexion.moduloFirestore), { includeMetadataChanges: true },
+      (foto) => { if (!foto.metadata.fromCache) alLlegar(foto); }, alFallar);
+  };
   const propio = crearSincronizador({
     nube: {
       // Siempre desde internet: getDoc puede responder con su copia sin avisar, y esa puede ser vieja.
@@ -241,6 +255,15 @@ function nuevoSincronizador(uid) {
           const nuevos = funcion(...fotos.map(datosDe)) ?? [];
           nuevos.forEach((nuevo, i) => { if (nuevo) transaccion.set(documentos[i], nuevo); });
         });
+      },
+      escuchar(ruta, alLlegar, alFallar) {
+        return escuchar(() => documento(ruta), (foto) => alLlegar(datosDe(foto)), alFallar);
+      },
+      escucharEnCurso(alLlegar, alFallar) {
+        const consulta = ({ query, collection, where }) => (
+          query(collection(conexion.db, 'negocios', uid, EVENTOS), where('contenido.estado', '==', 'en-curso')));
+        return escuchar(consulta, (fotos) => (
+          alLlegar(new Map(fotos.docs.map((foto) => [`${EVENTOS}/${foto.id}`, datosDe(foto)])))), alFallar);
       },
     },
     pendientes: {
