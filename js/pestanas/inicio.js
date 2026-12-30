@@ -38,7 +38,7 @@ function paso(numero, estado, titulo, detalle, boton = '') {
 }
 
 function boton(texto, accion, evento, principal) {
-  return `<button class="boton ${principal ? '' : 'boton-secundario'} ini-boton" data-inicio="${accion}" data-id="${evento.id}">${texto}</button>`;
+  return `<button class="boton ${principal ? '' : 'boton-secundario'} ini-boton" data-inicio="${accion}" data-id="${escaparHtml(evento.id)}">${texto}</button>`;
 }
 
 function pasoCarga(evento, estado) {
@@ -110,8 +110,8 @@ function dibujarProximo(evento) {
         <div class="ini-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
         <div class="ini-info">
           <strong>${escaparHtml(evento.tipo)}</strong>
-          <span>${textoHorario(evento)}</span>
-          <span>${escaparHtml(evento.lugar)} · asistencia ${evento.asistencia}</span>
+          <span>${escaparHtml(textoHorario(evento))}</span>
+          <span>${escaparHtml(evento.lugar)} · asistencia ${escaparHtml(evento.asistencia)}</span>
         </div>
       </div>
       <ol class="ini-pasos">

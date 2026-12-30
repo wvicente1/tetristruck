@@ -354,7 +354,7 @@ function dibujarComanda({ venta, entrada }, posicion) {
   const esNueva = !pedidosVistos.has(venta.id);
   const todoTachado = (tachados.get(venta.id)?.size ?? 0) === venta.items.length;
   const retiro = esWhatsApp
-    ? `<span class="cocina-chip cocina-chip-retiro">🕒 ${venta.retiro ? `Retira ${venta.retiro}` : 'Lo antes posible'}</span>`
+    ? `<span class="cocina-chip cocina-chip-retiro">🕒 ${venta.retiro ? `Retira ${escaparHtml(venta.retiro)}` : 'Lo antes posible'}</span>`
     : '';
   return `
     <article class="cocina-comanda ${posicion === 0 ? 'cocina-siguiente' : ''} ${claseAtraso(minutos)} ${esNueva ? 'cocina-nueva' : ''}"
@@ -436,7 +436,7 @@ function dibujarProgramados() {
         ${relojDeRetiro(venta.retiro, manana)}
         <span class="cocina-programado-numero">#${venta.numero}</span>
         <span class="cocina-programado-datos">
-          <strong>${escaparHtml(venta.nombre)}</strong> · retira <strong>${venta.retiro}</strong>${manana ? ' <span class="cocina-luna">🌙 pasada la medianoche</span>' : ''}
+          <strong>${escaparHtml(venta.nombre)}</strong> · retira <strong>${escaparHtml(venta.retiro)}</strong>${manana ? ' <span class="cocina-luna">🌙 pasada la medianoche</span>' : ''}
           <span class="cocina-barra cocina-barra-azul"><i style="width: ${avance}%"></i></span>
         </span>
         <span class="cocina-programado-faltan">entra en<br><strong>${faltan} min</strong></span>

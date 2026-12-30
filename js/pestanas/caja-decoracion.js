@@ -117,7 +117,7 @@ export function dibujarEntradas(eventos, elegidoId) {
         <span class="deco-entrada-fecha"><small>${MESES[mes - 1]}</small><strong>${dia}</strong></span>
         <span class="deco-entrada-datos">
           <strong>${ICONO_AMBIENTE[ambiente]} ${escaparHtml(e.tipo)}</strong>
-          <span>${e.horaInicio}–${e.horaFin}</span><span>📍 ${escaparHtml(e.lugar ?? '')}</span>
+          <span>${escaparHtml(e.horaInicio)}–${escaparHtml(e.horaFin)}</span><span>📍 ${escaparHtml(e.lugar ?? '')}</span>
           <small>${tiempoDelEvento(e).texto}</small>
         </span>
         ${elegida ? '<span class="deco-entrada-timbre" aria-hidden="true">✓</span>' : ''}
@@ -153,9 +153,9 @@ export function dibujarCarretera(evento) {
   const { avance, texto } = tiempoDelEvento(evento);
   return `
     <div class="deco-carretera" style="--avance: ${avance}">
-      <span class="deco-carretera-hora">${evento.horaInicio}</span>
+      <span class="deco-carretera-hora">${escaparHtml(evento.horaInicio)}</span>
       <strong data-tiempo>${texto}</strong>
-      <span class="deco-carretera-hora">🏁 ${evento.horaFin}</span>
+      <span class="deco-carretera-hora">🏁 ${escaparHtml(evento.horaFin)}</span>
       <div class="deco-pista"><button class="deco-toque deco-viajero" data-accion="deco" data-id="bocina" aria-label="Tocar la bocina del camión">${camion()}</button></div>
     </div>`;
 }
