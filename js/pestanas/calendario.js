@@ -3,7 +3,7 @@
 // Responsable: Vicente (Persona 2).
 //
 // De dónde vienen los datos:
-// - Eventos creados aquí: se guardan con js/datos.js (hoy en el navegador; después en Firebase).
+// - Eventos creados aquí: se guardan con js/datos.js (en la cuenta del dueño o, sin sesión, en el navegador).
 // - Productos y precios base: del Menú. Tipos de evento y horario habitual: de Ajustes (Simon).
 //   Se leen cada vez que se abre el Calendario, para ver los cambios del dueño.
 // - Eventos pasados: datos-simulados/eventos-pasados.js (15 eventos inventados, solo para ver).
@@ -23,8 +23,10 @@ import { cargaConfirmada } from '../logica/inventario.js';
 import { agruparPorCategoria } from '../logica/menu.js';
 import { porQueRevisarCarga, cambiaLaSugerencia } from '../logica/reservas.js';
 import { tarjetaDeError, textoNoSeGuardo } from './aviso-error.js';
+import { crearAvisoEventos } from './aviso-eventos.js';
 
 let raiz = null;
+let avisoEventos = null;      // eventos de este dispositivo que no están en la cuenta (solo en la lista)
 let ocupado = false;          // mientras se guarda algo, un segundo toque no hace nada
 let productos = [];           // los del Menú
 let eventosGuardados = [];    // para proponer el horario del último evento de cada tipo
@@ -388,6 +390,7 @@ async function dibujarCompras() {
 // ---------- Dibujar y escuchar ----------
 
 async function dibujar() {
+  avisoEventos.hidden = vista !== 'lista';
   try {
     if (vista === 'formulario') dibujarFormulario();
     else if (vista === 'carga') await dibujarCarga();
@@ -498,7 +501,12 @@ export async function mostrar(contenedor) {
   raiz.addEventListener('click', alHacerClic);
   raiz.addEventListener('input', alEscribir);
   raiz.addEventListener('change', alCambiar);
-  contenedor.appendChild(raiz);
+  avisoEventos = crearAvisoEventos(() => {
+    if (vista !== 'lista') return;   // se verán al volver a la lista
+    mensaje = '✓ Eventos subidos a tu cuenta.';
+    dibujar();
+  });
+  contenedor.append(avisoEventos, raiz);
   volverALaLista();
   // Si no se pueden leer, el error lo muestra app.js: no se usa el ejemplo en vez de los datos reales.
   [{ productos }, negocio, eventosGuardados] = await Promise.all([leerMenu(), leerNegocio(), leerEventos()]);

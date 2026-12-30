@@ -15,10 +15,10 @@ Con esto, se vende en un celular y el pedido aparece solo en el otro, y el "list
 
 **Antes de partir** (la base ya está en `main`: PR #56, #57 y #58):
 
-- [ ] Unir la rama `simon-sobrante`, que tiene `devolverSobrante` (Simon).
-- [ ] Usar `devolverSobrante` en `cierre.js` en vez de `agregarStock` (Matias, dos líneas).
-- [ ] Probar el cierre con dos celulares (Simon).
-- [ ] Conectar los eventos en `js/datos.js`, como dice el PR #58 (Vicente). Simon avisa cuándo.
+- [x] Unir la rama `simon-sobrante`, que tiene `devolverSobrante` (Simon).
+- [x] Usar `devolverSobrante` en `cierre.js` en vez de `agregarStock` (Matias, dos líneas).
+- [x] Probar el cierre con dos celulares (Simon).
+- [x] Conectar los eventos en `js/datos.js`, como dice el PR #58 (Vicente). Simon avisa cuándo.
 
 **Después:**
 
