@@ -13,6 +13,7 @@ import { porQueRevisarCarga } from '../logica/reservas.js';
 import { historialParaAprender } from '../logica/historial.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { abrirEnCalendario } from './calendario.js';
+import { crearAvisoEventos } from './aviso-eventos.js';
 import { formatoPesos, escaparHtml, partesDeFecha, TEXTO_REVISAR } from './calendario-ayudantes.js';
 
 const OTROS_EVENTOS = 3;  // cuántos de los que vienen después se muestran
@@ -201,23 +202,14 @@ function dibujarUltimo(eventos) {
 // ---------- Dibujar y escuchar ----------
 
 async function dibujar() {
-  try {
-    const eventos = await leerEventos();
-    const { proximos } = separarPorFecha(eventos, fechaComoTexto());
-    const [proximo, ...otros] = proximos;
-    raiz.innerHTML = `
-      ${dibujarSinCerrar(eventos)}
-      ${proximo ? dibujarProximo(proximo) : dibujarSinEventos()}
-      ${dibujarOtros(otros)}
-      ${dibujarUltimo(eventos)}`;
-  } catch (error) {
-    console.error('Error en Inicio:', error);
-    raiz.innerHTML = `
-      <section class="tarjeta error-pantalla">
-        <h2>Inicio tuvo un problema</h2>
-        <p>Revisa la consola del navegador (F12) para ver el detalle.</p>
-      </section>`;
-  }
+  const eventos = await leerEventos();
+  const { proximos } = separarPorFecha(eventos, fechaComoTexto());
+  const [proximo, ...otros] = proximos;
+  raiz.innerHTML = `
+    ${dibujarSinCerrar(eventos)}
+    ${proximo ? dibujarProximo(proximo) : dibujarSinEventos()}
+    ${dibujarOtros(otros)}
+    ${dibujarUltimo(eventos)}`;
 }
 
 // Busca los eventos cuya carga hay que revisar. Necesita el Menú y la bodega, que con la cuenta pueden
@@ -228,11 +220,10 @@ async function buscarPorRevisar() {
     const [eventos, menu, bodega] = await Promise.all([leerEventos(), leerMenu(), leerBodega()]);
     const datos = { eventos, bodega, hoy: fechaComoTexto(), idsDelMenu: new Set(menu.productos.map((p) => p.id)) };
     porRevisar = Object.fromEntries(eventos.map((evento) => [evento.id, porQueRevisarCarga(evento, datos)]));
+    if (raiz === miRaiz && Object.values(porRevisar).some(Boolean)) await dibujar();
   } catch (error) {
     console.warn('Inicio: no se pudo revisar la carga de los eventos:', error);
-    return;
   }
-  if (raiz === miRaiz && Object.values(porRevisar).some(Boolean)) dibujar();
 }
 
 function alHacerClic(clic) {
@@ -241,15 +232,20 @@ function alHacerClic(clic) {
   abrirEnCalendario(boton.dataset.inicio, boton.dataset.id);
 }
 
-export function mostrar(contenedor) {
+// Con los eventos recién subidos a la cuenta.
+function volverADibujar() {
+  dibujar().then(buscarPorRevisar).catch((error) => console.error('Error en Inicio:', error));
+}
+
+export async function mostrar(contenedor) {
   contenedor.innerHTML = `<style>${ESTILOS}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'inicio';
   raiz.addEventListener('click', alHacerClic);
-  contenedor.appendChild(raiz);
+  contenedor.append(crearAvisoEventos(volverADibujar), raiz);
   porRevisar = {};
-  dibujar();
   buscarPorRevisar();
+  await dibujar();   // si no se pueden leer los eventos, el error lo muestra app.js con "Reintentar"
 }
 
 // Estilos solo de Inicio (para no tocar css/estilos.css, que es compartido).
