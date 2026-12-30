@@ -14,6 +14,7 @@ const veneno = (campo) => `${campo}${CODIGO}`;
 // ---------- Un navegador de mentira ----------
 
 const escrito = [];   // todo lo que se escribió como HTML
+let alTocar = null;   // lo que hace la pantalla abierta cuando se toca algo
 
 // Un elemento que acepta cualquier cosa que se le pida.
 function elemento() {
@@ -26,6 +27,7 @@ function elemento() {
       if (campo === 'querySelectorAll' || campo === 'getClientRects') return () => [];
       if (['querySelector', 'closest', 'appendChild', 'cloneNode', 'getContext'].includes(campo)) return () => elemento();
       if (campo === 'getBoundingClientRect') return () => ({ top: 0, left: 0, width: 0, height: 0 });
+      if (campo === 'addEventListener') return (tipo, funcion) => { if (tipo === 'click') alTocar = funcion; };
       if (campo === 'insertAdjacentHTML') return (_lugar, html) => { escrito.push(html); };
       if (typeof campo === 'symbol' || campo === 'then') return undefined;
       return () => undefined;
@@ -136,6 +138,15 @@ async function abrir(nombre) {
   return escrito.join('\n');
 }
 
+// Toca un botón de la pantalla abierta (ej.: para abrir un formulario) y devuelve el HTML que se escribió.
+async function tocar(dataset) {
+  const boton = Object.assign(elemento(), { dataset });
+  escrito.length = 0;
+  await alTocar({ target: Object.assign(elemento(), { dataset, closest: () => boton, matches: () => false }), preventDefault() {} });
+  await espera();
+  return escrito.join('\n');
+}
+
 function revisar(html, ...debeMostrar) {
   for (const texto of debeMostrar) assert.ok(html.includes(texto), `no se dibujó "${texto}": la prueba no estaría revisando nada`);
   const lugar = html.indexOf(CODIGO);
@@ -160,6 +171,19 @@ test('Calendario, sugerencia de carga y compras no ejecutan código guardado', a
   revisar(await abrir('calendario'), 'compra-nombre&quot;', 'unidad&quot;');
 });
 
+test('los formularios no ejecutan código guardado', async () => {
+  await abrir('inventario');
+  revisar(await tocar({ accion: 'editar', id: INSUMO }), 'insumo-nombre&quot;', 'duraDias&quot;');
+  await abrir('menu');
+  revisar(await tocar({ accion: 'editar', id: PRODUCTO }), 'producto-nombre&quot;', 'categoria&quot;');
+  await abrir('ajustes');
+  revisar(await tocar({ accion: 'editar-tipo', indice: '0' }), 'tipo&quot;', 'producto-id&quot;');
+  await abrir('contabilidad');
+  revisar(await tocar({ accion: 'editar-gasto', id: veneno('gasto') }), 'descripcion&quot;', 'pagadoPor&quot;');
+  await abrir('calendario');
+  revisar(await tocar({ accion: 'editar', id: PROXIMO.id }), 'lugar&quot;', 'producto-id&quot;');
+});
+
 test('Caja, Cocina y Cierre no ejecutan código guardado', async () => {
   revisar(await abrir('caja'), 'producto-id&quot;', 'por-pagar&quot;', 'cliente&quot;');
   revisar(await abrir('cocina'), 'lista&quot;', 'cliente&quot;');
@@ -167,6 +191,21 @@ test('Caja, Cocina y Cierre no ejecutan código guardado', async () => {
   const { cajaEvento } = await import('./pestanas/evento-en-curso.js');
   Object.assign(cajaEvento, { cerrado: true, cierre });
   revisar(await abrir('cierre'), 'motivo&quot;', 'merma-nombre&quot;');
+});
+
+test('Caja, Calendario e Inicio no ejecutan código escondido en las horas de un evento', async () => {
+  const { empezarNuevoEvento } = await import('./pestanas/evento-en-curso.js');
+  const conHoras = (id, extra) => evento(id, { horaInicio: veneno('00:00'), horaFin: veneno('23:59'), ...extra });
+  const guardar = (...eventos) => guardado.set('tetristruck-eventos', JSON.stringify(eventos));
+
+  empezarNuevoEvento();
+  guardar(conHoras('uno'), conHoras('dos'));   // con dos eventos, Caja muestra las entradas para elegir
+  revisar(await abrir('caja'), '¿Qué evento vas a atender?', 'dos&quot;', '23:59&quot;');
+  revisar(await abrir('inicio'), '23:59&quot;');
+  revisar(await abrir('calendario'), '23:59&quot;');
+
+  guardar(conHoras('tres', { estado: 'en-curso', ventas, enCurso: { sencilloInicial: 0, ultimoNumero: 4, noAtendidos: [], agotamientos: {}, incidentes } }));
+  revisar(await abrir('caja'), 'en curso hasta las', '23:59&quot;');
 });
 
 // ---------- index.html ----------

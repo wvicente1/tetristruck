@@ -256,6 +256,16 @@ test('revisarCarta rechaza textos muy largos y días que no son un número', () 
   assert.equal(menu, undefined);
 });
 
+test('revisarCarta rechaza números absurdos, que descuadrarían los totales', () => {
+  const carta = cartaDePrueba();
+  Object.assign(carta.insumos[0], { costo: 1e15, compra: { nombre: 'kg', cantidad: 1e15 }, factorRendimiento: 11, duraDias: 9999 });
+  Object.assign(carta.productos[0], { precioBase: 1e15, minutosPreparacion: 601 });
+  carta.productos[0].insumos[0].cantidad = 1e15;
+  const { errores } = revisarCarta(carta);
+  assert.equal(errores.length, 7);
+  for (const error of errores) assert.match(error, /demasiado grande \(máximo/);
+});
+
 test('revisarCarta descarta los campos que la app no conoce', () => {
   const carta = cartaDePrueba();
   Object.assign(carta.insumos[0], { extra: CODIGO, clave: 'sí', compra: { nombre: 'kg', cantidad: 1, extra: CODIGO } });

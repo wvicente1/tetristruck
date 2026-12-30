@@ -264,7 +264,7 @@ function vistaEditar() {
       </label>
       ${b.destino === 'proximo' ? `
         <label class="inv-campo">Cuántos días dura (opcional)
-          <input type="text" inputmode="numeric" data-campo="duraDias" value="${b.duraDias ?? ''}">
+          <input type="text" inputmode="numeric" data-campo="duraDias" value="${escaparHtml(b.duraDias ?? '')}">
         </label>` : ''}
     </section>
 

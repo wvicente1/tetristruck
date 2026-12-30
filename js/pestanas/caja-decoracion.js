@@ -117,7 +117,7 @@ export function dibujarEntradas(eventos, elegidoId) {
         <span class="deco-entrada-fecha"><small>${MESES[mes - 1]}</small><strong>${dia}</strong></span>
         <span class="deco-entrada-datos">
           <strong>${ICONO_AMBIENTE[ambiente]} ${escaparHtml(e.tipo)}</strong>
-          <span>${e.horaInicio}–${e.horaFin}</span><span>📍 ${escaparHtml(e.lugar ?? '')}</span>
+          <span>${escaparHtml(e.horaInicio)}–${escaparHtml(e.horaFin)}</span><span>📍 ${escaparHtml(e.lugar ?? '')}</span>
           <small>${tiempoDelEvento(e).texto}</small>
         </span>
         ${elegida ? '<span class="deco-entrada-timbre" aria-hidden="true">✓</span>' : ''}

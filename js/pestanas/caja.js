@@ -1025,7 +1025,7 @@ function dibujarTransferenciasPendientes() {
 function dibujarEncabezadoEvento() {
   return `
     <div class="caja-evento">
-      <span>🟢 ${escaparHtml(evento.tipo)} en curso${evento.horaFin ? ` hasta las ${evento.horaFin}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
+      <span>🟢 ${escaparHtml(evento.tipo)} en curso${evento.horaFin ? ` hasta las ${escaparHtml(evento.horaFin)}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
       <span class="caja-evento-botones">
         <button class="caja-boton-sonido" data-accion="ambiente" aria-pressed="${ambienteEncendido()}"
           aria-label="${ambienteEncendido() ? 'Apagar música de ambiente' : 'Encender música de ambiente'}">🎵</button>

@@ -119,6 +119,11 @@ export function revisarProducto(producto, insumos) {
 const FORMATO_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const LARGO_MAXIMO = { nombre: 60, categoria: 40, unidad: 15, 'cómo se compra': 40 };
 export const MAXIMO_EN_CARTA = 500;   // productos o insumos
+// Muy por sobre lo que usa un food truck: solo frenan números absurdos, que descuadran los totales.
+const NUMERO_MAXIMO = {
+  costo: 10000000, 'lo que trae cada compra': 10000000, 'factor de rendimiento': 10, 'días que dura': 3650,
+  'precio base': 10000000, 'minutos de preparación': 600, 'cantidad de la receta': 1000000,
+};
 
 const esIdValido = (id) => FORMATO_ID.test(id) && !(id in Object.prototype);
 
@@ -127,6 +132,12 @@ function textosLargos(textos) {
   return Object.entries(textos)
     .filter(([campo, valor]) => typeof valor === 'string' && valor.length > LARGO_MAXIMO[campo])
     .map(([campo]) => `el texto de "${campo}" es muy largo (máximo ${LARGO_MAXIMO[campo]} letras)`);
+}
+
+// Los números de [[campo, valor], ...] que se pasan del máximo.
+function numerosGigantes(numeros) {
+  return numeros.filter(([campo, valor]) => valor > NUMERO_MAXIMO[campo])
+    .map(([campo]) => `el número de "${campo}" es demasiado grande (máximo ${NUMERO_MAXIMO[campo].toLocaleString('es-CL')})`);
 }
 
 function revisarInsumo(insumo) {
@@ -154,6 +165,10 @@ function revisarInsumo(insumo) {
     errores.push('los días que dura deben ser un número entero mayor que 0');
   }
   errores.push(...textosLargos({ nombre: insumo.nombre, unidad: insumo.unidad, 'cómo se compra': insumo.compra?.nombre }));
+  errores.push(...numerosGigantes([
+    ['costo', insumo.costo], ['lo que trae cada compra', insumo.compra?.cantidad],
+    ['factor de rendimiento', insumo.factorRendimiento], ['días que dura', insumo.duraDias],
+  ]));
   return errores.map((error) => `Insumo "${nombre}": ${error}.`);
 }
 
@@ -220,7 +235,11 @@ export function revisarCarta(carta) {
     }
     const completo = completarProductos([producto])[0];
     const largos = textosLargos({ nombre: producto.nombre, categoria: producto.categoria });
-    for (const error of [...revisarProducto(completo, carta.insumos), ...largos]) {
+    const gigantes = numerosGigantes([
+      ['precio base', producto.precioBase], ['minutos de preparación', producto.minutosPreparacion],
+      ...producto.insumos.map(({ cantidad }) => ['cantidad de la receta', cantidad]),
+    ]);
+    for (const error of [...revisarProducto(completo, carta.insumos), ...largos, ...gigantes]) {
       errores.push(`Producto "${producto.nombre ?? producto.id}": ${error}`);
     }
   }
