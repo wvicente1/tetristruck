@@ -18,7 +18,7 @@ import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
 import { guardarCierre, recuperarEvento, actualizarCarga } from './evento-guardado.js';
 import { devolverSobrante } from '../logica/stock.js';
 import { limpiarEntero } from './calendario-ayudantes.js';
-import { sonar, vibrar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
+import { sonar, vibrar, animar, confeti, contarHasta, ESTILOS_EFECTOS } from './caja-efectos.js';
 import {
   consumoPorVentas, calcularMermas, mermaOperacional, costoDeLoVendido, gananciaDelEvento, sobranteSinContar,
   conteoDeNoClave, resultadoPorProducto,
@@ -652,6 +652,9 @@ function ponerAlDia() {
   const aviso = raiz.querySelector('#cierre-cambio');
   aviso.hidden = false;
   aviso.textContent = '🔄 Cambiaron las ventas mientras cerrabas. Los totales ya están al día: revísalos.';
+  sonar('billete');
+  animar(raiz.querySelector('.cierre-grande'), 'cierre-grande-cambio');
+  animar(aviso, 'efecto-latido');
 }
 
 export function mostrar(contenedor) {
@@ -769,6 +772,8 @@ const ESTILOS = `
 
   /* Avisos */
   .cierre-nota { padding: 10px 12px; border-radius: var(--radio); font-weight: 600; }
+  .cierre-grande-cambio { animation: cierre-grande-cambio 0.9s ease-out; }  /* el total nuevo se nota un momento */
+  @keyframes cierre-grande-cambio { 30% { color: #2b8a3e; transform: translateX(6px); } 60% { color: #2b8a3e; transform: none; } }
   .cierre-nota-aviso { background: #fff8d6; color: #7a5a00; }
   /* Incidentes dentro de la sección de merma */
   .cierre-incidentes-titulo { margin: 16px 0 6px; font-weight: 700; color: #a34700; }

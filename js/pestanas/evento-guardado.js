@@ -10,7 +10,7 @@
 import { leerEvento, leerEventos, guardarEvento, escucharEvento, escucharEnCurso } from '../datos.js';
 import {
   evento, ventas, cajaEvento, noAtendidos, agotamientos, incidentes, usarEvento, recalcularStock,
-  cargarMenu, buscarProducto, unidadesQueAlcanzan, registrarAgotamientos,
+  cargarMenu, buscarProducto, unidadesQueAlcanzan, registrarAgotamientos, empezarNuevoEvento,
 } from './evento-en-curso.js';
 
 // ---------- Qué se guarda (sin tocar el original) ----------
@@ -176,11 +176,11 @@ const ESPERANDO = 'esperando un evento en curso';
 // Se puede llamar muchas veces (caja.js la llama cada segundo): si ya se escucha eso, no hace nada.
 // Sin sesión no llega nada: la app funciona como con un solo celular.
 export function escucharCambios() {
-  if (cajaEvento.cerrado) {
+  if (cajaEvento.cerrado && !enCocina()) {
     dejarDeEscuchar();
     return;
   }
-  const que = cajaEvento.iniciado ? evento.id : ESPERANDO;
+  const que = cajaEvento.iniciado && !cajaEvento.cerrado ? evento.id : ESPERANDO;
   if (!que || que === escuchando) return;
   dejarDeEscuchar();
   escuchando = que;
@@ -193,7 +193,19 @@ function dejarDeEscuchar() {
   escuchando = null;
 }
 
+// Después de un cierre, Cocina sigue esperando y pasa sola al próximo evento. En Caja y en Cierre se ve
+// el resumen hasta tocar "Empezar nuevo evento".
+function enCocina() {
+  return location.hash === '#cocina';
+}
+
 // Otro celular tiene un evento en curso. Puede avisar más de una vez: recuperarEvento lo toma una sola.
-function alAparecer() {
-  recuperarEvento().catch((error) => console.error('No se pudo abrir el evento que inició otro celular:', error));
+async function alAparecer() {
+  try {
+    // El evento cerrado se suelta solo si el nuevo se pudo leer: así Cocina no queda vacía con mala señal.
+    if (cajaEvento.cerrado && buscarEnCurso(await leerEventos()) && cajaEvento.cerrado && enCocina()) empezarNuevoEvento();
+    await recuperarEvento();
+  } catch (error) {
+    console.error('No se pudo abrir el evento que inició otro celular:', error);
+  }
 }
