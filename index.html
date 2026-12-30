@@ -2,6 +2,13 @@
 <html lang="es-CL">
 <head>
   <meta charset="UTF-8">
+  <!-- Seguridad (CSP): de dónde puede cargar cosas la app y a dónde puede conectarse. Si alguien lograra meter
+       código en una pantalla, el navegador no lo ejecuta. Si se agrega un servicio nuevo, hay que sumarlo aquí.
+       - gstatic/firebasejs: las librerías de Firebase · googleapis: la cuenta y los datos
+       - apis.google.com y firebaseapp.com: la ventana para entrar con Google
+       - cleardot.gif: Firestore la carga para saber si volvió la señal. Sin ella, demora en reconectarse
+       - 'unsafe-inline' solo en estilos: las pestañas dibujan sus propios estilos -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://www.google.com/images/cleardot.gif; connect-src 'self' https://*.googleapis.com; frame-src https://tetristruck-prototipo.firebaseapp.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <!-- Hace que la página use el ancho real del celular (sin "zoom" de escritorio) -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#cc4a0a">
