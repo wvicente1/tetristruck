@@ -181,6 +181,7 @@ const FUENTES = (letra) => ({
   'firebase-firestore.js': `const c = globalThis.celulares.${letra};
     export const initializeFirestore = () => ({}); export const persistentLocalCache = () => 0;
     export const persistentMultipleTabManager = () => 0;
+    export const clearIndexedDbPersistence = async () => { c.limpiezas = (c.limpiezas ?? 0) + 1; };
     export const doc = (db, ...partes) => partes.join('/'); export const collection = doc;
     export const getDocFromServer = (ruta) => c.responder(() => c.foto(ruta));
     export const getDocsFromServer = (ruta) => c.responder(() => c.lista(ruta));
@@ -1050,17 +1051,63 @@ test('subir los eventos del navegador: solo los que faltan, sin duplicar ni revi
   assert.equal([...nube.keys()].some((ruta) => ejemplos.includes(ruta.split('/').at(-1))), false);
 });
 
+test('al salir se ofrece borrar solo las copias que la cuenta tiene completas', opciones, async () => {
+  const enCurso = { sencilloInicial: 0, ultimoNumero: 1, noAtendidos: [], agotamientos: {}, incidentes: [] };
+  const venta = { id: 'a', numero: 1, total: 100, items: [], pagado: false, listo: null };
+  const subido = { ...feria, estado: 'en-curso', cargaConfirmadaEn: '2027-01-09T10:00', ventas: [venta], enCurso };
+  const { cargaConfirmadaEn, ...sinCarga } = subido;
+  // Lo que se hizo sin sesión después de subir el evento. Si algo es distinto, no se ofrece borrarlo.
+  const casos = {
+    igual: subido,
+    'venta-nueva': { ...subido, ventas: [venta, { ...venta, id: 'b' }] },
+    'pedido-cobrado': { ...subido, ventas: [{ ...venta, pagado: true }] },
+    'pedido-listo': { ...subido, ventas: [{ ...venta, listo: '13:00' }] },
+    'venta-anulada': { ...subido, ventas: [{ ...venta, anulada: true }] },
+    incidente: { ...subido, enCurso: { ...enCurso, incidentes: [{ id: 'i', insumoId: 'pan', cantidad: 5 }] } },
+    'no-atendido': { ...subido, enCurso: { ...enCurso, noAtendidos: [{ id: 'n', productoId: 'completo-italiano', cantidad: 1 }] } },
+    agotado: { ...subido, enCurso: { ...enCurso, agotamientos: { 'completo-italiano': '13:00' } } },
+    editado: { ...subido, lugar: 'Otra plaza' },
+    'carga-deshecha': sinCarga,
+    cerrado: { ...subido, estado: 'cerrado', cierre: { totalVendido: 100 } },
+  };
+  const locales = Object.entries(casos).map(([id, evento]) => ({ ...evento, id }));
+  A.guardado.set('tetristruck-eventos', JSON.stringify([...locales,
+    { ...feria, id: 'cierre-corregido', estado: 'cerrado', cierre: { efectivoContado: 200 } }, { ...feria, id: 'sin-subir' }]));
+  for (const id of Object.keys(casos)) nube.set(`negocios/${UID}/eventos/${id}`, { contenido: { ...subido, id }, cambios: [] });
+  nube.set(`negocios/${UID}/eventos/cierre-corregido`, { contenido: { ...feria, id: 'cierre-corregido', estado: 'cerrado', cierre: { efectivoContado: 100 } }, cambios: [] });
+  await A.abrir();
+  assert.deepEqual(await A.eventos.eventosYaSubidos(), ['igual']);
+  A.eventos.borrarEventosDelNavegador(['igual']);
+  const quedan = JSON.parse(A.guardado.get('tetristruck-eventos')).map((e) => e.id);
+  assert.deepEqual(quedan, [...Object.keys(casos).slice(1), 'cierre-corregido', 'sin-subir']);
+  assert.ok(enNube('igual'), 'en la cuenta no se toca nada');
+});
+
+test('un evento recién subido se ofrece borrar, aunque sea antiguo o ya haya devuelto su sobrante', opciones, async () => {
+  const antiguo = { ...feria, id: 'antiguo', estado: 'cerrado', ventas: [{ numero: 1, total: 100 }], cierre: { totalVendido: 100 } };
+  A.guardado.set('tetristruck-eventos', JSON.stringify([antiguo, { ...antiguo, id: 'devuelto' }]));
+  A.guardado.set('tetristruck-sobrantes-devueltos', JSON.stringify(['devuelto']));
+  await A.abrir();
+  await A.eventos.subirEventosDelNavegador();
+  assert.equal(enNube('devuelto').contenido.sobranteDevuelto, true);
+  assert.deepEqual(await A.eventos.eventosYaSubidos(), ['antiguo', 'devuelto']);
+});
+
 test('al cerrar sesión se borran las copias, pero no los pendientes', opciones, async () => {
   await A.abrir();
   await A.datos.leerEventos();
   A.red = 'sin';
   await A.datos.guardarEvento({ ...await A.datos.leerEvento('feria'), lugar: 'Parque' });
   A.red = 'nunca';
+  assert.equal(A.limpiezas ?? 0, 0, 'con la sesión abierta no se borra la copia de Firestore');
   await A.firebase.cerrarSesion();
   assert.deepEqual([...A.guardado.keys()].filter((clave) => clave.startsWith('tetristruck-copia')), []);
   assert.deepEqual(A.avisos(), []);
   assert.equal(A.pendientes().length, 1);
   assert.deepEqual(await A.datos.leerEventos(), []);   // los del navegador
+  await A.abrir();   // Ajustes recarga la app
+  await A.firebase.conectarFirebase();
+  assert.equal(A.limpiezas, 1, 'al partir sin sesión se borra la copia de Firestore');
   A.auth.currentUser = { uid: UID };
   A.guardado.set('tetristruck-cuenta', UID);
   A.red = 'bien';

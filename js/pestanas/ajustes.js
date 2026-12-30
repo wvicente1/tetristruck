@@ -16,9 +16,9 @@ import {
 } from './ajustes-datos.js';
 import {
   esperarConexion, volverAEsperar, recuperarContrasena, usuarioActual, iniciarSesionConCorreo, crearCuentaConCorreo, iniciarSesionConGoogle,
-  cerrarSesion, cambiosPendientes, usandoCuenta,
+  enviarVerificacion, cerrarSesion, cambiosPendientes, usandoCuenta,
 } from '../firebase.js';
-import { mensajeDeError } from '../logica/cuenta.js';
+import { mensajeDeError, MINIMO_CLAVE_CUENTA } from '../logica/cuenta.js';
 import {
   revisarDatosNegocio, revisarTipo, eventosQueCuentan, motivoParaNoEliminar, eventosQueSeSeparan,
   sePuedeUsarContrasena, revisarContrasenaNueva, crearContrasena, revisarContrasena, MINIMO_CONTRASENA,
@@ -27,7 +27,7 @@ import { leerMenu } from './menu-datos.js';
 import { agruparPorCategoria } from '../logica/menu.js';
 import { leerBodega } from '../logica/stock.js';
 import { leerEventos } from '../datos.js';
-import { leerEventos as leerEventosDeLaCuenta } from '../eventos-datos.js';
+import { leerEventos as leerEventosDeLaCuenta, eventosYaSubidos, borrarEventosDelNavegador } from '../eventos-datos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, limpiarEntero } from './calendario-ayudantes.js';
 
@@ -395,6 +395,7 @@ function cuerpoCuenta() {
   }
   return `
     <p class="aju-texto">Entraste como <strong>${escaparHtml(usuario.correo ?? 'dueño')}</strong></p>
+    ${usuario.verificado === false ? avisoSinVerificar() : ''}
     <p class="texto-suave">${eventosEnCuenta() ? 'Tus datos se guardan en tu cuenta.'
       : 'Los eventos y las ventas todavía quedan solo en este dispositivo.'}</p>
     ${hayQueOfrecerSubida() ? cajaSubida() : ''}
@@ -402,6 +403,24 @@ function cuerpoCuenta() {
     ${confirmar === 'salir'
       ? cajaConfirmar(textoSalir(), 'confirmar-salir', 'Sí, cerrar sesión')
       : '<button type="button" class="boton boton-secundario aju-ancho" data-accion="pedir-salir">Cerrar sesión</button>'}`;
+}
+
+// Sin confirmar el correo la cuenta funciona igual. Sirve para no equivocarse de correo: si está mal escrito, no
+// se podría recuperar la contraseña.
+function avisoSinVerificar() {
+  return `
+    <p class="texto-suave">✉️ Falta confirmar tu correo.
+      <button type="button" class="aju-saltar" data-accion="enviar-verificacion">Enviarme el enlace</button></p>`;
+}
+
+async function pedirVerificacion() {
+  try {
+    await enviarVerificacion();
+    mensaje = '✓ Te enviamos el enlace. Revisa también spam.';
+  } catch (error) {
+    mensaje = `No se pudo enviar. ${mensajeDeError(error)}`;
+  }
+  dibujar();
 }
 
 function cajaSubida() {
@@ -437,11 +456,27 @@ function detallesCuenta() {
     </details>`;
 }
 
+let idsYaSubidos = [];   // eventos de este navegador que también están en la cuenta
+
+async function pedirSalir() {
+  mensaje = '';
+  idsYaSubidos = [];
+  pedirConfirmacion('salir');
+  // Puede demorar con mala señal, así que se agrega después. Si no se sabe, no se ofrece borrar nada.
+  idsYaSubidos = await eventosYaSubidos().catch(() => []);
+  if (idsYaSubidos.length > 0 && confirmar === 'salir') dibujar();
+}
+
 function textoSalir() {
   const faltan = cambiosPendientes();
   const aviso = faltan > 0
     ? `Hay ${plural(faltan, 'cambio', 'cambios')} sin subir: se subirá${faltan === 1 ? '' : 'n'} cuando vuelvas a entrar con esta cuenta en este dispositivo. ` : '';
-  return `${aviso}Al salir vuelves a ver los datos guardados en este navegador. ¿Cerrar sesión?`;
+  const cuantos = idsYaSubidos.length;
+  // Tienen el nombre y el teléfono de los clientes: por eso viene marcado.
+  const borrar = cuantos === 0 ? '' : `
+    <label class="aju-borrar-copia"><input type="checkbox" data-borrar-eventos checked>
+      Borrar de este dispositivo ${cuantos === 1 ? 'el evento que ya está' : `los ${cuantos} eventos que ya están`} en tu cuenta</label>`;
+  return `${aviso}Al salir vuelves a ver los datos guardados en este navegador. ¿Cerrar sesión?${borrar}`;
 }
 
 // Cuando no se pueden leer los datos no se muestra el ejemplo: se podría guardar encima de lo real.
@@ -475,7 +510,7 @@ function vistaCuenta() {
         <input type="password" data-cuenta="contrasena" autocomplete="current-password" maxlength="100">
       </label>
       <button type="button" class="aju-saltar" data-accion="olvide-cuenta">Olvidé la contraseña de la cuenta</button>
-      <p class="texto-suave">No es la misma que la contraseña del modo dueño. Para crear una cuenta, usa al menos 6 caracteres.</p>
+      <p class="texto-suave">No es la misma que la contraseña del modo dueño. Para crear una cuenta, usa al menos ${MINIMO_CLAVE_CUENTA} caracteres.</p>
       <div data-errores-cuenta aria-live="polite"></div>
       <div class="aju-botones">
         <button type="button" class="boton" data-accion="entrar-correo">Entrar</button>
@@ -539,9 +574,13 @@ async function olvideContrasenaCuenta() {
   }
 }
 
+// Después de salir se recarga la app: así no queda nada de la cuenta en la pantalla ni en la memoria (ej.: los
+// pedidos de Caja), y al partir de nuevo se borra la copia de Firestore (ver js/firebase.js).
 async function salir() {
+  const borrar = raiz.querySelector('[data-borrar-eventos]')?.checked;
   await cerrarSesion();
-  await reabrir();
+  if (borrar) borrarEventosDelNavegador(idsYaSubidos);
+  location.reload();
 }
 
 // Al entrar o salir cambian todos los datos: lo que quedó a medias era de la otra sesión.
@@ -968,7 +1007,8 @@ const ACCIONES = {
   'entrar-correo': porDetras(() => entrarConCorreo(iniciarSesionConCorreo)),
   'olvide-cuenta': porDetras(olvideContrasenaCuenta),
   'crear-cuenta': porDetras(() => entrarConCorreo(crearCuentaConCorreo)),
-  'pedir-salir': () => { mensaje = ''; pedirConfirmacion('salir'); },
+  'pedir-salir': pedirSalir,
+  'enviar-verificacion': pedirVerificacion,
   'confirmar-salir': salir,
   'subir-datos': subirDatos,
   'no-subir': () => { subidaRechazada = true; return mostrar(contenedor); },
@@ -1134,6 +1174,8 @@ const ESTILOS = `
     padding: 12px; border: 2px solid var(--aju-rojo-borde); border-radius: var(--radio); background: var(--aju-rojo-fondo);
   }
   .aju-confirmar p { font-weight: 600; }
+  .aju-borrar-copia { display: flex; gap: 10px; align-items: center; min-height: 44px; margin-top: 8px; font-weight: 400; }
+  .aju-borrar-copia input { flex: none; width: 22px; height: 22px; accent-color: var(--aju-rojo); }
   .boton.aju-peligro { background: var(--aju-rojo); }
   .boton.aju-boton-borrar { width: 100%; background: var(--aju-rojo-fondo); color: var(--aju-rojo); }
 `;

@@ -181,7 +181,12 @@ test('recuperar contraseña: lo mismo exista o no la cuenta, y otros errores sí
   assert.deepEqual(pedidos, ['a@ejemplo.test']);
 });
 
+test('crear cuenta: pide 8 caracteres antes de preguntarle a Firebase', opciones, async () => {
+  const { segundos } = await medir(() => assert.rejects(crearCuentaConCorreo('a@ejemplo.test', '1234567'), { code: 'auth/weak-password' }));
+  assert.ok(segundos < 1, `demoró ${segundos} s`);
+});
+
 test('crear cuenta sin respuesta: avisa que quizás sí se creó', opciones, async () => {
-  const { segundos } = await medir(() => assert.rejects(crearCuentaConCorreo('a@ejemplo.test', 'x'), { code: 'crear-sin-respuesta' }));
+  const { segundos } = await medir(() => assert.rejects(crearCuentaConCorreo('a@ejemplo.test', 'x'.repeat(8)), { code: 'crear-sin-respuesta' }));
   assert.ok(segundos > 15 && segundos < 25, `demoró ${segundos} s`);
 });

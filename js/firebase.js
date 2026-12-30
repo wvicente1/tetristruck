@@ -15,7 +15,7 @@
 
 import {
   elegirDestino, partesDeRuta, crearSincronizador, errorConCodigo, esSinInternet, mensajeDeError, tamanoDocumento,
-  conLimite, crearEspera, diferenciaConCierre, RUTAS, EVENTOS, TAMANO_AVISO,
+  conLimite, crearEspera, diferenciaConCierre, RUTAS, EVENTOS, TAMANO_AVISO, MINIMO_CLAVE_CUENTA,
 } from './logica/cuenta.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
@@ -27,6 +27,7 @@ const ESPERA_DATOS = 4000;       // lo más que una pantalla espera a internet p
 const PAUSA = 20000;             // si se venció, por este rato se usa la copia sin esperar
 const ESPERA_CUENTA = 20000;     // entrar, crear cuenta, recuperar la contraseña y subir los datos
 const ESPERA_CONEXION = 30000;   // después se da por perdida y se puede volver a intentar
+const ESPERA_LIMPIEZA = 2000;    // borrar la copia de Firestore: si no responde, se deja para la próxima vez
 
 const espera = crearEspera({ limite: ESPERA_DATOS, pausa: PAUSA });
 
@@ -63,11 +64,24 @@ async function conectar() {
   const { auth, moduloAuth } = servicios;
   // Espera a saber si ya había una sesión guardada.
   await conLimite(auth.authStateReady(), ESPERA_CONEXION, 'sin-conexion');
+  if (!auth.currentUser) await borrarCopiaDeFirestore();
   conexion = servicios;
   moduloAuth.onAuthStateChanged(auth, cambioUsuario);
   if (auth.currentUser) cambioUsuario(auth.currentUser);
   else olvidarSesion();   // la sesión ya no vale: tampoco se usa la copia
   return conexion;
+}
+
+// Firestore guarda su propia copia de lo que lee (eventos, con el nombre y teléfono de los clientes). Sin sesión
+// no tiene que quedar en el dispositivo. Solo se puede borrar antes de usar Firestore: por eso se hace al
+// conectar, y Ajustes recarga la app al cerrar sesión.
+async function borrarCopiaDeFirestore() {
+  const { db, moduloFirestore } = servicios;
+  try {
+    await conLimite(moduloFirestore.clearIndexedDbPersistence(db), ESPERA_LIMPIEZA);
+  } catch (error) {
+    console.warn('No se pudo borrar la copia de Firestore; se intenta de nuevo al volver a abrir la app:', error.code ?? error.message);
+  }
 }
 
 async function crearServicios() {
@@ -137,7 +151,7 @@ export function usandoCuenta() {
 
 export function usuarioActual() {
   const usuario = conexion?.auth.currentUser;
-  return usuario ? { uid: usuario.uid, correo: usuario.email } : null;
+  return usuario ? { uid: usuario.uid, correo: usuario.email, verificado: usuario.emailVerified } : null;
 }
 
 // Llama a la función cada vez que alguien entra o sale. Devuelve otra función para dejar de avisar.
@@ -161,10 +175,18 @@ export function iniciarSesionConCorreo(correo, contrasena) {
   return conAuth((m, auth, limitar) => limitar(m.signInWithEmailAndPassword(auth, correo.trim(), contrasena)));
 }
 
-export function crearCuentaConCorreo(correo, contrasena) {
-  return conAuth((m, auth, limitar) => limitar(
+export async function crearCuentaConCorreo(correo, contrasena) {
+  if (contrasena.length < MINIMO_CLAVE_CUENTA) throw errorConCodigo('auth/weak-password');
+  const usuario = await conAuth((m, auth, limitar) => limitar(
     m.createUserWithEmailAndPassword(auth, correo.trim(), contrasena), 'crear-sin-respuesta',
   ));
+  enviarVerificacion().catch(() => {});   // no se espera: la cuenta ya sirve, y en Ajustes se puede pedir otra vez
+  return usuario;
+}
+
+// Manda un enlace para confirmar que el correo es de quien creó la cuenta.
+export function enviarVerificacion() {
+  return conAuth((m, auth, limitar) => limitar(m.sendEmailVerification(auth.currentUser)));
 }
 
 // Pide a Firebase que envíe el enlace para cambiar la contraseña de la cuenta (no la del modo dueño).
@@ -182,7 +204,8 @@ export function iniciarSesionConGoogle() {
 }
 
 // Lo que falte por subir queda anotado en el navegador y se sube al volver a entrar con la misma cuenta.
-// La copia se borra, para que no quede en un dispositivo donde ya nadie tiene la sesión abierta.
+// La copia se borra, para que no quede en un dispositivo donde ya nadie tiene la sesión abierta. La de Firestore
+// se borra al volver a conectar (borrarCopiaDeFirestore): después de esto hay que recargar la app.
 export async function cerrarSesion() {
   const uid = usuarioActual()?.uid;
   await conAuth((m, auth) => m.signOut(auth));
