@@ -85,7 +85,7 @@ const VARIACION_MERMA = 0.02;
 const MARGEN_DE_INSUMOS = 0.15;
 
 const NOMBRES = [
-  'Camila', 'Benjamín', 'Javiera', 'Matías', 'Valentina', 'Vicente', 'Catalina', 'Simón',
+  'Renata', 'Benjamín', 'Javiera', 'Matías', 'Valentina', 'Vicente', 'Catalina', 'Simón',
   'Fernanda', 'Tomás', 'Antonia', 'Diego', 'Isidora', 'Joaquín', 'Martina', 'Cristóbal',
 ];
 

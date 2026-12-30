@@ -805,7 +805,7 @@ function dibujarCanal() {
     </div>
     <div class="caja-cliente ${canal === 'whatsapp' ? 'caja-cliente-wsp' : ''}">
       <label>Nombre del cliente *
-        <input data-cliente="nombre" type="text" autocomplete="off" required placeholder="Ej: Camila" value="${escaparHtml(cliente.nombre)}"></label>
+        <input data-cliente="nombre" type="text" autocomplete="off" required placeholder="Ej: Antonia" value="${escaparHtml(cliente.nombre)}"></label>
       ${datosWhatsApp}
     </div>`;
 }

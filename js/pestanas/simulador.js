@@ -20,7 +20,7 @@ export const VELOCIDADES = {
 };
 
 const NOMBRES = [
-  'Camila', 'Benjamín', 'Javiera', 'Matías', 'Valentina', 'Vicente', 'Catalina', 'Simón',
+  'Renata', 'Benjamín', 'Javiera', 'Matías', 'Valentina', 'Vicente', 'Catalina', 'Simón',
   'Fernanda', 'Tomás', 'Antonia', 'Diego', 'Isidora', 'Joaquín', 'Martina', 'Cristóbal',
   'Florencia', 'Agustín', 'Josefa', 'Felipe', 'Trinidad', 'Ignacio', 'Daniela', 'Pedro',
 ];
