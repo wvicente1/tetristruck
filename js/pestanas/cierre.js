@@ -122,8 +122,8 @@ function campoMalEscrito() {
 function leerConteo() {
   const conteo = {};
   for (const insumoId of insumosClave()) {
-    const campo = raiz.querySelector(`[data-conteo="${insumoId}"]`);
-    const destino = raiz.querySelector(`[data-destino="${insumoId}"]`).value;
+    const campo = raiz.querySelector(`[data-conteo="${CSS.escape(insumoId)}"]`);
+    const destino = raiz.querySelector(`[data-destino="${CSS.escape(insumoId)}"]`).value;
     conteo[insumoId] = { sobrante: leerSobrante(campo.value), destino };
   }
   return conteo;
@@ -145,8 +145,8 @@ function avisoDeMerma(insumoId, textoContado) {
 }
 
 function actualizarMerma(insumoId) {
-  const aviso = raiz.querySelector(`[data-merma="${insumoId}"]`);
-  const { clase, texto } = avisoDeMerma(insumoId, raiz.querySelector(`[data-conteo="${insumoId}"]`).value);
+  const aviso = raiz.querySelector(`[data-merma="${CSS.escape(insumoId)}"]`);
+  const { clase, texto } = avisoDeMerma(insumoId, raiz.querySelector(`[data-conteo="${CSS.escape(insumoId)}"]`).value);
   aviso.className = clase;
   aviso.textContent = texto;
 }
@@ -382,21 +382,22 @@ function filaConteo(insumoId) {
   const opciones = Object.entries(DESTINOS)
     .map(([valor, texto]) => `<option value="${valor}" ${elegido === valor ? 'selected' : ''}>${texto}</option>`)
     .join('');
-  const dura = insumo.duraDias ? ` · dura ${insumo.duraDias} días` : '';
+  const dura = insumo.duraDias ? ` · dura ${escaparHtml(insumo.duraDias)} días` : '';
+  const id = escaparHtml(insumoId);
   const aviso = avisoDeMerma(insumoId, contado);
   return `
     <li class="cierre-conteo cierre-destino-${elegido}">
       <div class="cierre-conteo-nombre">
         <strong>${escaparHtml(insumo.nombre)}</strong>
-        <small class="texto-suave" data-vivo="queda-${insumoId}">Debería quedar ${escaparHtml(formatoCantidad(teorico, insumo.unidad))}${dura}</small>
+        <small class="texto-suave" data-vivo="queda-${id}">Debería quedar ${escaparHtml(formatoCantidad(teorico, insumo.unidad))}${dura}</small>
       </div>
       <label class="cierre-conteo-campo">
-        <input type="text" inputmode="decimal" autocomplete="off" value="${escaparHtml(contado)}" data-conteo="${insumoId}"
+        <input type="text" inputmode="decimal" autocomplete="off" value="${escaparHtml(contado)}" data-conteo="${id}"
           aria-label="Sobrante contado de ${escaparHtml(insumo.nombre)}">
         <span>${escaparHtml(insumo.unidad)}</span>
       </label>
-      <select data-destino="${insumoId}" aria-label="Qué se hace con el sobrante de ${escaparHtml(insumo.nombre)}">${opciones}</select>
-      <small class="${aviso.clase}" data-merma="${insumoId}">${escaparHtml(aviso.texto)}</small>
+      <select data-destino="${id}" aria-label="Qué se hace con el sobrante de ${escaparHtml(insumo.nombre)}">${opciones}</select>
+      <small class="${aviso.clase}" data-merma="${id}">${escaparHtml(aviso.texto)}</small>
     </li>`;
 }
 
@@ -494,7 +495,7 @@ function dibujarIncidentes(lista = []) {
     <li class="cierre-incidente">
       <span class="cierre-incidente-emoji" aria-hidden="true">${EMOJI_MOTIVO[i.motivo] ?? '❓'}</span>
       <span><strong>${escaparHtml(`${formatoCantidad(i.cantidad, buscarInsumo(i.insumoId).unidad)} de ${buscarInsumo(i.insumoId).nombre}`)}</strong>
-        <small class="texto-suave">· ${TEXTO_MOTIVO[i.motivo] ?? i.motivo} ·
+        <small class="texto-suave">· ${escaparHtml(TEXTO_MOTIVO[i.motivo] ?? i.motivo)} ·
           ${new Date(i.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</small></span>
     </li>`).join('');
   return `

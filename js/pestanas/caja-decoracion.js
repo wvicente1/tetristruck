@@ -153,9 +153,9 @@ export function dibujarCarretera(evento) {
   const { avance, texto } = tiempoDelEvento(evento);
   return `
     <div class="deco-carretera" style="--avance: ${avance}">
-      <span class="deco-carretera-hora">${evento.horaInicio}</span>
+      <span class="deco-carretera-hora">${escaparHtml(evento.horaInicio)}</span>
       <strong data-tiempo>${texto}</strong>
-      <span class="deco-carretera-hora">🏁 ${evento.horaFin}</span>
+      <span class="deco-carretera-hora">🏁 ${escaparHtml(evento.horaFin)}</span>
       <div class="deco-pista"><button class="deco-toque deco-viajero" data-accion="deco" data-id="bocina" aria-label="Tocar la bocina del camión">${camion()}</button></div>
     </div>`;
 }

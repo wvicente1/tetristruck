@@ -163,7 +163,7 @@ function botonCompras(evento, revisar) {
   if (revisar && total === 0) return '';   // primero hay que revisar la carga
   const listo = evento.compras && comprados === total && !revisar;
   const texto = listo ? '✓ Todo comprado · ver compras' : `🛒 Lista de compras${evento.compras ? ` · ${comprados} de ${total}` : ''}`;
-  return `<button class="boton cal-boton-ancho ${listo ? 'cal-carga-lista' : ''}" data-accion="compras" data-id="${evento.id}">${texto}</button>`;
+  return `<button class="boton cal-boton-ancho ${listo ? 'cal-carga-lista' : ''}" data-accion="compras" data-id="${escaparHtml(evento.id)}">${texto}</button>`;
 }
 
 function textoBotonCarga(evento, revisar) {
@@ -176,8 +176,8 @@ function textoBotonCarga(evento, revisar) {
 function botonesEditar(evento) {
   if (evento.estado === 'en-curso') return '<a class="boton boton-secundario cal-boton-ancho" href="#caja">🟢 Se está atendiendo · ir a Caja</a>';
   return `
-        <button class="boton boton-secundario" data-accion="editar" data-id="${evento.id}">Editar</button>
-        <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${evento.id}">Eliminar</button>`;
+        <button class="boton boton-secundario" data-accion="editar" data-id="${escaparHtml(evento.id)}">Editar</button>
+        <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${escaparHtml(evento.id)}">Eliminar</button>`;
 }
 
 // "datos" es lo que se necesita para saber si la carga sigue sirviendo (ver porQueRevisarCarga).
@@ -190,11 +190,11 @@ function dibujarEventoProximo(evento, datos) {
       <div class="cal-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
       <div class="cal-info">
         <strong>${escaparHtml(evento.tipo)}</strong>
-        <span>${textoHorario(evento)} · ${escaparHtml(evento.lugar)}</span>
-        <span class="texto-suave">Asistencia ${evento.asistencia} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
+        <span>${escaparHtml(textoHorario(evento))} · ${escaparHtml(evento.lugar)}</span>
+        <span class="texto-suave">Asistencia ${escaparHtml(evento.asistencia)} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
       </div>
       <div class="cal-acciones">
-        <button class="boton cal-boton-ancho ${evento.carga && !revisar ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${evento.id}">${textoBotonCarga(evento, revisar)}</button>
+        <button class="boton cal-boton-ancho ${evento.carga && !revisar ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${escaparHtml(evento.id)}">${textoBotonCarga(evento, revisar)}</button>
         ${botonCompras(evento, revisar)}
         ${botonesEditar(evento)}
       </div>
@@ -210,7 +210,7 @@ function dibujarEventoPasado({ evento, ventas, cierre }) {
     <li class="cal-pasado">
       <span class="cal-pasado-fecha">${dia} ${mes}</span>
       <span class="cal-pasado-info"><strong>${escaparHtml(evento.tipo)}</strong> · ${escaparHtml(evento.lugar)}
-        <small class="texto-suave">Asistencia ${evento.asistencia}</small></span>
+        <small class="texto-suave">Asistencia ${escaparHtml(evento.asistencia)}</small></span>
       <span class="cal-pasado-total">${vendido}</span>
     </li>`;
 }
@@ -335,11 +335,11 @@ function dibujarFormulario() {
         <select data-campo="tipo"><option value="">Elige un tipo…</option>${opcionesTipo}</select>
       </label>
       <label class="cal-campo">Fecha
-        <input type="date" data-campo="fecha" min="${hoy}" value="${borrador.fecha}">
+        <input type="date" data-campo="fecha" min="${hoy}" value="${escaparHtml(borrador.fecha)}">
       </label>
       <div class="cal-horario">
-        <label class="cal-campo">Desde <input type="time" data-campo="horaInicio" value="${borrador.horaInicio}"></label>
-        <label class="cal-campo">Hasta <input type="time" data-campo="horaFin" value="${borrador.horaFin}"></label>
+        <label class="cal-campo">Desde <input type="time" data-campo="horaInicio" value="${escaparHtml(borrador.horaInicio)}"></label>
+        <label class="cal-campo">Hasta <input type="time" data-campo="horaFin" value="${escaparHtml(borrador.horaFin)}"></label>
       </div>
       <p class="cal-nota" id="cal-nota-horario">${notaHorario()}</p>
       <label class="cal-campo">Lugar

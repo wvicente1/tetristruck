@@ -236,8 +236,8 @@ function dibujarDetalleMermas(cierre) {
   if (conMerma.length === 0) return '<h4>Mermas</h4><p class="texto-suave">Sin mermas.</p>';
   const filas = conMerma.map((merma) => {
     const partes = [];
-    if (merma.operacional > 0) partes.push(`se perdieron ${formatoCantidad(merma.operacional, merma.unidad)}`);
-    if (merma.botado > 0) partes.push(`se botaron ${formatoCantidad(merma.botado, merma.unidad)}`);
+    if (merma.operacional > 0) partes.push(`se perdieron ${escaparHtml(formatoCantidad(merma.operacional, merma.unidad))}`);
+    if (merma.botado > 0) partes.push(`se botaron ${escaparHtml(formatoCantidad(merma.botado, merma.unidad))}`);
     return `
       <li class="rep-compra">
         <span>${escaparHtml(merma.nombre)}<small>${partes.join(' y ')}</small></span>
@@ -258,7 +258,7 @@ function dibujarEvento(registro) {
     const agotados = productosAgotados(registro).length;
     const porHora = cierre.totalVendido / duracionEnHoras(evento);
     resumen = `
-      <small class="texto-suave">Asistencia ${evento.asistencia} · ${formatoPesos(porHora)} por hora
+      <small class="texto-suave">Asistencia ${escaparHtml(evento.asistencia)} · ${formatoPesos(porHora)} por hora
         · ${agotados === 0 ? 'nada agotado' : `${agotados} ${agotados === 1 ? 'agotado' : 'agotados'}`}</small>
       <small class="texto-suave">Ganancia ${pesosConSigno(cierre.ganancia)} · merma ${formatoPesos(cierre.costoMermas)}</small>`;
   }
@@ -275,7 +275,7 @@ function dibujarEvento(registro) {
           <span class="rep-evento-total">${cierre ? formatoPesos(cierre.totalVendido) : '—'}</span>
         </summary>
         <div class="rep-detalle">
-          <p class="texto-suave">${textoHorario(evento)} · asistencia ${evento.asistencia}</p>
+          <p class="texto-suave">${escaparHtml(textoHorario(evento))} · asistencia ${escaparHtml(evento.asistencia)}</p>
           ${dibujarDetalleProductos(registro)}
           ${dibujarDetalleCompras(evento)}
           ${cierre ? dibujarDetalleMermas(cierre) : ''}

@@ -523,7 +523,7 @@ async function guardarYAvisar() {
 // Se aplican después de redibujar, sobre los elementos nuevos de la pantalla.
 
 function botonDeProducto(productoId) {
-  return raiz.querySelector(`.caja-producto[data-id="${productoId}"]`);
+  return raiz.querySelector(`.caja-producto[data-id="${CSS.escape(productoId)}"]`);
 }
 
 function efectoError(elemento) {
@@ -637,7 +637,7 @@ function dibujarBotonProducto({ productoId, precio }) {
   if (agotado) etiqueta = `<span class="caja-sello-agotado" aria-hidden="true">AGOTADO</span>${etiqueta}`;
   return `
     <button class="caja-producto ${agotado ? 'caja-agotado' : ''}" data-accion="${agotado ? 'no-atendido' : 'agregar'}"
-      data-id="${productoId}">
+      data-id="${escaparHtml(productoId)}">
       <span class="caja-emoji" aria-hidden="true">${imagenDe(producto)}</span>
       <span class="caja-nombre">${escaparHtml(producto.nombre)}</span>
       <strong class="caja-precio">${agotado ? 'Agotado' : formatoPesos(precio)}</strong>
@@ -701,9 +701,9 @@ function dibujarLineaPedido([productoId, cantidad]) {
   return `
     <li class="caja-linea">
       <span>${escaparHtml(producto.nombre)}</span>
-      <button class="boton boton-secundario caja-mini" data-accion="quitar" data-id="${productoId}" aria-label="Quitar uno">−</button>
+      <button class="boton boton-secundario caja-mini" data-accion="quitar" data-id="${escaparHtml(productoId)}" aria-label="Quitar uno">−</button>
       <span>${cantidad}</span>
-      <button class="boton boton-secundario caja-mini" data-accion="agregar" data-id="${productoId}" aria-label="Agregar uno"
+      <button class="boton boton-secundario caja-mini" data-accion="agregar" data-id="${escaparHtml(productoId)}" aria-label="Agregar uno"
         ${alcanzaParaUnaMas(producto) ? '' : 'disabled'}>+</button>
       <span class="caja-subtotal">${formatoPesos(precioEvento(productoId) * cantidad)}</span>
     </li>`;
@@ -835,7 +835,7 @@ function dibujarPorPagar() {
       <div class="caja-comanda-cabeza">
         <span class="caja-comanda-numero">#${venta.numero}</span>
         <span class="caja-comanda-cliente"><strong>${escaparHtml(venta.nombre)}</strong>
-          <small>🕐 ${venta.retiro ? `retira a las ${venta.retiro}` : 'lo antes posible'}</small></span>
+          <small>🕐 ${venta.retiro ? `retira a las ${escaparHtml(venta.retiro)}` : 'lo antes posible'}</small></span>
         <strong class="caja-comanda-total">${formatoPesos(venta.total)}</strong>
       </div>
       <div class="caja-por-pagar-botones">
@@ -909,7 +909,7 @@ function textoFecha(fecha) {
 
 // Ej: "Feria · lunes, 14 de diciembre · 12:00–18:00"
 function textoCuandoEsElEvento() {
-  return `${escaparHtml(evento.tipo)} · ${textoFecha(fechaDelEvento())} · ${textoHorario(evento)}`;
+  return `${escaparHtml(evento.tipo)} · ${textoFecha(fechaDelEvento())} · ${escaparHtml(textoHorario(evento))}`;
 }
 
 function avisoDeFecha() {
@@ -917,7 +917,7 @@ function avisoDeFecha() {
     return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento es para el <strong>${textoFecha(fechaDelEvento())}</strong>, no para hoy.</p>`;
   }
   if (yaTermino(evento)) {
-    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento terminaba a las <strong>${evento.horaFin}</strong>.</p>`;
+    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento terminaba a las <strong>${escaparHtml(evento.horaFin)}</strong>.</p>`;
   }
   return '';
 }
@@ -1080,7 +1080,7 @@ function dibujarPanelIncidente() {
   }
   const opciones = Object.entries(stock)
     .filter(([, insumo]) => insumo.cantidad > 0)
-    .map(([id, insumo]) => `<option value="${id}">${escaparHtml(insumo.nombre)} · quedan ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</option>`)
+    .map(([id, insumo]) => `<option value="${escaparHtml(id)}">${escaparHtml(insumo.nombre)} · quedan ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</option>`)
     .join('');
   const motivos = MOTIVOS_INCIDENTE.map(({ id, emoji, texto }) => `
     <button class="caja-motivo ${motivoIncidente === id ? 'caja-motivo-activo' : ''}" data-accion="motivo-incidente"

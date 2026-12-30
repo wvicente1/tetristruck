@@ -163,7 +163,7 @@ function explicacionTotal(s, costos) {
         dijiste que vendes en total en un evento de este tipo: de <strong>${formatoPesos(ventasMin)}</strong> a
         <strong>${formatoPesos(ventasMax)}</strong>.</li>
       <li>Ese total se reparte entre los productos del evento según cuánto se vende cada uno
-        (mucho = 3, normal = 2, poco = 1) y su precio. Este se vende "${popularidad}": le tocan de
+        (mucho = 3, normal = 2, poco = 1) y su precio. Este se vende "${escaparHtml(popularidad)}": le tocan de
         <strong>${unDecimal(min)}</strong> a <strong>${unDecimal(max)}</strong> unidades.</li>
       ${costos}
       <li>${unDecimal(min)} + ${formatoPorcentaje(s.fraccion)} × (${unDecimal(max)} − ${unDecimal(min)}),
@@ -259,7 +259,7 @@ function dibujarInsumos() {
     return `
       <li class="carga-insumo">
         <strong>${escaparHtml(insumo.nombre)}</strong>
-        <span class="texto-suave">Necesitas ${formatoCantidad(fila.necesitas, insumo.unidad)} · ${escaparHtml(textoTienes(fila, insumo))}</span>
+        <span class="texto-suave">Necesitas ${escaparHtml(formatoCantidad(fila.necesitas, insumo.unidad))} · ${escaparHtml(textoTienes(fila, insumo))}</span>
         ${textoComprar(fila)}
       </li>`;
   }).join('');
@@ -324,8 +324,8 @@ function dibujar() {
     <section class="tarjeta">
       <button class="boton boton-secundario carga-volver" data-carga="volver">← Volver a eventos</button>
       <h2>Sugerencia de carga</h2>
-      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${textoHorario(evento)}
-        · asistencia ${evento.asistencia}</p>
+      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${escaparHtml(textoHorario(evento))}
+        · asistencia ${escaparHtml(evento.asistencia)}</p>
       <p class="texto-suave">Cuánto llevar de cada producto para no quedarte corto ni botar de más.
         ${confirmada ? '' : 'Puedes cambiar la cantidad en "Llevar".'}</p>
     </section>

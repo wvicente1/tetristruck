@@ -81,7 +81,7 @@ async function comprar(indice) {
   const compra = evento.compras[indice];
   await guardarConBodega(marcarComprado(evento.compras, indice, precio, fechaComoTexto()), compra.insumoId, compra.cantidad);
   const insumo = buscarInsumo(compra.insumoId);
-  mensaje = `✓ ${escaparHtml(insumo.nombre)}: ${formatoCantidad(compra.cantidad, insumo.unidad)} entraron a la bodega.`;
+  mensaje = `✓ ${escaparHtml(insumo.nombre)}: ${escaparHtml(formatoCantidad(compra.cantidad, insumo.unidad))} entraron a la bodega.`;
 }
 
 async function deshacer(indice) {
@@ -127,7 +127,7 @@ function dibujarResumen() {
 }
 
 function textoCuanto(compra, insumo) {
-  return `${compra.unidadesDeCompra} × ${escaparHtml(insumo.compra.nombre)} · ${formatoCantidad(compra.cantidad, insumo.unidad)}`;
+  return `${compra.unidadesDeCompra} × ${escaparHtml(insumo.compra.nombre)} · ${escaparHtml(formatoCantidad(compra.cantidad, insumo.unidad))}`;
 }
 
 function dibujarPendiente(compra, indice) {
