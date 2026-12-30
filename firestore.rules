@@ -1,11 +1,39 @@
 // Reglas de seguridad de Firestore. Responsable: Persona 1 (Simon).
 // Se publican en la consola de Firebase: Firestore → Reglas → Publicar. No son secretas.
-// Cada dueño lee y escribe solo lo suyo. Todo lo que no está aquí queda cerrado.
+// Subir este archivo a GitHub NO las publica: hay que copiarlas y publicarlas a mano.
+//
+// - Cada dueño lee y escribe solo lo suyo.
+// - Solo se puede escribir en los documentos que usa la app (RUTAS y EVENTOS, en js/logica/cuenta.js) y con
+//   su forma. Si se agrega un documento nuevo, hay que sumarlo aquí o la cuenta lo rechaza.
+// - La app nunca borra documentos: un evento eliminado queda con "eliminado: true".
+// Todo lo que no está aquí queda cerrado.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /negocios/{negocioId}/{documento=**} {
-      allow read, write: if request.auth != null && request.auth.uid == negocioId;
+    function esElDueno(negocioId) {
+      return request.auth != null && request.auth.uid == negocioId;
+    }
+
+    // { contenido, cambios, eliminado }: ver crearSincronizador en js/logica/cuenta.js.
+    function tieneLaForma() {
+      let datos = request.resource.data;
+      return datos.keys().hasOnly(['contenido', 'cambios', 'eliminado'])
+        && datos.contenido is map
+        && datos.cambios is list && datos.cambios.size() <= 100
+        && datos.get('eliminado', false) is bool;
+    }
+
+    match /negocios/{negocioId}/datos/{parte} {
+      allow read: if esElDueno(negocioId);
+      allow create, update: if esElDueno(negocioId) && parte in ['menu', 'bodega', 'negocio'] && tieneLaForma();
+    }
+    match /negocios/{negocioId}/privado/{parte} {
+      allow read: if esElDueno(negocioId);
+      allow create, update: if esElDueno(negocioId) && parte in ['contabilidad'] && tieneLaForma();
+    }
+    match /negocios/{negocioId}/eventos/{eventoId} {
+      allow read: if esElDueno(negocioId);
+      allow create, update: if esElDueno(negocioId) && eventoId.size() <= 100 && tieneLaForma();
     }
   }
 }

@@ -208,6 +208,21 @@ test('Caja, Calendario e Inicio no ejecutan código escondido en las horas de un
   revisar(await abrir('caja'), 'en curso hasta las', '23:59&quot;');
 });
 
+// ---------- firestore.rules ----------
+
+test('las reglas dejan escribir en todos los documentos que usa la app, y en ningún otro', async () => {
+  const { RUTAS, EVENTOS } = await import('./logica/cuenta.js');
+  const reglas = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').replace(/\/\/.*$/gm, '');
+  const permitidos = [...reglas.matchAll(/match \/negocios\/\{negocioId\}\/(\w+)\/\{\w+\} \{([^}]*)\}/g)].flatMap(([, carpeta, bloque]) => {
+    assert.match(bloque, /allow read: if esElDueno\(negocioId\);/);
+    assert.match(bloque, /allow create, update: if esElDueno\(negocioId\) && [^;]*tieneLaForma\(\);/);
+    const partes = bloque.match(/parte in \[([^\]]*)\]/)?.[1];
+    return partes ? partes.match(/\w+/g).map((parte) => `${carpeta}/${parte}`) : [carpeta];
+  });
+  assert.deepEqual(permitidos.sort(), [...Object.values(RUTAS), EVENTOS].sort());
+  assert.doesNotMatch(reglas, /if true|\*\*|allow write|delete/, 'nada abierto, y la app nunca borra documentos');
+});
+
 // ---------- index.html ----------
 
 test('la CSP solo deja ejecutar código de la app y de Google, y conectarse a la cuenta', () => {
