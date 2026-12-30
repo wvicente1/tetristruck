@@ -102,6 +102,12 @@ function alcanzaParaUnaMas(producto) {
   return unidadesPosibles(producto) >= 1;
 }
 
+// Primer producto del pedido que ya no alcanza con lo que queda (undefined si alcanza todo). Pasa si otra
+// Caja vendió lo último mientras aquí se armaba el pedido.
+function productoQueNoAlcanza() {
+  return Object.keys(pedido).map(buscarProducto).find((producto) => unidadesPosibles(producto) < 0);
+}
+
 // Desde cuántas unidades se avisa "quedan pocos".
 const AVISO_QUEDAN_POCOS = 5;
 
@@ -160,6 +166,12 @@ function cobrar(medio) {
   }
   if (faltaEfectivo(medio)) {
     avisoFlotante = `💵 Faltan ${formatoPesos(totalPedido() - recibido)}: pide el resto o borra el monto`;
+    return;
+  }
+
+  const noAlcanza = productoQueNoAlcanza();
+  if (noAlcanza) {
+    avisoFlotante = `⚠️ Ya no queda stock para todo: quita ${noAlcanza.nombre} del pedido`;
     return;
   }
 
@@ -553,8 +565,9 @@ function aplicarEfectos(accion, id, antes) {
       // Falta el nombre (o el teléfono en WhatsApp): se sacude el campo vacío.
       const campoVacio = [...raiz.querySelectorAll('input[data-cliente="nombre"], input[data-cliente="telefono"]')]
         .find((campo) => !campo.value.trim());
-      // Con los datos completos, lo que falta es efectivo: se sacude el "Faltan $...".
-      efectoError(campoVacio ?? raiz.querySelector('#caja-vuelto-resultado'));
+      // Con los datos completos, lo que falta es efectivo (se sacude el "Faltan $...") o stock (los productos).
+      const falta = faltaEfectivo(medioActual()) ? '#caja-vuelto-resultado' : '#caja-pedido .caja-lista';
+      efectoError(campoVacio ?? raiz.querySelector(falta));
       campoVacio?.focus();
       return;
     }
