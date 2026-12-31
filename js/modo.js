@@ -11,6 +11,7 @@
 
 import { leerModo, guardarModo, leerContrasena } from './pestanas/ajustes-datos.js';
 import { revisarContrasena, sePuedeUsarContrasena } from './logica/ajustes.js';
+import { icono } from './iconos.js';
 
 let modo = 'dueno';
 let boton;
@@ -53,7 +54,7 @@ function cambiarModo(nuevo) {
 
 function dibujarBoton() {
   const enOperacion = modo === 'operacion';
-  boton.textContent = enOperacion ? '🔒 Dueño' : 'Atender';
+  boton.innerHTML = enOperacion ? `${icono('candado')}<span>Dueño</span>` : `${icono('tienda')}<span>Atender</span>`;
   boton.setAttribute('aria-label', enOperacion
     ? 'Volver al modo dueño (pide la contraseña)' : 'Pasar a modo operación: solo Caja y Cocina');
 }
@@ -73,7 +74,7 @@ async function pedirVolver() {
         ? `<label>Contraseña del dueño
             <input type="password" name="contrasena" autocomplete="current-password" maxlength="64" required>
           </label>`
-        : '<p>Todavía no hay una contraseña, así que cualquiera puede entrar. Puedes crearla en Más → Ajustes.</p>'}
+        : '<p>Todavía no hay una contraseña, así que cualquiera puede entrar. Puedes crearla en Ajustes.</p>'}
       <p class="modo-problema" role="alert" data-problema></p>
       <div class="modo-botones">
         <button type="submit" class="boton">Entrar</button>
