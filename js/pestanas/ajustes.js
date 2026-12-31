@@ -944,7 +944,7 @@ function pasoBodega() {
   return `
     <p>Hay stock anotado de <strong>${conStock} de ${plural(menu.insumos.length, 'insumo', 'insumos')}</strong>.</p>
     <p class="texto-suave">Es opcional. Cuando vuelvas a Ajustes, sigues en este paso.</p>
-    <a class="boton boton-secundario aju-ancho aju-enlace" href="#inventario">Ir a Inventario</a>`;
+    <a class="boton boton-secundario aju-ancho aju-enlace" href="#inventario" data-inventario="bodega">Ir a Inventario</a>`;
 }
 
 function pasoContrasena() {

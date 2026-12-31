@@ -35,10 +35,10 @@ const PESTANAS = [
   { id: 'calendario', nombre: 'Eventos', icono: 'calendario', modulo: calendario, ancho: true },
   { id: 'caja', nombre: 'Caja', icono: 'tienda', modulo: caja, ancho: true },
   { id: 'cocina', nombre: 'Cocina', icono: 'cocina', modulo: cocina, ancho: true },
-  { id: 'menu', nombre: 'Menú', icono: 'menu', modulo: menu },
-  { id: 'inventario', nombre: 'Inventario', icono: 'inventario', modulo: inventario },
-  { id: 'contabilidad', nombre: 'Contabilidad', icono: 'dinero', modulo: contabilidad },
-  { id: 'reportes', nombre: 'Reportes', icono: 'reportes', modulo: reportes },
+  { id: 'menu', nombre: 'Menú', icono: 'menu', modulo: menu, ancho: true },
+  { id: 'inventario', nombre: 'Inventario', icono: 'inventario', modulo: inventario, ancho: true },
+  { id: 'contabilidad', nombre: 'Contabilidad', icono: 'dinero', modulo: contabilidad, ancho: true },
+  { id: 'reportes', nombre: 'Reportes', icono: 'reportes', modulo: reportes, ancho: true },
   { id: 'ajustes', nombre: 'Ajustes', icono: 'ajustes', modulo: ajustes, ancho: true },
 ];
 
@@ -171,6 +171,12 @@ function avisarCargando() {
   if (contenido.innerText.trim() !== '') return;
   contenido.insertAdjacentHTML('beforeend', '<p class="cargando" role="status">Cargando…</p>');
 }
+
+// Enlaces que abren Inventario en una parte, ej.: <a href="#inventario" data-inventario="carga" data-id="…">.
+contenido.addEventListener('click', (clic) => {
+  const enlace = clic.target.closest('a[data-inventario]');
+  if (enlace) inventario.pedirVista(enlace.dataset.inventario, enlace.dataset.id);
+});
 
 // Botón "Reintentar" de las tarjetas de error (aviso-error.js).
 contenido.addEventListener('click', (clic) => {

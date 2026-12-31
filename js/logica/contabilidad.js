@@ -352,7 +352,7 @@ export function filasDelMes({ mes, items, ventas, compras, gastos, idsOcultos, i
   filas.push([], ['Compras de insumos'], ['Fecha', 'Insumo', 'Cantidad', 'Unidad', 'Pagado', 'Origen']);
   const propias = compras.filter((c) => mesDe(c.fecha) === mes).map((c) => ({ ...c, monto: c.pagado, origen: 'Contabilidad' }));
   const delCalendario = comprasDelCalendario(items, mes).map((c) => ({
-    ...c, origen: `Calendario: ${nombreDeEvento(c.eventoId)}${c.sinPrecio ? ' (sin precio: costo estimado)' : ''}`,
+    ...c, origen: `Evento: ${nombreDeEvento(c.eventoId)}${c.sinPrecio ? ' (sin precio: costo estimado)' : ''}`,
   }));
   for (const c of [...propias, ...delCalendario].sort(porFecha)) {
     filas.push([c.fecha, nombreInsumo(c.insumoId), c.cantidad, unidadInsumo(c.insumoId), c.monto, c.origen]);

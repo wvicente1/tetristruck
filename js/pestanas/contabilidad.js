@@ -1,13 +1,10 @@
 // Contabilidad: ganancia de cada evento y balance de cada mes.
 // Responsable: Persona 1 (Simon).
 //
-// Por ahora se abre desde Ajustes (js/pestanas/ajustes.js), porque agregar una pestaña es js/app.js (Vicente).
-// Exporta mostrar(contenedor), igual que las demás pestañas.
-//
 // Vistas:
-// - mes:    ventas, compras, otros gastos y balance del mes; al lado, el valor de la bodega hoy.
-//           Abajo, los eventos del mes con su ganancia, y las listas de ventas, compras y gastos.
-// - evento: ventas por día, insumos usados (y de dónde sale el número), gastos, ganancia y estado.
+// - mes:    el balance (al tocar Ventas, Compras u Otros gastos se ve su lista), el gráfico de los últimos
+//           meses, los eventos del mes con su ganancia y el valor de la bodega hoy.
+// - evento: su ganancia, sus ventas por día y sus gastos. Abierto o cerrado para anotar.
 // - gasto, compra, ventas: formularios (en contabilidad-formularios.js).
 // Los cálculos están en js/logica/contabilidad.js; leer y guardar, en contabilidad-datos.js.
 // Es un control interno: no reemplaza la contabilidad para el SII.
@@ -15,8 +12,7 @@
 import { leerContabilidad, guardarContabilidad, crearId, textoRespaldo } from './contabilidad-datos.js';
 import { leerMenu, guardarMenu } from './menu-datos.js';
 import { tarjetaSinDatos } from './sin-datos.js';
-import { leerBodega, agregarStock } from '../logica/stock.js';
-import { usandoCuenta } from '../firebase.js';
+import { leerBodega, agregarVarios } from '../logica/stock.js';
 import { leerEventos } from '../datos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { fechaComoTexto, textoHorario } from '../logica/eventos.js';
@@ -31,14 +27,17 @@ import {
   borradorDeCompra, compraDelBorrador, formularioCompra, nuevaVentaDelDia, borradorDeVenta, unidadesDelBorrador,
   totalDelBorrador, formularioVentas,
 } from './contabilidad-formularios.js';
-import { formatoPesos, escaparHtml } from './calendario-ayudantes.js';
+import { formatoPesos, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
+import { dibujarBarras } from './grafico.js';
+import { icono } from '../iconos.js';
 
 const IDS_EJEMPLO = new Set(eventosPasados.map(({ evento }) => evento.id));
 const NOMBRE_ORIGEN = {
-  cierre: 'del cierre (receta de lo vendido + mermas)',
-  ventas: 'receta de lo vendido, sin mermas, falta el cierre',
-  falta: 'falta información (no hay cierre ni ventas anotadas)',
+  cierre: 'Con mermas',
+  ventas: 'Sin mermas: falta el cierre',
+  falta: 'Falta el cierre o anotar las ventas',
 };
+const MESES_EN_GRAFICO = 6;
 
 // ---------- Estado de la pantalla ----------
 
@@ -58,6 +57,7 @@ let errores = [];
 let faltantes = [];         // compras: lo que la bodega no alcanza a devolver
 let confirmar = null;
 let mensaje = '';
+const abiertos = new Set();  // listas del balance que están abiertas: 'ventas', 'compras', 'gastos'
 
 export async function mostrar(elemento) {
   contenedor = elemento;
@@ -67,6 +67,11 @@ export async function mostrar(elemento) {
   raiz.addEventListener('click', alHacerClic);
   raiz.addEventListener('input', alEscribir);
   raiz.addEventListener('change', alCambiar);
+  // Se recuerda qué listas quedaron abiertas, para que no se cierren al redibujar.
+  raiz.addEventListener('toggle', ({ target: lista }) => {
+    if (!lista.dataset.lista || !lista.isConnected) return;
+    if (lista.open) abiertos.add(lista.dataset.lista); else abiertos.delete(lista.dataset.lista);
+  }, true);
   contenedor.appendChild(raiz);
   vista = 'mes';
   mensaje = '';
@@ -156,15 +161,21 @@ function formatoCosto(costo) {
 
 function textoGanancia(ganancia) {
   if (ganancia === null) return '<span class="cont-falta">Falta información</span>';
-  return `<strong class="${ganancia < 0 ? 'cont-negativo' : ''}">${formatoPesos(ganancia)}</strong>`;
+  return `<span class="${ganancia < 0 ? 'mal' : 'bien'}">${formatoPesos(ganancia)}</span>`;
 }
 
 function etiqueta(texto, clase = '') {
-  return `<span class="cont-etiqueta ${clase}">${escaparHtml(texto)}</span>`;
+  return `<span class="etiqueta ${clase}">${escaparHtml(texto)}</span>`;
+}
+
+// "Feria en Plaza Ñuñoa" con la fecha a la izquierda.
+function cuadroFecha(fecha) {
+  const { dia, mes: nombre } = partesDeFecha(fecha);
+  return `<span class="fecha-dia pasada">${nombre}<strong>${dia}</strong></span>`;
 }
 
 function cajaMensaje() {
-  return mensaje ? `<p class="cont-mensaje" role="status">${escaparHtml(mensaje)}</p>` : '';
+  return mensaje ? `<p class="mensaje" role="status">${escaparHtml(mensaje)}</p>` : '';
 }
 
 async function guardarDatos() {
@@ -173,167 +184,140 @@ async function guardarDatos() {
 
 // ---------- Vista: mes ----------
 
+const balanceDe = (textoMes) => balanceDelMes({
+  mes: textoMes, items, ventas: datos.ventas, compras: datos.compras, gastos: datos.gastos, idsOcultos: idsOcultos(),
+});
+
 function vistaMes() {
-  const balance = balanceDelMes({ mes, items, ventas: datos.ventas, compras: datos.compras, gastos: datos.gastos, idsOcultos: idsOcultos() });
   return `
     ${cajaMensaje()}
-    <section class="tarjeta">
-      <div class="cont-mes">
-        <button type="button" class="cont-flecha" data-accion="mes-anterior" aria-label="Mes anterior">◀</button>
-        <h2>${escaparHtml(nombreMes(mes))}</h2>
-        <button type="button" class="cont-flecha" data-accion="mes-siguiente" aria-label="Mes siguiente">▶</button>
-      </div>
-      <label class="cont-interruptor">
-        <input type="checkbox" data-ejemplo ${datos.mostrarEjemplo ? 'checked' : ''}>
-        <span>Mostrar datos de ejemplo <span class="texto-suave">(15 eventos simulados, oct. a dic. 2026)</span></span>
-      </label>
-    </section>
-
-    <div class="cont-resumen">
-      <section class="tarjeta">
-        <h2>Balance del mes</h2>
-        <dl class="cont-cuenta">
-          <dt>Ventas</dt><dd>${formatoPesos(balance.ventas)}</dd>
-          <dt>− Compras de insumos
-            <span class="cont-detalle">Tuyas ${formatoPesos(balance.comprasPropias)} · Calendario ${formatoPesos(balance.comprasCalendario)}</span></dt>
-          <dd>${formatoPesos(balance.compras)}</dd>
-          <dt>− Otros gastos</dt><dd>${formatoPesos(balance.gastos)}</dd>
-          <dt class="cont-total-fila">= Balance</dt><dd class="cont-total-fila">${textoGanancia(balance.balance)}</dd>
-        </dl>
-        <p class="texto-suave cont-nota">Las compras se descuentan completas en el mes en que se pagan.</p>
-      </section>
-      ${tarjetaBodega()}
+    <div class="cont-partes">
+      <div>${tarjetaBalance()}</div>
+      <div>${tarjetaPorMes()}${tarjetaBodega()}</div>
     </div>
-
-    <div class="cont-botones cont-acciones">
-      <button type="button" class="boton" data-accion="nuevo-gasto">+ Gasto</button>
-      <button type="button" class="boton" data-accion="nueva-compra">+ Compra de insumos</button>
-    </div>
-
     ${tarjetaEventosDelMes()}
-    ${tarjetaVentasDelMes()}
-    ${tarjetaComprasDelMes()}
-    ${tarjetaGastosDelMes()}
+    ${tarjetaDatos()}`;
+}
 
+function tarjetaBalance() {
+  const balance = balanceDe(mes);
+  return `
     <section class="tarjeta">
-      <h2>Descargas</h2>
-      <p class="texto-suave">${textoDondeSeGuarda()}
-        El Excel es una copia del mes elegido para mirar o mandar.</p>
-      <div class="cont-botones">
-        <button type="button" class="boton boton-secundario" data-accion="descargar-respaldo">Descargar respaldo</button>
-        <button type="button" class="boton boton-secundario" data-accion="descargar-excel">Descargar Excel</button>
+      <div class="cabecera cont-mes">
+        <button type="button" class="boton-redondo" data-accion="mes-anterior" aria-label="Mes anterior">${icono('vuelve')}</button>
+        <h2>${escaparHtml(nombreMes(mes))}</h2>
+        <button type="button" class="boton-redondo" data-accion="mes-siguiente" aria-label="Mes siguiente">${icono('sigue')}</button>
       </div>
-      <p class="texto-suave cont-nota">Control interno: no reemplaza la contabilidad para el SII.</p>
+      <p class="cont-grande"><small>Balance</small>${textoGanancia(balance.balance)}</p>
+      ${listaDelBalance('ventas', 'Ventas', balance.ventas, filasVentas())}
+      ${listaDelBalance('compras', 'Compras de insumos', -balance.compras, filasCompras())}
+      ${listaDelBalance('gastos', 'Otros gastos', -balance.gastos, gastosDelMes(datos.gastos, mes, idsOcultos()).map(filaGasto))}
+      <div class="botones">
+        <button type="button" class="boton boton-secundario" data-accion="nuevo-gasto">${icono('mas')}Gasto</button>
+        <button type="button" class="boton boton-secundario" data-accion="nueva-compra">${icono('mas')}Compra</button>
+      </div>
     </section>`;
 }
 
-// Con sesión iniciada los datos van a la cuenta del dueño; sin sesión, solo a este navegador.
-function textoDondeSeGuarda() {
-  return usandoCuenta()
-    ? 'Tus datos de contabilidad se guardan en tu cuenta. Igual puedes descargar un respaldo de vez en cuando.'
-    : 'Tus datos de contabilidad viven solo en este navegador: descarga un respaldo de vez en cuando.';
+// Una línea del balance. Al tocarla se ve de dónde sale.
+function listaDelBalance(id, titulo, monto, filas) {
+  return `
+    <details class="cont-lista" data-lista="${id}" ${abiertos.has(id) ? 'open' : ''}>
+      <summary class="fila"><span class="fila-texto">${titulo}</span><span class="fila-monto">${formatoPesos(monto)}</span>${icono('sigue')}</summary>
+      ${filas.length === 0 ? '<p class="texto-suave">Nada este mes.</p>' : `<ul class="lista">${filas.join('')}</ul>`}
+    </details>`;
+}
+
+// Lo vendido y el balance de los últimos meses. Con un solo mes no hay qué comparar.
+function tarjetaPorMes() {
+  const barras = Array.from({ length: MESES_EN_GRAFICO }, (_, i) => moverMes(mes, i + 1 - MESES_EN_GRAFICO))
+    .map((textoMes) => ({ textoMes, ...balanceDe(textoMes) }))
+    .filter(({ ventas }) => ventas > 0)
+    .map(({ textoMes, ventas, balance }) => ({
+      nombre: partesDeFecha(`${textoMes}-15`).mes, vendido: ventas, ganado: balance ?? 0,
+      detalle: `${nombreMes(textoMes)}: ventas ${formatoPesos(ventas)}, balance ${formatoPesos(balance ?? 0)}`,
+    }));
+  if (barras.length < 2) return '';
+  return `<section class="tarjeta"><h2>Por mes</h2>${dibujarBarras(['Ventas', 'Balance'], barras)}</section>`;
 }
 
 function tarjetaBodega() {
   const pendientes = cargasSinCierre(items);
   return `
-    <section class="tarjeta cont-bodega">
-      <h2>Valor de la bodega hoy</h2>
+    <section class="tarjeta">
+      <div class="cabecera"><h2>Tienes en bodega</h2>
+        <a class="boton-texto" href="#inventario" data-inventario="bodega">Ver bodega</a></div>
       <p class="cont-grande">${formatoPesos(valorDeBodega(bodega, menu.insumos))}</p>
-      <p class="texto-suave">Lo que compraste y no usaste sigue en la bodega. Por eso el balance del mes puede ser
-        menor que la suma de las ganancias de los eventos.</p>
       ${pendientes.length > 0 ? `
-        <div class="cont-alerta">
-          <p><strong>Carga confirmada y sin cierre:</strong></p>
+        <div class="mensaje ojo cont-pendientes">
+          <strong>Eventos cargados y sin cerrar</strong>
           <ul>${pendientes.map(({ evento }) => `<li>${escaparHtml(`${fechaCorta(evento.fecha)} · ${nombreEvento(evento)}`)}</li>`).join('')}</ul>
-          <p>Lo que sobró no vuelve solo a la bodega: cuéntalo y corrige la bodega en Inventario.</p>
+          Si sobró algo, súmalo a la bodega.
         </div>` : ''}
+    </section>`;
+}
+
+// Mostrar u ocultar el ejemplo y las descargas.
+function tarjetaDatos() {
+  return `
+    <section class="tarjeta cont-datos">
+      <label class="cont-interruptor">
+        <input type="checkbox" data-ejemplo ${datos.mostrarEjemplo ? 'checked' : ''}><span>Mostrar eventos de ejemplo</span>
+      </label>
+      <button type="button" class="boton-texto" data-accion="descargar-excel">${icono('descargar')}Excel del mes</button>
+      <button type="button" class="boton-texto" data-accion="descargar-respaldo">${icono('descargar')}Respaldo</button>
     </section>`;
 }
 
 function tarjetaEventosDelMes() {
   const lista = eventosDelMes(items, mes, datos.ventas, gastosVisibles());
+  const filas = lista.map((e) => `
+    <li><button type="button" class="fila" data-accion="ver-evento" data-id="${escaparHtml(e.item.id)}">
+      ${cuadroFecha(e.item.evento.fecha)}
+      <span class="fila-texto"><strong>${escaparHtml(nombreEvento(e.item.evento))}</strong>
+        <span class="cont-etiquetas">
+          ${estadoDe(e.item, datos.estados) === 'cerrado' ? '' : etiqueta('Abierto', 'bien')}
+          ${e.item.ejemplo ? etiqueta('Ejemplo') : ''}
+          ${e.insumos.origen === 'ventas' ? etiqueta('Sin mermas') : ''}
+          ${e.variosMeses ? etiqueta('Más de un mes', 'ojo') : ''}</span></span>
+      <span class="fila-monto">${formatoPesos(e.ventas)}<small>${textoGanancia(e.ganancia)}</small></span>
+    </button></li>`);
   return `
     <section class="tarjeta">
       <h2>Eventos del mes</h2>
-      ${lista.length === 0 ? '<p class="texto-suave">No hay eventos este mes.</p>' : `
-        <ul class="cont-lista">
-          ${lista.map((e) => `
-            <li>
-              <button type="button" class="cont-fila-boton" data-accion="ver-evento" data-id="${escaparHtml(e.item.id)}">
-                <span class="cont-nombre">${escaparHtml(nombreEvento(e.item.evento))}</span>
-                <span>${textoGanancia(e.ganancia)}</span>
-                <span class="cont-detalle">${escaparHtml(fechaCorta(e.item.evento.fecha))} · ventas ${formatoPesos(e.ventas)}
-                  ${estadoDe(e.item, datos.estados) === 'cerrado' ? etiqueta('Cerrado') : etiqueta('Abierto', 'cont-abierto')}
-                  ${e.item.ejemplo ? etiqueta('Ejemplo') : ''}
-                  ${e.insumos.origen === 'ventas' ? etiqueta('sin mermas') : ''}
-                  ${e.variosMeses ? etiqueta('abarca más de un mes', 'cont-aviso') : ''}</span>
-              </button>
-            </li>`).join('')}
-        </ul>
-        <p class="texto-suave cont-nota">La ganancia es la del evento completo, aunque abarque más de un mes.</p>`}
+      ${lista.length === 0 ? '<p class="texto-suave">No hay eventos este mes.</p>' : `<ul class="lista cont-eventos">${filas.join('')}</ul>`}
     </section>`;
 }
 
-function tarjetaVentasDelMes() {
-  const filas = ventasDelMes(items, mes, datos.ventas);
-  if (filas.length === 0) return '';
-  return `
-    <section class="tarjeta">
-      <h2>Ventas del mes</h2>
-      <ul class="cont-lista cont-lista-simple">
-        ${filas.map((f) => `
-          <li><span>${escaparHtml(fechaCorta(f.fecha))} · ${escaparHtml(nombreEvento(f.item.evento))}
-            ${f.venta ? '' : etiqueta('del cierre')}</span><strong>${formatoPesos(f.monto)}</strong></li>`).join('')}
-      </ul>
-    </section>`;
+function filasVentas() {
+  return ventasDelMes(items, mes, datos.ventas).map((f) => `
+    <li class="fila"><span class="fila-texto">${escaparHtml(nombreEvento(f.item.evento))}<small>${escaparHtml(fechaCorta(f.fecha))}</small></span>
+      <span class="fila-monto">${formatoPesos(f.monto)}</span></li>`);
 }
 
-function tarjetaComprasDelMes() {
+// Una fila que se puede tocar para corregirla, o fija.
+function filaEditable(cuerpo, accion, id) {
+  return accion
+    ? `<li><button type="button" class="fila" data-accion="${accion}" data-id="${escaparHtml(id)}">${cuerpo}</button></li>`
+    : `<li class="fila">${cuerpo}</li>`;
+}
+
+// Las compras anotadas aquí se pueden corregir; las de un evento se cambian en Eventos.
+function filasCompras() {
   const propias = datos.compras.filter((c) => mesDe(c.fecha) === mes).map((c) => ({ ...c, propia: true, monto: c.pagado }));
-  const delCalendario = comprasDelCalendario(items, mes);
-  const todas = [...propias, ...delCalendario].sort((a, b) => a.fecha.localeCompare(b.fecha));
-  return `
-    <section class="tarjeta">
-      <h2>Compras de insumos</h2>
-      ${todas.length === 0 ? '<p class="texto-suave">No hay compras este mes.</p>' : `
-        <ul class="cont-lista">
-          ${todas.map((c) => {
-            const cuerpo = `
-              <span class="cont-nombre">${escaparHtml(nombreInsumo(c.insumoId))}</span>
-              <span><strong>${formatoPesos(c.monto)}</strong></span>
-              <span class="cont-detalle">${escaparHtml(fechaCorta(c.fecha))} · ${formatoCantidad(c.cantidad, c.insumoId)}
-                ${c.propia ? '' : etiqueta('desde el Calendario (se editan allá)')}
-                ${c.sinPrecio ? etiqueta('sin precio: costo estimado', 'cont-aviso') : ''}</span>`;
-            return c.propia
-              ? `<li><button type="button" class="cont-fila-boton" data-accion="editar-compra" data-id="${escaparHtml(c.id)}">${cuerpo}</button></li>`
-              : `<li><div class="cont-fila-boton cont-fila-fija">${cuerpo}</div></li>`;
-          }).join('')}
-        </ul>`}
-    </section>`;
+  return [...propias, ...comprasDelCalendario(items, mes)].sort((a, b) => a.fecha.localeCompare(b.fecha)).map((c) => filaEditable(`
+    <span class="fila-texto">${escaparHtml(nombreInsumo(c.insumoId))}
+      <small>${escaparHtml(fechaCorta(c.fecha))} · ${formatoCantidad(c.cantidad, c.insumoId)}${c.propia ? '' : ' · de un evento'}${c.sinPrecio ? ' · costo estimado' : ''}</small></span>
+    <span class="fila-monto">${formatoPesos(c.monto)}</span>`, c.propia && 'editar-compra', c.id));
 }
 
 function filaGasto(gasto) {
   const item = gasto.eventoId ? buscarItem(gasto.eventoId) : null;
   const editable = !item || sePuedeAnotar(item, datos.estados);
-  const cuerpo = `
-    <span class="cont-nombre">${escaparHtml(gasto.categoria)}${gasto.descripcion ? ` · ${escaparHtml(gasto.descripcion)}` : ''}</span>
-    <span><strong>${formatoPesos(gasto.monto)}</strong></span>
-    <span class="cont-detalle">${escaparHtml(fechaCorta(gasto.fecha))} · ${item ? escaparHtml(nombreEvento(item.evento)) : 'General'}
-      ${gasto.pagadoPor ? ` · pagó ${escaparHtml(gasto.pagadoPor)}` : ''}
-      ${editable ? '' : etiqueta('evento cerrado')}</span>`;
-  return editable
-    ? `<li><button type="button" class="cont-fila-boton" data-accion="editar-gasto" data-id="${escaparHtml(gasto.id)}">${cuerpo}</button></li>`
-    : `<li><div class="cont-fila-boton cont-fila-fija">${cuerpo}</div></li>`;
-}
-
-function tarjetaGastosDelMes() {
-  const lista = gastosDelMes(datos.gastos, mes, idsOcultos());
-  return `
-    <section class="tarjeta">
-      <h2>Otros gastos</h2>
-      ${lista.length === 0 ? '<p class="texto-suave">No hay gastos este mes.</p>' : `<ul class="cont-lista">${lista.map(filaGasto).join('')}</ul>`}
-    </section>`;
+  return filaEditable(`
+    <span class="fila-texto">${escaparHtml(gasto.categoria)}${gasto.descripcion ? ` · ${escaparHtml(gasto.descripcion)}` : ''}
+      <small>${escaparHtml(fechaCorta(gasto.fecha))} · ${item ? escaparHtml(nombreEvento(item.evento)) : 'General'}${gasto.pagadoPor ? ` · pagó ${escaparHtml(gasto.pagadoPor)}` : ''}</small></span>
+    <span class="fila-monto">${formatoPesos(gasto.monto)}</span>`, editable && 'editar-gasto', gasto.id);
 }
 
 // ---------- Vista: evento ----------
@@ -343,72 +327,61 @@ function vistaEvento() {
   const { evento } = item;
   const resultado = gananciaDelEvento(item, datos.ventas, gastosVisibles());
   const abierto = sePuedeAnotar(item, datos.estados);
+  const linea = (nombre, monto, nota = '') => `
+    <li class="fila"><span class="fila-texto">${nombre}${nota ? `<small>${nota}</small>` : ''}</span><span class="fila-monto">${monto}</span></li>`;
+  const { monto, origen } = resultado.insumos;
   return `
+    <button type="button" class="boton-texto" data-accion="volver-mes">${icono('vuelve')}${escaparHtml(nombreMes(mes))}</button>
     ${cajaMensaje()}
-    <button type="button" class="boton boton-secundario cont-volver" data-accion="volver-mes">← Volver al mes</button>
-    <section class="tarjeta">
-      <h2>${escaparHtml(nombreEvento(evento))}</h2>
-      <p class="texto-suave">${escaparHtml(fechaCorta(evento.fecha))} · ${escaparHtml(textoHorario(evento))}
-        ${item.ejemplo ? etiqueta('Ejemplo') : ''}</p>
-      <p>Estado: ${abierto ? etiqueta('Abierto', 'cont-abierto') : etiqueta('Cerrado')}</p>
-      <p class="texto-suave">${abierto
-        ? 'Mientras está abierto puedes seguir anotando ventas y gastos, también en días nuevos.'
-        : 'Cerrado: no se anotan ni cambian sus ventas y gastos. Puedes reabrirlo.'}</p>
-      <button type="button" class="boton ${abierto ? '' : 'boton-secundario'} cont-ancho" data-accion="cambiar-estado">
-        ${abierto ? 'Cerrar evento' : 'Reabrir evento'}</button>
-    </section>
+    <div class="cont-partes">
+      <section class="tarjeta">
+        <h2>${escaparHtml(nombreEvento(evento))}</h2>
+        <p class="texto-suave">${escaparHtml(fechaCorta(evento.fecha))}, ${escaparHtml(textoHorario(evento))}</p>
+        <p class="cont-etiquetas">${abierto ? etiqueta('Abierto', 'bien') : etiqueta('Cerrado')}${item.ejemplo ? etiqueta('Ejemplo') : ''}</p>
+        <p class="cont-grande"><small>Ganancia</small>${textoGanancia(resultado.ganancia)}</p>
+        <ul class="lista">
+          ${linea('Ventas', formatoPesos(resultado.ventas))}
+          ${linea('Insumos usados', monto === null ? '–' : formatoPesos(-monto), NOMBRE_ORIGEN[origen])}
+          ${linea('Otros gastos', formatoPesos(-resultado.gastos))}
+        </ul>
+        <button type="button" class="boton boton-secundario ancho" data-accion="cambiar-estado">
+          ${abierto ? 'Cerrar para no anotar más' : 'Reabrir para anotar'}</button>
+      </section>
+      <div>
+        ${tarjetaVentasDelEvento(item)}
+        ${tarjetaGastosDelEvento(item, abierto)}
+      </div>
+    </div>`;
+}
 
+function tarjetaConLista({ titulo, filas, vacio, accion }) {
+  return `
     <section class="tarjeta">
-      <h2>Ganancia del evento</h2>
-      <dl class="cont-cuenta">
-        <dt>Ventas</dt><dd>${formatoPesos(resultado.ventas)}</dd>
-        <dt>− Insumos usados <span class="cont-detalle">${escaparHtml(NOMBRE_ORIGEN[resultado.insumos.origen])}</span></dt>
-        <dd>${resultado.insumos.monto === null ? '<span class="cont-falta">—</span>' : formatoPesos(resultado.insumos.monto)}</dd>
-        <dt>− Otros gastos del evento</dt><dd>${formatoPesos(resultado.gastos)}</dd>
-        <dt class="cont-total-fila">= Ganancia</dt><dd class="cont-total-fila">${textoGanancia(resultado.ganancia)}</dd>
-      </dl>
-    </section>
-
-    ${tarjetaVentasDelEvento(item, abierto)}
-
-    <section class="tarjeta">
-      <h2>Otros gastos del evento</h2>
-      ${(() => {
-        const lista = gastosDelEvento(item, datos.gastos);
-        return lista.length === 0 ? '<p class="texto-suave">Sin gastos anotados.</p>' : `<ul class="cont-lista">${lista.map(filaGasto).join('')}</ul>`;
-      })()}
-      ${abierto ? '<button type="button" class="boton cont-ancho" data-accion="nuevo-gasto-evento">+ Gasto del evento</button>' : ''}
+      <div class="cabecera"><h2>${titulo}</h2>
+        ${accion ? `<button type="button" class="boton-texto" data-accion="${accion}">Agregar</button>` : ''}</div>
+      ${filas.length === 0 ? `<p class="texto-suave">${vacio}</p>` : `<ul class="lista">${filas.join('')}</ul>`}
     </section>`;
 }
 
-function tarjetaVentasDelEvento(item, abierto) {
-  const dias = ventasPorDia(item, datos.ventas);
+function tarjetaGastosDelEvento(item, abierto) {
+  return tarjetaConLista({
+    titulo: 'Otros gastos', filas: gastosDelEvento(item, datos.gastos).map(filaGasto),
+    vacio: 'Sin gastos anotados.', accion: abierto && 'nuevo-gasto-evento',
+  });
+}
+
+// Con cierre, las ventas salen de la Caja. Sin cierre se anotan a mano, por día.
+function tarjetaVentasDelEvento(item) {
   const anotar = sePuedenAnotarVentas(item, datos.estados);
-  let cuerpo;
   if (item.cierre) {
-    cuerpo = `<p>Ventas del cierre: <strong>${formatoPesos(item.cierre.totalVendido)}</strong></p>
-      <p class="texto-suave">Este evento tiene cierre: sus ventas salen de ahí y no se anotan a mano.</p>`;
-  } else if (dias.length === 0) {
-    cuerpo = '<p class="texto-suave">Todavía no hay ventas anotadas. Mientras Caja no las guarde, anótalas aquí por día.</p>';
-  } else {
-    cuerpo = `<ul class="cont-lista">${dias.map(({ fecha, monto, venta }) => {
-      const unidades = venta.items.reduce((suma, it) => suma + it.unidades, 0);
-      const texto = `
-        <span class="cont-nombre">${escaparHtml(fechaCorta(fecha))}</span>
-        <span><strong>${formatoPesos(monto)}</strong></span>
-        <span class="cont-detalle">${unidades} unidades</span>`;
-      return anotar
-        ? `<li><button type="button" class="cont-fila-boton" data-accion="editar-ventas" data-id="${escaparHtml(venta.id)}">${texto}</button></li>`
-        : `<li><div class="cont-fila-boton cont-fila-fija">${texto}</div></li>`;
-    }).join('')}</ul>`;
+    return tarjetaConLista({
+      titulo: 'Ventas', filas: [`<li class="fila"><span class="fila-texto">Cierre de Caja</span><span class="fila-monto">${formatoPesos(item.cierre.totalVendido)}</span></li>`],
+    });
   }
-  return `
-    <section class="tarjeta">
-      <h2>Ventas por día</h2>
-      ${cuerpo}
-      ${anotar ? '<button type="button" class="boton cont-ancho" data-accion="nuevas-ventas">+ Ventas de un día</button>' : ''}
-      ${!abierto && !item.cierre ? '<p class="texto-suave cont-nota">Reabre el evento para anotar o corregir ventas.</p>' : ''}
-    </section>`;
+  const filas = ventasPorDia(item, datos.ventas).map(({ fecha, monto, venta }) => filaEditable(`
+    <span class="fila-texto">${escaparHtml(fechaCorta(fecha))}<small>${venta.items.reduce((suma, it) => suma + it.unidades, 0)} unidades</small></span>
+    <span class="fila-monto">${formatoPesos(monto)}</span>`, anotar && 'editar-ventas', venta.id));
+  return tarjetaConLista({ titulo: 'Ventas por día', filas, vacio: 'Sin ventas anotadas.', accion: anotar && 'nuevas-ventas' });
 }
 
 async function cambiarEstado() {
@@ -417,8 +390,8 @@ async function cambiarEstado() {
   datos.estados[item.id] = cerrar ? 'cerrado' : 'abierto';
   await guardarDatos();
   mensaje = cerrar
-    ? `✓ Evento cerrado. Recuerda contar lo que sobró y corregir la bodega en Inventario${item.evento.cargaConfirmadaEn ? ' (la carga ya se descontó de la bodega)' : ''}.`
-    : '✓ Evento reabierto: ya puedes anotar ventas y gastos.';
+    ? 'Evento cerrado. Si sobró algo, súmalo a la bodega en Inventario.'
+    : 'Evento reabierto: ya puedes anotar ventas y gastos.';
   irA('evento');
 }
 
@@ -448,14 +421,14 @@ async function guardarGasto() {
   if (gasto.id) datos.gastos = datos.gastos.map((g) => (g.id === gasto.id ? gasto : g));
   else datos.gastos.push({ ...gasto, id: crearId('gasto') });
   await guardarDatos();
-  mensaje = `✓ Gasto ${borrador.id ? 'corregido' : 'anotado'}: ${gasto.categoria} ${formatoPesos(gasto.monto)}`;
+  mensaje = `Gasto ${borrador.id ? 'corregido' : 'anotado'}: ${gasto.categoria} ${formatoPesos(gasto.monto)}`;
   volver();
 }
 
 async function borrarGasto() {
   datos.gastos = datos.gastos.filter((g) => g.id !== borrador.id);
   await guardarDatos();
-  mensaje = '✓ Gasto borrado';
+  mensaje = 'Gasto borrado';
   volver();
 }
 
@@ -470,7 +443,7 @@ function revisarBodega(movimientos) {
 }
 
 async function aplicarMovimientos(movimientos) {
-  for (const { insumoId, cantidad } of movimientos) bodega = await agregarStock(insumoId, cantidad);
+  if (movimientos.length > 0) bodega = await agregarVarios(movimientos);
 }
 
 async function guardarCompra() {
@@ -486,7 +459,7 @@ async function guardarCompra() {
   if (anterior) {
     // SIMPLIFICACIÓN: al corregir una compra el costo del insumo no se recalcula hacia atrás.
     datos.compras = datos.compras.map((c) => (c.id === compra.id ? compra : c));
-    mensaje = `✓ Compra corregida: ${nombreInsumo(compra.insumoId)}`;
+    mensaje = `Compra corregida: ${nombreInsumo(compra.insumoId)}`;
   } else {
     // Costo promedio entre lo que había en bodega (antes de sumar) y lo comprado.
     menu = await leerMenu();
@@ -495,7 +468,7 @@ async function guardarCompra() {
     insumo.costo = costoPromedio(bodega[compra.insumoId], costoAntes, compra.cantidad, compra.pagado);
     await guardarMenu(menu);
     datos.compras.push({ ...compra, id: crearId('compra') });
-    mensaje = `✓ Compra anotada. Costo de ${insumo.nombre}: ${formatoCosto(costoAntes)} → ${formatoCosto(insumo.costo)} por ${insumo.unidad}`;
+    mensaje = `Compra anotada. Costo de ${insumo.nombre}: ${formatoCosto(costoAntes)} → ${formatoCosto(insumo.costo)} por ${insumo.unidad}`;
   }
   await guardarDatos();
   await aplicarMovimientos(movimientos);
@@ -511,7 +484,7 @@ async function borrarCompra() {
   datos.compras = datos.compras.filter((c) => c.id !== borrador.id);
   await guardarDatos();
   await aplicarMovimientos(movimientos);
-  mensaje = '✓ Compra borrada y descontada de la bodega';
+  mensaje = 'Compra borrada y descontada de la bodega';
   volver();
 }
 
@@ -530,19 +503,19 @@ async function guardarVentas() {
   if (borrador.id) datos.ventas = datos.ventas.map((v) => (v.id === venta.id ? venta : v));
   else datos.ventas.push(venta);
   await guardarDatos();
-  mensaje = `✓ Ventas del ${fechaCorta(venta.fecha)} guardadas`;
+  mensaje = `Ventas del ${fechaCorta(venta.fecha)} guardadas`;
   volver();
 }
 
 async function borrarVentas() {
   datos.ventas = datos.ventas.filter((v) => v.id !== borrador.id);
   await guardarDatos();
-  mensaje = '✓ Ventas del día borradas';
+  mensaje = 'Ventas del día borradas';
   volver();
 }
 
 function mostrarErrores() {
-  raiz.querySelector('.cont-con-errores')?.scrollIntoView({ block: 'center' });
+  raiz.querySelector('.cont-errores')?.scrollIntoView({ block: 'center' });
 }
 
 // ---------- Descargas ----------
@@ -559,7 +532,7 @@ function descargar(nombreArchivo, texto, tipo) {
 
 function descargarRespaldo() {
   descargar(`respaldo-contabilidad-${fechaComoTexto()}.json`, textoRespaldo(datos), 'application/json');
-  mensaje = '✓ Respaldo descargado. Guárdalo en un lugar seguro (no en el repositorio).';
+  mensaje = 'Respaldo descargado. Guárdalo en un lugar seguro.';
   dibujar();
 }
 
@@ -569,7 +542,7 @@ function descargarExcel() {
     insumos: menu.insumos, productos: menu.productos, valorBodega: valorDeBodega(bodega, menu.insumos),
   });
   descargar(`contabilidad-${mes}.csv`, textoCsv(filas), 'text/csv;charset=utf-8');
-  mensaje = `✓ Excel de ${nombreMes(mes)} descargado.`;
+  mensaje = `Excel de ${nombreMes(mes)} descargado.`;
   dibujar();
 }
 
@@ -611,7 +584,7 @@ async function alHacerClic(evento) {
     leerCampos(raiz, borrador);
     confirmar = 'borrar';
     dibujar();
-    raiz.querySelector('.cont-confirmar button')?.focus();
+    raiz.querySelector('.confirmar button')?.focus();
   }
   else if (accion === 'cancelar-confirmacion') { confirmar = null; dibujar(); }
   else if (accion === 'confirmar-borrar') await ACCIONES_BORRAR[vista]();
@@ -644,109 +617,44 @@ async function alCambiar(evento) {
   }
 }
 
-// ---------- Estilos (solo de la contabilidad, para no tocar css/estilos.css, que es compartido) ----------
-// Se usa minmax(0, 1fr) y min-width: 0 para que nada se salga en celulares de 320 px.
-
+// Estilos solo de Contabilidad. Lo que se repite en otros apartados está en css/estilos.css.
 const ESTILOS = `
-  .cont {
-    --cont-rojo: #b42318;
-    --cont-rojo-fondo: #fff5f5;
-    --cont-rojo-borde: #f1aeb5;
-    --cont-verde: #1e5631;
-    --cont-verde-fondo: #e6f4ea;
-    --cont-amarillo-fondo: #fff8e1;
-    --cont-amarillo-borde: #f0d48a;
-  }
-  .cont-mensaje {
-    margin: 0 0 var(--espacio); padding: 10px 14px; border-radius: var(--radio); font-weight: 600;
-    background: var(--cont-verde-fondo); color: var(--cont-verde); overflow-wrap: anywhere;
-  }
-  .cont-botones { display: flex; flex-wrap: wrap; gap: 8px; }
-  .cont-botones .boton { flex: 1 1 140px; min-width: 0; }
-  .cont-acciones { margin-bottom: var(--espacio); }
-  .boton.cont-ancho, .boton.cont-volver { display: block; width: 100%; margin-top: 8px; }
-  .boton.cont-volver { margin: 0 0 var(--espacio); }
-  .cont-negativo { color: var(--cont-rojo); }
-  .cont-falta { color: var(--cont-rojo); font-weight: 600; }
-  .tarjeta .cont-nota { margin: 8px 0 0; font-size: 0.85rem; }
-  .tarjeta .cont-ayuda {
-    padding: 8px 10px; border-radius: 8px; background: var(--color-principal-suave); font-size: 0.9rem;
-  }
+  .cont-mes h2 { text-align: center; }
+  .tarjeta .cont-grande { margin: 0 0 8px; font-size: 2rem; font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; }
+  .cont-grande small { display: block; color: var(--color-texto-suave); font-size: 0.9rem; font-weight: 400; letter-spacing: 0; }
+  .cont-falta { color: var(--color-ojo); font-weight: 600; }
+  .cont-grande .cont-falta { font-size: 1.1rem; }
 
-  /* Mes y datos de ejemplo */
-  .cont-mes { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
-  .cont-mes h2 { margin: 0; text-align: center; }
-  .cont-flecha {
-    height: 44px; border: none; border-radius: 8px; background: var(--color-principal-suave);
-    color: var(--color-principal-oscuro); font: inherit; font-weight: 700; cursor: pointer;
-  }
-  .cont-interruptor { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; cursor: pointer; }
+  /* Líneas del balance: al tocarlas se ve su lista */
+  .cont-lista { border-top: 1px solid var(--color-borde); }
+  .cont-lista summary { min-height: 54px; list-style: none; cursor: pointer; }
+  .cont-lista summary::-webkit-details-marker { display: none; }
+  .cont-lista summary .fila-texto { font-weight: 550; }
+  .cont-lista summary > .icono { transition: transform 0.16s; }
+  .cont-lista[open] summary > .icono { transform: rotate(90deg); }
+  .cont-lista .lista { margin: 0 0 10px; padding: 0 12px; border-radius: 10px; background: var(--color-fondo); }
+  .cont-lista + .botones { padding-top: 12px; border-top: 1px solid var(--color-borde); }
+
+  .cont-etiquetas { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .cont-pendientes { margin: 0; font-weight: 500; }
+  .cont-pendientes ul { margin: 2px 0; padding-left: 1.25rem; }
+  .cont-datos { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+  .cont-interruptor { display: flex; flex: 1 1 240px; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   .cont-interruptor input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--color-principal); }
 
-  /* Balance y bodega: uno sobre otro en celular, lado a lado si hay ancho */
-  .cont-resumen { display: grid; grid-template-columns: minmax(0, 1fr); }
-  @media (min-width: 600px) {
-    .cont-resumen { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--espacio); }
-  }
-  .cont-cuenta { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 0; margin: 0; }
-  .cont-cuenta dt { min-width: 0; overflow-wrap: anywhere; }
-  .cont-cuenta dd { margin: 0; padding-left: 10px; text-align: right; white-space: nowrap; }
-  .cont-total-fila { padding-top: 6px; border-top: 2px solid var(--color-borde); font-weight: 700; font-size: 1.1rem; }
-  .cont-grande { margin: 0 0 6px; font-size: 1.5rem; font-weight: 700; }
-  .cont-alerta {
-    margin-top: 10px; padding: 10px 12px; border: 1px solid var(--cont-amarillo-borde); border-radius: var(--radio);
-    background: var(--cont-amarillo-fondo); font-size: 0.9rem; overflow-wrap: anywhere;
-  }
-  .cont-alerta p { margin: 0 0 4px; }
-  .cont-alerta ul { margin: 0 0 4px; padding-left: 1.25rem; }
-
-  /* Listas */
-  .tarjeta .cont-lista { list-style: none; margin: 0; padding: 0; }
-  .cont-lista > li + li { border-top: 1px solid var(--color-borde); }
-  .cont-fila-boton {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px;
-    width: 100%; padding: 10px 2px; border: none; background: none;
-    font: inherit; color: inherit; text-align: left; cursor: pointer;
-  }
-  .cont-fila-fija { cursor: default; }
-  button.cont-fila-boton:active { background: var(--color-principal-suave); }
-  .cont-fila-boton:focus-visible { outline: 3px solid var(--color-principal-oscuro); outline-offset: 2px; }
-  .cont-nombre { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
-  .cont-detalle { display: block; grid-column: 1 / -1; font-size: 0.85rem; font-weight: 400; color: var(--color-texto-suave); }
-  .cont-cuenta .cont-detalle { grid-column: auto; }
-  .cont-etiqueta {
-    display: inline-block; margin: 2px 2px 0 0; padding: 0 6px; border-radius: 6px; font-size: 0.75rem; font-weight: 700;
-    background: #eee; color: #444; white-space: nowrap;
-  }
-  .cont-etiqueta.cont-abierto { background: var(--cont-verde-fondo); color: var(--cont-verde); }
-  .cont-etiqueta.cont-aviso { background: var(--cont-amarillo-fondo); color: #7a5a00; }
-  .cont-lista-simple li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; }
-  .cont-lista-simple span { min-width: 0; overflow-wrap: anywhere; }
-  .cont-lista-simple strong { white-space: nowrap; }
-
   /* Formularios */
-  .cont-campo { display: block; margin-bottom: 12px; font-size: 0.9rem; font-weight: 600; }
-  .cont-campo input, .cont-campo select, .cont-fila-unidades input {
-    display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 4px; padding: 8px 10px;
-    border: 1px solid var(--color-borde); border-radius: 8px; background: #fff;
-    font: inherit; font-weight: 400; color: inherit;
+  .cont-formulario { max-width: 640px; margin-inline: auto; }
+  .cont-errores ul { margin: 4px 0 0; padding-left: 1.25rem; font-weight: 500; }
+  .cont-unidades {
+    flex: none; width: 84px; min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde); border-radius: 10px;
+    background: var(--color-tarjeta); color: inherit; font: inherit; font-size: 1rem; text-align: right;
   }
-  .cont-dos-campos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-  .cont-dos-campos .cont-campo { display: flex; flex-direction: column; justify-content: flex-end; }
-  .cont-fila-unidades {
-    display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 8px; align-items: center; padding: 8px 0;
-  }
-  .cont-fila-unidades input { margin: 0; text-align: right; }
-  .tarjeta .cont-total { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--color-principal-suave); }
+  .tarjeta .cont-total { display: flex; justify-content: space-between; margin: 0; padding-top: 12px; border-top: 1px solid var(--color-borde); font-weight: 600; }
+  .cont-total strong { font-size: 1.2rem; }
 
-  /* Errores y confirmaciones */
-  .cont-con-errores { border-color: var(--cont-rojo-borde); background: var(--cont-rojo-fondo); }
-  .cont-con-errores h2 { color: var(--cont-rojo); }
-  .tarjeta .cont-errores { margin: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
-  .cont-confirmar {
-    padding: 12px; border: 2px solid var(--cont-rojo-borde); border-radius: var(--radio); background: var(--cont-rojo-fondo);
+  @media (min-width: 1000px) {
+    .cont-partes { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0 var(--espacio); align-items: start; }
+    .cont-eventos { columns: 2; column-gap: 40px; }
+    .cont-eventos > li { break-inside: avoid; }
   }
-  .cont-confirmar p { font-weight: 600; overflow-wrap: anywhere; }
-  .boton.cont-peligro { background: var(--cont-rojo); }
-  .boton.cont-boton-borrar { width: 100%; background: var(--cont-rojo-fondo); color: var(--cont-rojo); }
 `;

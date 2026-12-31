@@ -285,17 +285,22 @@ function dibujarEtapas({ actual, pasos }) {
   return `<ol class="cal-etapas">${pasos.map(({ nombre, avance }, i) => {
     const dibujo = `<i>${icono(avance === 1 ? 'listo' : ETAPAS[nombre])}</i>${nombre}`;
     const clase = avance === 1 ? 'hecha' : i === lugar ? 'ahora' : '';
-    const destino = { Camión: '#inventario', Atender: '#caja' }[nombre];
-    return `<li class="${clase}">${destino ? `<a href="${destino}">${dibujo}</a>`
+    const destino = { Camión: `href="#inventario" ${abreCarga()}`, Atender: 'href="#caja"' }[nombre];
+    return `<li class="${clase}">${destino ? `<a ${destino}>${dibujo}</a>`
       : `<button type="button" data-accion="ir-a" data-id="${nombre.toLowerCase()}">${dibujo}</button>`}</li>`;
   }).join('')}</ol>`;
+}
+
+// Los enlaces a Inventario abren "Cargar camión" con este evento (los atiende app.js).
+function abreCarga() {
+  return `data-inventario="carga" data-id="${escaparHtml(eventoAbierto.id)}"`;
 }
 
 function botonSiguiente(actual) {
   const [texto, ruta] = {
     camion: ['Cargar el camión', 'inventario'], atender: ['Ir a Caja', 'caja'], 'en-curso': ['Seguir en Caja', 'caja'],
   }[actual] ?? [];
-  return texto ? `<a class="boton ancho cal-siguiente" href="#${ruta}">${texto}</a>` : '';
+  return texto ? `<a class="boton ancho cal-siguiente" href="#${ruta}" ${actual === 'camion' ? abreCarga() : ''}>${texto}</a>` : '';
 }
 
 function dibujarCabeza() {

@@ -11,6 +11,7 @@
 import { CATEGORIAS_GASTO, nombreEvento, preciosDelEvento } from '../logica/contabilidad.js';
 import { formatoPesos, escaparHtml, leerNumero, partesDeFecha } from './calendario-ayudantes.js';
 import { textoANumero, numeroATexto } from './numeros.js';
+import { icono } from '../iconos.js';
 
 // ---------- Ayudantes ----------
 
@@ -20,39 +21,38 @@ export function fechaCorta(fecha) {
   return `${semana} ${dia} ${mes}`;
 }
 
-function cajaErrores(errores) {
+function cajaErrores(errores, titulo = 'Falta corregir') {
   if (errores.length === 0) return '';
   return `
-    <section class="tarjeta cont-con-errores">
-      <h2>Falta corregir</h2>
-      <ul class="cont-errores">${errores.map((e) => `<li>${escaparHtml(e)}</li>`).join('')}</ul>
-    </section>`;
+    <div class="mensaje mal cont-errores" role="alert"><strong>${titulo}</strong>
+      <ul>${errores.map((e) => `<li>${escaparHtml(e)}</li>`).join('')}</ul></div>`;
 }
 
 function cajaConfirmar(texto, accionSi, textoSi) {
   return `
-    <div class="cont-confirmar" role="alertdialog" aria-label="Confirmar">
+    <div class="confirmar" role="alertdialog" aria-label="Confirmar">
       <p>${texto}</p>
-      <div class="cont-botones">
-        <button type="button" class="boton cont-peligro" data-accion="${accionSi}">${textoSi}</button>
+      <div class="botones">
+        <button type="button" class="boton peligro" data-accion="${accionSi}">${textoSi}</button>
         <button type="button" class="boton boton-secundario" data-accion="cancelar-confirmacion">No, volver</button>
       </div>
     </div>`;
 }
 
-// Botones de abajo: Guardar / Cancelar y, si ya existía, Borrar (con confirmación en la pantalla).
+// Abajo: Borrar (si ya existía, con confirmación en la pantalla) y Guardar / Cancelar.
 function botonesFinales({ existe, confirmar, queEs }) {
+  let borrar = '';
+  if (existe) {
+    borrar = confirmar === 'borrar'
+      ? cajaConfirmar(`¿Borrar ${queEs}? No se puede deshacer.`, 'confirmar-borrar', 'Sí, borrar')
+      : `<button type="button" class="boton-texto mal" data-accion="pedir-borrar">${icono('borrar')}Borrar ${queEs}</button>`;
+  }
   return `
-    <div class="cont-botones cont-acciones">
+    ${borrar}
+    <div class="acciones-fijas">
       <button type="button" class="boton" data-accion="guardar-formulario">Guardar</button>
       <button type="button" class="boton boton-secundario" data-accion="cancelar-formulario">Cancelar</button>
-    </div>
-    ${existe ? `
-      <section class="tarjeta">
-        ${confirmar === 'borrar'
-          ? cajaConfirmar(`¿Borrar ${queEs}? No se puede deshacer.`, 'confirmar-borrar', 'Sí, borrar')
-          : `<button type="button" class="boton cont-boton-borrar" data-accion="pedir-borrar">Borrar ${queEs}</button>`}
-      </section>` : ''}`;
+    </div>`;
 }
 
 // Copia en el borrador lo escrito en los campos [data-campo] y [data-unidades].
@@ -81,24 +81,24 @@ export function gastoDelBorrador(b) {
 // eventos: [{ item, abierto }] para elegir a qué evento pertenece.
 export function formularioGasto({ borrador: b, eventos, errores, confirmar }) {
   return `
+    <div class="cont-formulario">
     <section class="tarjeta">
       <h2>${b.id ? 'Corregir gasto' : 'Anotar gasto'}</h2>
-      <p class="texto-suave">Permiso, bencina, gas, sueldos… Las compras de insumos se anotan aparte.</p>
-      <div class="cont-dos-campos">
-        <label class="cont-campo">Monto ($)
+      <div class="dos-campos">
+        <label class="campo">Monto ($)
           <input type="text" inputmode="numeric" data-campo="monto" value="${escaparHtml(b.monto)}" autocomplete="off">
         </label>
-        <label class="cont-campo">Fecha
+        <label class="campo">Fecha
           <input type="date" data-campo="fecha" value="${escaparHtml(b.fecha)}">
         </label>
       </div>
-      <label class="cont-campo">Categoría
+      <label class="campo">Categoría
         <select data-campo="categoria">
           <option value="" ${b.categoria ? '' : 'selected'}>Elige…</option>
           ${CATEGORIAS_GASTO.map((c) => `<option value="${c}" ${c === b.categoria ? 'selected' : ''}>${c}</option>`).join('')}
         </select>
       </label>
-      <label class="cont-campo">Evento
+      <label class="campo">Evento
         <select data-campo="eventoId">
           <option value="" ${b.eventoId ? '' : 'selected'}>General (no es de un evento)</option>
           ${eventos.map(({ item, abierto }) => `
@@ -107,15 +107,16 @@ export function formularioGasto({ borrador: b, eventos, errores, confirmar }) {
             </option>`).join('')}
         </select>
       </label>
-      <label class="cont-campo">Descripción (opcional)
+      <label class="campo">Descripción (opcional)
         <input type="text" data-campo="descripcion" value="${escaparHtml(b.descripcion)}" maxlength="80" autocomplete="off">
       </label>
-      <label class="cont-campo">Quién pagó (opcional)
+      <label class="campo">Quién pagó (opcional)
         <input type="text" data-campo="pagadoPor" value="${escaparHtml(b.pagadoPor)}" maxlength="40" autocomplete="off">
       </label>
     </section>
     ${cajaErrores(errores)}
-    ${botonesFinales({ existe: Boolean(b.id), confirmar, queEs: 'este gasto' })}`;
+    ${botonesFinales({ existe: Boolean(b.id), confirmar, queEs: 'este gasto' })}
+    </div>`;
 }
 
 // ---------- Compra de insumos ----------
@@ -137,38 +138,32 @@ export function formularioCompra({ borrador: b, insumos, errores, confirmar, fal
   const ordenados = [...insumos].sort((x, y) => x.nombre.localeCompare(y.nombre, 'es'));
   const insumo = insumos.find((i) => i.id === b.insumoId);
   return `
+    <div class="cont-formulario">
     <section class="tarjeta">
       <h2>${b.id ? 'Corregir compra' : 'Anotar compra de insumos'}</h2>
-      <p class="cont-ayuda">Si compraste para un evento, márcalo en su lista de compras del Calendario.
-        Aquí anota solo lo que compraste por fuera.</p>
-      <label class="cont-campo">Insumo
+      ${b.id ? '' : '<p class="texto-suave">Lo que compraste para un evento se marca en Eventos.</p>'}
+      <label class="campo">Insumo
         <select data-campo="insumoId" data-redibujar>
           <option value="" ${b.insumoId ? '' : 'selected'}>Elige…</option>
           ${ordenados.map((i) => `<option value="${escaparHtml(i.id)}" ${i.id === b.insumoId ? 'selected' : ''}>${escaparHtml(i.nombre)} (${escaparHtml(i.unidad)})</option>`).join('')}
         </select>
       </label>
-      <div class="cont-dos-campos">
-        <label class="cont-campo"><span>Cantidad${insumo ? ` (${escaparHtml(insumo.unidad)})` : ''}</span>
+      <div class="dos-campos">
+        <label class="campo"><span>Cantidad${insumo ? ` (${escaparHtml(insumo.unidad)})` : ''}</span>
           <input type="text" inputmode="decimal" data-campo="cantidad" value="${escaparHtml(b.cantidad)}" autocomplete="off">
         </label>
-        <label class="cont-campo">Pagado ($)
+        <label class="campo">Pagado ($)
           <input type="text" inputmode="numeric" data-campo="pagado" value="${escaparHtml(b.pagado)}" autocomplete="off">
         </label>
       </div>
-      <label class="cont-campo">Fecha de pago
+      <label class="campo">Fecha de pago
         <input type="date" data-campo="fecha" value="${escaparHtml(b.fecha)}">
       </label>
-      <p class="texto-suave cont-nota">Al guardar, la cantidad entra a la bodega.${b.id ? ''
-        : ' El costo del insumo pasa a ser el promedio entre lo que había en bodega y lo comprado.'}</p>
     </section>
-    ${faltantes.length > 0 ? `
-      <section class="tarjeta cont-con-errores">
-        <h2>No alcanza la bodega</h2>
-        <ul class="cont-errores">${faltantes.map((f) => `<li>${escaparHtml(f)}</li>`).join('')}</ul>
-        <p class="texto-suave">Ya se usó o se cargó al camión. Si contaste más, corrige la bodega en Inventario.</p>
-      </section>` : ''}
+    ${cajaErrores(faltantes, 'No alcanza la bodega: ya se usó o se cargó al camión')}
     ${cajaErrores(errores)}
-    ${botonesFinales({ existe: Boolean(b.id), confirmar, queEs: 'esta compra' })}`;
+    ${botonesFinales({ existe: Boolean(b.id), confirmar, queEs: 'esta compra' })}
+    </div>`;
 }
 
 // ---------- Ventas de un día ----------
@@ -215,32 +210,32 @@ export function totalDelBorrador(borrador, item, productos) {
 export function formularioVentas({ borrador: b, item, productos, errores, confirmar }) {
   const ids = productosDelFormulario(b, item);
   return `
+    <div class="cont-formulario">
     <section class="tarjeta">
       <h2>${b.id ? 'Corregir ventas del día' : 'Anotar ventas de un día'}</h2>
-      <p class="texto-suave">${escaparHtml(nombreEvento(item.evento))}. Se cobra con el precio del evento.
-        Puedes anotar cualquier día desde el inicio del evento.</p>
-      <label class="cont-campo">Fecha
+      <p class="texto-suave">${escaparHtml(nombreEvento(item.evento))}</p>
+      <label class="campo">Fecha
         <input type="date" data-campo="fecha" value="${escaparHtml(b.fecha)}" min="${escaparHtml(item.evento.fecha)}">
       </label>
     </section>
     <section class="tarjeta">
       <h2>Unidades vendidas</h2>
-      ${ids.length === 0 ? '<p class="texto-suave">Este evento no tiene productos. Agrégalos en el Calendario.</p>' : ''}
-      <ul class="cont-lista">
+      ${ids.length === 0 ? '<p class="texto-suave">Este evento no tiene productos. Agrégalos en Eventos.</p>' : ''}
+      <ul class="lista">
         ${ids.map((id) => {
           const nombre = productos.find((p) => p.id === id)?.nombre ?? id;
           return `
-            <li class="cont-fila-unidades">
-              <span class="cont-nombre">${escaparHtml(nombre)}
-                <span class="cont-detalle">${formatoPesos(precioEnFormulario(b, item, id, productos))} c/u</span></span>
-              <input type="text" inputmode="numeric" data-unidades="${escaparHtml(id)}" value="${escaparHtml(b.unidades[id] ?? '')}"
+            <li class="fila">
+              <span class="fila-texto"><strong>${escaparHtml(nombre)}</strong>
+                <small>${formatoPesos(precioEnFormulario(b, item, id, productos))} c/u</small></span>
+              <input type="text" class="cont-unidades" inputmode="numeric" data-unidades="${escaparHtml(id)}" value="${escaparHtml(b.unidades[id] ?? '')}"
                 placeholder="0" aria-label="Unidades vendidas de ${escaparHtml(nombre)}" autocomplete="off">
             </li>`;
         }).join('')}
       </ul>
-      <p class="cont-total">Total del día: <strong data-total-venta>${formatoPesos(totalDelBorrador(b, item, productos))}</strong></p>
-      ${b.id ? '<p class="texto-suave cont-nota">Si cambias solo las unidades, se mantienen el precio y los costos con que se anotó.</p>' : ''}
+      <p class="cont-total">Total del día <strong data-total-venta>${formatoPesos(totalDelBorrador(b, item, productos))}</strong></p>
     </section>
     ${cajaErrores(errores)}
-    ${botonesFinales({ existe: Boolean(b.id), confirmar, queEs: 'las ventas de este día' })}`;
+    ${botonesFinales({ existe: Boolean(b.id), confirmar, queEs: 'las ventas de este día' })}
+    </div>`;
 }

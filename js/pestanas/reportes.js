@@ -1,9 +1,9 @@
 // Pestaña Reportes: qué se aprendió de los eventos cerrados.
 // Responsable: Vicente (Persona 2).
 //
-// Muestra, por tipo de evento: promedios de venta, ganancia y merma; los productos que más dejan; los que se agotan;
-// la sugerencia del factor de rendimiento de cada insumo; y el historial de eventos. Al tocar un
-// evento del historial se ve su detalle: productos (llevó, vendió, sobró), compras y mermas.
+// Muestra, por tipo de evento: promedios de venta, ganancia y merma; los productos que más dejan; los que
+// se agotan; los insumos de los que conviene llevar un poco más; y el historial. Al tocar un evento del
+// historial se abre su detalle: productos (llevó, vendió, sobró), compras y mermas.
 // Los cálculos están en js/logica/reportes.js.
 //
 // Los resultados usan los eventos cerrados en Caja (Matias) y los 15 simulados de
@@ -13,8 +13,7 @@
 
 import {
   eventosDelTipo, resumenDeEventos, productosQueSeAgotan, sugerirFactores, detalleDeProductos, totalDeCompras,
-  productosAgotados, gananciaPorProducto,
-  UMBRAL_MERMA, MINIMO_EVENTOS_FACTOR,
+  gananciaPorProducto,
 } from '../logica/reportes.js';
 import { registroDesdeEvento, historialParaAprender, contarOrigen } from '../logica/historial.js';
 import { leerEventos, leerMenu, leerNegocio } from '../datos.js';
@@ -22,10 +21,12 @@ import { duracionEnHoras, fechaComoTexto, nombresDeTipos, separarPorFecha, texto
 import * as catalogo from '../../datos-simulados/catalogo.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
+import { icono } from '../iconos.js';
 
 const MAXIMO_GANANCIA = 5;  // cuántos productos mostrar en "Lo que más te deja" antes de "Ver los demás"
-const MAXIMO_AGOTADOS = 8;  // cuántos productos mostrar en "Se agotan seguido"
+const MAXIMO_AGOTADOS = 5;  // cuántos productos mostrar en "Se agotan seguido"
 const MAXIMO_MERMAS = 5;    // cuántos insumos mostrar en las mermas de un evento
+const MAXIMO_HISTORIAL = 8; // cuántos eventos mostrar antes de "Ver todos"
 
 let raiz = null;
 let menu = { productos: [], insumos: [] };  // del Menú y el Inventario
@@ -33,6 +34,10 @@ let negocio = { tiposEvento: [] };          // de Ajustes
 let tipoElegido = '';           // "" = todos los tipos
 let aprendidos = [];            // registros cerrados con ventas y los simulados: de ellos salen los promedios
 let sinDatos = [];              // registros sin cierre o sin ventas: solo se ven en el historial
+let abierto = null;             // id del evento cuyo detalle se está viendo
+let verTodos = false;           // historial completo
+let verTodosDejan = false;      // lista completa de "Lo que más te deja"
+let dondeEstaba = 0;            // hasta dónde se había bajado, para volver ahí
 
 // Un producto o insumo por su id, para mostrar su nombre. Si el dueño lo borró, se busca en el
 // catálogo de los eventos simulados; si tampoco está, se muestra su id.
@@ -46,48 +51,35 @@ function buscarInsumo(id) {
   return menu.insumos.find(esEse) ?? catalogo.insumos.find(esEse) ?? { nombre: id };
 }
 
-// -12000 → "−$12.000"
-function pesosConSigno(monto) {
-  return monto < 0 ? `−${formatoPesos(-monto)}` : formatoPesos(monto);
-}
-
-// 1.1 → "×1,10"
-function textoFactor(factor) {
-  return `×${factor.toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
 // ---------- Partes de la pantalla ----------
 
 function dibujarFiltro() {
   const eventos = [...aprendidos, ...sinDatos].map(({ evento }) => evento);
-  const tipos = ['', ...nombresDeTipos(negocio, eventos)];
-  return tipos.map((tipo) => `
-    <label class="rep-opcion">
-      <input type="radio" name="rep-tipo" value="${escaparHtml(tipo)}" ${tipo === tipoElegido ? 'checked' : ''}>
-      <span>${tipo ? escaparHtml(tipo) : 'Todos'}</span>
-    </label>`).join('');
+  return ['', ...nombresDeTipos(negocio, eventos)].map((tipo) => `
+    <button type="button" data-accion="tipo" data-id="${escaparHtml(tipo)}" aria-pressed="${tipo === tipoElegido}">${tipo ? escaparHtml(tipo) : 'Todos'}</button>`).join('');
 }
 
-function cifra(etiqueta, valor, detalle) {
-  return `
-    <div class="rep-cifra">
-      <small>${etiqueta}</small>
-      <strong>${valor}</strong>
-      ${detalle ? `<span>${detalle}</span>` : ''}
-    </div>`;
+function cifra(etiqueta, valor, detalle, tono = '') {
+  return `<section class="tarjeta rep-cifra"><span>${etiqueta}</span><strong class="${tono}">${valor}</strong><small>${detalle}</small></section>`;
 }
 
 function dibujarResumen(registros) {
+  if (registros.length === 0) return '<section class="tarjeta"><p class="texto-suave">Todavía no hay eventos cerrados de este tipo.</p></section>';
   const r = resumenDeEventos(registros);
   return `
     <div class="rep-cifras">
-      ${cifra('Eventos', r.eventos, '')}
-      ${cifra('Venta promedio', formatoPesos(r.ventaPromedio), `${formatoPesos(r.ventaPorHora)} por hora`)}
-      ${cifra('Ganancia promedio', pesosConSigno(r.gananciaPromedio), `${formatoPorcentaje(r.margen)} de lo vendido`)}
-      ${cifra('Merma promedio', formatoPesos(r.mermaPromedio), `${formatoPorcentaje(r.mermaSobreVentas)} de lo vendido`)}
-    </div>
-    <p class="texto-suave rep-nota">Ganancia = ventas − costo de los insumos vendidos − mermas.
-      No descuenta permisos, gas ni sueldos.</p>`;
+      ${cifra('Venta por evento', formatoPesos(r.ventaPromedio), `${formatoPesos(r.ventaPorHora)} por hora`)}
+      ${cifra('Ganancia por evento', formatoPesos(r.gananciaPromedio), `${formatoPorcentaje(r.margen)} de lo vendido`, r.gananciaPromedio < 0 ? 'mal' : 'bien')}
+      ${cifra('Merma por evento', formatoPesos(r.mermaPromedio), `${formatoPorcentaje(r.mermaSobreVentas)} de lo vendido`)}
+      ${cifra('Eventos', r.eventos, textoOrigen(registros))}
+    </div>`;
+}
+
+// Cuántos son del dueño y cuántos de ejemplo.
+function textoOrigen(registros) {
+  const { reales, deEjemplo } = contarOrigen(registros);
+  if (reales === 0) return 'Todos de ejemplo';
+  return deEjemplo === 0 ? 'Todos tuyos' : `${reales} ${reales === 1 ? 'tuyo' : 'tuyos'}, ${deEjemplo} de ejemplo`;
 }
 
 // 12,34 → "12"; 3,46 → "3,5" (con pocas unidades importa el decimal)
@@ -101,80 +93,43 @@ function dibujarGanancia(registros) {
   const mayor = lista[0].ganancia;
   // El nombre actual del Menú o, si el producto se borró, el que tenía al cerrar.
   const nombreDe = (p) => escaparHtml(menu.productos.find(({ id }) => id === p.productoId)?.nombre ?? p.nombre);
-  const filas = lista.map((p) => {
-    const ancho = mayor > 0 ? Math.max(0, Math.round((p.ganancia / mayor) * 100)) : 0;
-    return `
-      <li class="rep-medidor">
-        <span class="rep-medidor-nombre">${nombreDe(p)}
-          <small>${unidadesPromedio(p.unidades)} por evento · ${pesosConSigno(Math.round(p.porUnidad))} c/u</small></span>
-        <span class="rep-medidor-cifra ${p.ganancia < 0 ? 'rep-pierde' : ''}">${pesosConSigno(Math.round(p.ganancia))}</span>
-        <span class="rep-barra" aria-hidden="true"><span style="width: ${ancho}%"></span></span>
-      </li>`;
-  });
   const pierden = lista.filter((p) => p.ganancia < 0);
-  const resto = filas.slice(MAXIMO_GANANCIA);
+  const filas = lista.slice(0, verTodosDejan ? lista.length : MAXIMO_GANANCIA).map((p) => `
+    <li class="rep-medidor" style="--parte: ${mayor > 0 ? Math.max(0, Math.round((p.ganancia / mayor) * 100)) : 0}%">
+      <span>${nombreDe(p)} <small>${unidadesPromedio(p.unidades)} × ${formatoPesos(p.porUnidad)}</small></span>
+      <strong class="${p.ganancia < 0 ? 'mal' : ''}">${formatoPesos(p.ganancia)}</strong>
+    </li>`);
   return `
-    <p class="texto-suave">Ganancia promedio por evento, sin contar mermas.</p>
-    ${pierden.length ? `<p class="rep-pierde">⚠️ Se vende a menos de lo que cuesta: ${pierden.map(nombreDe).join(', ')}.</p>` : ''}
-    <ul class="rep-lista">${filas.slice(0, MAXIMO_GANANCIA).join('')}</ul>
-    ${resto.length ? `<details class="rep-subdetalle"><summary>Ver los demás (${resto.length})</summary><ul class="rep-lista">${resto.join('')}</ul></details>` : ''}`;
+    ${pierden.length ? `<p class="mensaje mal">Se vende a menos de lo que cuesta: ${pierden.map(nombreDe).join(', ')}</p>` : ''}
+    <ul class="rep-medidores">${filas.join('')}</ul>
+    ${lista.length > MAXIMO_GANANCIA && !verTodosDejan ? '<button type="button" class="boton-texto" data-accion="ver-dejan">Ver todos</button>' : ''}`;
 }
 
 function dibujarAgotados(registros) {
   const lista = productosQueSeAgotan(registros).slice(0, MAXIMO_AGOTADOS);
   if (lista.length === 0) return '<p class="texto-suave">Ningún producto se agotó en estos eventos.</p>';
-  const filas = lista.map(({ productoId, ofrecido, agotado }) => {
-    const nombre = escaparHtml(buscarProducto(productoId).nombre);
-    const porcentaje = Math.round((agotado / ofrecido) * 100);
-    return `
-      <li class="rep-medidor">
-        <span class="rep-medidor-nombre">${nombre}</span>
-        <span class="rep-medidor-cifra">${agotado} de ${ofrecido}</span>
-        <span class="rep-barra" role="img" aria-label="${nombre}: se agotó en ${agotado} de ${ofrecido} eventos">
-          <span style="width: ${porcentaje}%"></span>
-        </span>
-      </li>`;
-  }).join('');
-  return `
-    <p class="texto-suave">En cuántos de los eventos donde se ofreció se agotó antes de terminar.
-      La sugerencia de carga ya lo corrige: cuenta lo que faltó vender.</p>
-    <ul class="rep-lista">${filas}</ul>`;
+  return `<ul class="lista">${lista.map(({ productoId, ofrecido, agotado }) => `
+    <li class="fila"><span class="fila-texto">${escaparHtml(buscarProducto(productoId).nombre)}</span>
+      <span class="etiqueta ojo">${agotado} de ${ofrecido} eventos</span></li>`).join('')}</ul>`;
 }
 
-function textoEstadoFactor({ sugerido, actual }) {
-  if (sugerido === actual) return '<span class="rep-factor-ok">✓ Ya lo usas</span>';
-  return `<span class="rep-factor-cambio">Hoy usas ${textoFactor(actual)}</span>`;
-}
+// 1.1 → "10 %"
+const extraDe = (factor) => formatoPorcentaje(factor - 1);
 
+// Insumos cuya merma se repite: conviene un factor de rendimiento. Al tocar uno se abre en Inventario.
 function dibujarFactores(registros) {
   const lista = sugerirFactores(registros, menu.insumos);
-  const filas = lista.map((factor) => `
-    <li class="rep-factor">
-      <div class="rep-factor-nombre">
-        <strong>${escaparHtml(buscarInsumo(factor.insumoId).nombre)}</strong>
-        <span class="texto-suave">Se gastó ${formatoPorcentaje(factor.promedio)} más que la receta, en promedio.
-          Pasó en ${factor.conMerma} de ${factor.eventos} eventos.</span>
-      </div>
-      <div class="rep-factor-valor">
-        <small>Sugerido</small>
-        <strong>${textoFactor(factor.sugerido)}</strong>
-        ${textoEstadoFactor(factor)}
-      </div>
-    </li>`).join('');
-  const vacio = '<p class="texto-suave">Ningún insumo tiene una merma que se repita en estos eventos.</p>';
-  return `
-    <p class="texto-suave">Insumos que se pierden más de lo que dice la receta, evento tras evento.
-      El factor hace que la sugerencia de carga lleve un poco más de ellos.</p>
-    ${lista.length ? `<ul class="rep-lista">${filas}</ul>` : vacio}
-    <details class="rep-como">
-      <summary>¿Cómo se calcula?</summary>
-      <ul>
-        <li>Al cerrar cada evento: merma = lo que subió al camión − lo que piden las recetas de lo vendido − lo que sobró. Los incidentes no cuentan.</li>
-        <li>Se sugiere un factor si en al menos ${MINIMO_EVENTOS_FACTOR} eventos la merma se repite: en 2 de cada 3, se gastó ${formatoPorcentaje(UMBRAL_MERMA)} o más que la receta.</li>
-        <li>Factor = 1 + la merma promedio, redondeada de a 5 %. Ej.: 9 % → ×1,10 (lleva 10 % más).</li>
-        <li>El factor se guarda en cada insumo, en Inventario → Insumos.</li>
-      </ul>
-    </details>`;
+  if (lista.length === 0) return '<p class="texto-suave">Ningún insumo se pierde seguido.</p>';
+  return `<ul class="lista">${lista.map((factor) => {
+    const listo = factor.sugerido === factor.actual;
+    const cuerpo = `
+      <span class="fila-texto"><strong>${escaparHtml(buscarInsumo(factor.insumoId).nombre)}</strong>
+        <small>Se pierde ${formatoPorcentaje(factor.promedio)} en ${factor.conMerma} de ${factor.eventos} eventos</small></span>
+      <span class="etiqueta ${listo ? 'bien' : 'ojo'}">${listo ? 'Ya llevas' : 'Lleva'} ${extraDe(factor.sugerido)} más</span>`;
+    return menu.insumos.some(({ id }) => id === factor.insumoId)
+      ? `<li><a class="fila" href="#inventario" data-inventario="insumo" data-id="${escaparHtml(factor.insumoId)}">${cuerpo}</a></li>`
+      : `<li class="fila">${cuerpo}</li>`;
+  }).join('')}</ul>`;
 }
 
 // ---------- Historial: cada evento y su detalle ----------
@@ -187,7 +142,7 @@ function horaCorta(iso) {
 function dibujarDetalleProductos(registro) {
   const filas = detalleDeProductos(registro).map((fila) => {
     const notas = [];
-    if (fila.dejo !== null) notas.push(`Dejó ${pesosConSigno(fila.dejo)}`);
+    if (fila.dejo !== null) notas.push(`Dejó ${formatoPesos(fila.dejo)}`);
     if (fila.llevo === 0) notas.push('No se llevó');
     if (fila.agotadoA) notas.push(`Se agotó a las ${horaCorta(fila.agotadoA)}`);
     if (fila.noAtendidos) notas.push(`${fila.noAtendidos} sin atender`);
@@ -203,137 +158,133 @@ function dibujarDetalleProductos(registro) {
       </li>`;
   }).join('');
   return `
-    <h4>Productos</h4>
+    <section class="tarjeta"><h2>Productos</h2>
     <ul class="rep-tabla">
       <li class="rep-tabla-fila rep-tabla-cabeza" aria-hidden="true"><span class="rep-tabla-nombre">Producto</span><span>Llevó</span><span>Vendió</span><span>Sobró</span></li>
       ${filas}
-    </ul>`;
+    </ul></section>`;
+}
+
+function filaConMonto(nombre, nota, monto) {
+  return `<li class="fila"><span class="fila-texto">${escaparHtml(nombre)}<small>${nota}</small></span><span class="fila-monto">${formatoPesos(monto)}</span></li>`;
 }
 
 function dibujarDetalleCompras(evento) {
   const { compradas, total, estimado, pagado } = totalDeCompras(evento.compras);
-  if (total === 0) return '<h4>Compras</h4><p class="texto-suave">No hay compras anotadas.</p>';
+  if (total === 0) return '<section class="tarjeta"><h2>Compras</h2><p class="texto-suave">No hay compras anotadas.</p></section>';
   const diferencia = pagado - estimado;
-  const comparacion = diferencia === 0 ? '' : ` (${formatoPesos(Math.abs(diferencia))} ${diferencia > 0 ? 'más' : 'menos'} de lo estimado)`;
+  const comparacion = diferencia === 0 ? '' : `, ${formatoPesos(Math.abs(diferencia))} ${diferencia > 0 ? 'más' : 'menos'} de lo estimado`;
   const filas = evento.compras.filter((compra) => compra.comprado).map((compra) => {
     const insumo = buscarInsumo(compra.insumoId);
-    return `
-      <li class="rep-compra">
-        <span>${escaparHtml(insumo.nombre)}
-          <small>${compra.unidadesDeCompra} × ${escaparHtml(insumo.compra?.nombre ?? insumo.unidad ?? '')}</small></span>
-        <span>${formatoPesos(compra.precio)}</span>
-      </li>`;
-  }).join('');
+    const forma = insumo.compra?.nombre ?? insumo.unidad ?? '';
+    return filaConMonto(insumo.nombre, escaparHtml(forma === 'kg' ? `${compra.unidadesDeCompra} kg` : `${compra.unidadesDeCompra} × ${forma}`), compra.precio);
+  });
   return `
-    <h4>Compras</h4>
-    <p>Pagaste <strong>${formatoPesos(pagado)}</strong> por ${compradas} de ${total} insumos${comparacion}.</p>
-    ${compradas ? `<details class="rep-subdetalle"><summary>Ver lo comprado</summary><ul class="rep-compras">${filas}</ul></details>` : ''}`;
+    <section class="tarjeta">
+      <div class="cabecera"><h2>Compras</h2><strong>${formatoPesos(pagado)}</strong></div>
+      <p class="texto-suave">${compradas} de ${total} insumos${comparacion}</p>
+      <ul class="lista">${filas.join('')}</ul>
+    </section>`;
 }
 
 function dibujarDetalleMermas(cierre) {
   const conMerma = cierre.mermas.filter((merma) => merma.costoMerma > 0)
     .sort((a, b) => b.costoMerma - a.costoMerma).slice(0, MAXIMO_MERMAS);
-  if (conMerma.length === 0) return '<h4>Mermas</h4><p class="texto-suave">Sin mermas.</p>';
   const filas = conMerma.map((merma) => {
     const partes = [];
-    if (merma.operacional > 0) partes.push(`se perdieron ${escaparHtml(formatoCantidad(merma.operacional, merma.unidad))}`);
-    if (merma.botado > 0) partes.push(`se botaron ${escaparHtml(formatoCantidad(merma.botado, merma.unidad))}`);
-    return `
-      <li class="rep-compra">
-        <span>${escaparHtml(merma.nombre)}<small>${partes.join(' y ')}</small></span>
-        <span>${formatoPesos(merma.costoMerma)}</span>
-      </li>`;
-  }).join('');
-  return `<h4>Mermas</h4><ul class="rep-compras">${filas}</ul>`;
-}
-
-function dibujarEvento(registro) {
-  const { evento, cierre } = registro;
-  const { dia, mes } = partesDeFecha(evento.fecha);
-  const sinCierre = evento.estado === 'en-curso'
-    ? 'Sin cerrar: ciérralo en Caja para que cuente aquí.'
-    : 'No se atendió en Caja: no hay ventas anotadas.';
-  let resumen = `<small class="texto-suave">${sinCierre}</small>`;
-  if (cierre) {
-    const agotados = productosAgotados(registro).length;
-    const porHora = cierre.totalVendido / duracionEnHoras(evento);
-    resumen = `
-      <small class="texto-suave">Asistencia ${escaparHtml(evento.asistencia)} · ${formatoPesos(porHora)} por hora
-        · ${agotados === 0 ? 'nada agotado' : `${agotados} ${agotados === 1 ? 'agotado' : 'agotados'}`}</small>
-      <small class="texto-suave">Ganancia ${pesosConSigno(cierre.ganancia)} · merma ${formatoPesos(cierre.costoMermas)}</small>`;
-  }
+    if (merma.operacional > 0) partes.push(`Se perdieron ${escaparHtml(formatoCantidad(merma.operacional, merma.unidad))}`);
+    if (merma.botado > 0) partes.push(`Se botaron ${escaparHtml(formatoCantidad(merma.botado, merma.unidad))}`);
+    return filaConMonto(merma.nombre, partes.join(' · '), merma.costoMerma);
+  });
   return `
-    <li>
-      <details class="rep-evento-detalle">
-        <summary class="rep-evento">
-          <span class="rep-evento-fecha">${dia} ${mes}</span>
-          <span class="rep-evento-info">
-            <strong>${escaparHtml(evento.tipo)}</strong> · ${escaparHtml(evento.lugar)}
-            ${registro.ejemplo ? '<span class="rep-ejemplo">Ejemplo</span>' : ''}
-            ${resumen}
-          </span>
-          <span class="rep-evento-total">${cierre ? formatoPesos(cierre.totalVendido) : '—'}</span>
-        </summary>
-        <div class="rep-detalle">
-          <p class="texto-suave">${escaparHtml(textoHorario(evento))} · asistencia ${escaparHtml(evento.asistencia)}</p>
-          ${dibujarDetalleProductos(registro)}
-          ${dibujarDetalleCompras(evento)}
-          ${cierre ? dibujarDetalleMermas(cierre) : ''}
-        </div>
-      </details>
-    </li>`;
-}
-
-// "Cuenta 2 eventos tuyos y 15 de ejemplo."
-function textoOrigen() {
-  const { reales, deEjemplo } = contarOrigen(aprendidos);
-  const ejemplo = `<strong>${deEjemplo} de ejemplo</strong> (inventados, de octubre a diciembre de 2026)`;
-  if (reales === 0) return `Todavía no cierras eventos en Caja: por ahora se usan ${ejemplo}.`;
-  return `Cuenta <strong>${reales} ${reales === 1 ? 'evento tuyo' : 'eventos tuyos'}</strong> y ${ejemplo}.`;
-}
-
-function dibujar() {
-  const registros = eventosDelTipo(aprendidos, tipoElegido);
-  const historial = eventosDelTipo([...aprendidos, ...sinDatos], tipoElegido);
-  const titulo = tipoElegido ? escaparHtml(tipoElegido) : 'todos los eventos';
-  raiz.innerHTML = `
     <section class="tarjeta">
-      <h2>Aprender de tus eventos</h2>
-      <p class="texto-suave">Lo que se aprende de los eventos cerrados. ${textoOrigen()}</p>
-      <fieldset class="rep-filtro">
-        <legend>Tipo de evento</legend>
-        ${dibujarFiltro()}
-      </fieldset>
-    </section>
-    <section class="tarjeta">
-      <h2>Resultados · ${titulo}</h2>
-      ${dibujarResumen(registros)}
-    </section>
-    <section class="tarjeta">
-      <h2>Lo que más te deja</h2>
-      ${dibujarGanancia(registros)}
-    </section>
-    <section class="tarjeta">
-      <h2>Se agotan seguido</h2>
-      ${dibujarAgotados(registros)}
-    </section>
-    <section class="tarjeta">
-      <h2>Factor de rendimiento</h2>
-      ${dibujarFactores(registros)}
-    </section>
-    <section class="tarjeta">
-      <h2>Historial</h2>
-      <p class="texto-suave">Toca un evento para ver qué se llevó, qué se vendió, qué se compró y las mermas.</p>
-      <ul class="rep-lista">${historial.map(dibujarEvento).join('')}</ul>
+      <div class="cabecera"><h2>Mermas</h2><strong>${formatoPesos(cierre.costoMermas)}</strong></div>
+      ${filas.length === 0 ? '<p class="texto-suave">Sin mermas.</p>' : `<ul class="lista">${filas.join('')}</ul>`}
     </section>`;
 }
 
-// Al cambiar el tipo de evento se redibuja todo con ese filtro.
-function alCambiar(evento) {
-  if (evento.target.name !== 'rep-tipo') return;
-  tipoElegido = evento.target.value;
+const etiquetaEjemplo = ({ ejemplo }) => (ejemplo ? ' <span class="etiqueta">Ejemplo</span>' : '');
+const textoSinCierre = (evento) => (evento.estado === 'en-curso' ? 'Falta cerrarlo en Caja' : 'No se atendió en Caja');
+
+// Una fila del historial: lo vendido y lo ganado.
+function dibujarEvento(registro) {
+  const { evento, cierre } = registro;
+  const { dia, mes } = partesDeFecha(evento.fecha);
+  return `
+    <li><button type="button" class="fila rep-evento" data-accion="abrir" data-id="${escaparHtml(evento.id)}">
+      <span class="fecha-dia pasada">${mes}<strong>${dia}</strong></span>
+      <span class="fila-texto"><strong>${escaparHtml(evento.tipo)}${etiquetaEjemplo(registro)}</strong>
+        <small>${cierre ? escaparHtml(evento.lugar) : textoSinCierre(evento)}</small></span>
+      ${cierre ? `<span class="fila-monto">${formatoPesos(cierre.totalVendido)}
+        <small class="${cierre.ganancia < 0 ? 'mal' : 'bien'}">${cierre.ganancia < 0 ? '' : '+'}${formatoPesos(cierre.ganancia)}</small></span>` : icono('sigue')}
+    </button></li>`;
+}
+
+// El detalle de un evento del historial.
+function dibujarDetalle(registro) {
+  const { evento, cierre } = registro;
+  const { dia, mes, semana } = partesDeFecha(evento.fecha);
+  const dato = (nombre, valor, tono = '') => `<div><small>${nombre}</small><strong class="${tono}">${valor}</strong></div>`;
+  return `
+    <button type="button" class="boton-texto" data-accion="volver">${icono('vuelve')}Reportes</button>
+    <section class="tarjeta">
+      <h2>${escaparHtml(evento.tipo)} en ${escaparHtml(evento.lugar)}${etiquetaEjemplo(registro)}</h2>
+      <p class="texto-suave">${semana} ${dia} ${mes}, ${escaparHtml(textoHorario(evento))} · asistencia ${escaparHtml(evento.asistencia)}</p>
+      ${cierre ? `<div class="rep-datos">
+        ${dato('Vendiste', formatoPesos(cierre.totalVendido))}
+        ${dato(cierre.ganancia < 0 ? 'Perdiste' : 'Ganaste', formatoPesos(Math.abs(cierre.ganancia)), cierre.ganancia < 0 ? 'mal' : 'bien')}
+        ${dato('Por hora', formatoPesos(cierre.totalVendido / duracionEnHoras(evento)))}
+      </div>` : `<p class="mensaje ojo">${textoSinCierre(evento)}: no cuenta en los promedios.</p>`}
+    </section>
+    <div class="rep-partes">
+      <div>${dibujarDetalleProductos(registro)}</div>
+      <div>${cierre ? dibujarDetalleMermas(cierre) : ''}${dibujarDetalleCompras(evento)}</div>
+    </div>`;
+}
+
+const historialElegido = () => eventosDelTipo([...aprendidos, ...sinDatos], tipoElegido);
+
+function dibujar() {
+  const registro = abierto && historialElegido().find(({ evento }) => evento.id === abierto);
+  if (registro) {
+    raiz.innerHTML = dibujarDetalle(registro);
+    return;
+  }
+  const registros = eventosDelTipo(aprendidos, tipoElegido);
+  const historial = historialElegido();
+  raiz.innerHTML = `
+    <div class="chips" role="group" aria-label="Tipo de evento">${dibujarFiltro()}</div>
+    ${dibujarResumen(registros)}
+    <div class="rep-tres">
+      <section class="tarjeta"><div class="cabecera"><h2>Lo que más te deja</h2><span class="texto-suave">Por evento</span></div>${dibujarGanancia(registros)}</section>
+      <section class="tarjeta"><h2>Se agota seguido</h2>${dibujarAgotados(registros)}</section>
+      <section class="tarjeta"><h2>Lleva un poco más</h2>${dibujarFactores(registros)}</section>
+    </div>
+    <section class="tarjeta">
+      <h2>Historial</h2>
+      <ul class="lista">${historial.slice(0, verTodos ? historial.length : MAXIMO_HISTORIAL).map(dibujarEvento).join('')}</ul>
+      ${historial.length > MAXIMO_HISTORIAL && !verTodos ? '<button type="button" class="boton-texto" data-accion="ver-todos">Ver todos</button>' : ''}
+    </section>`;
+}
+
+function alHacerClic(clic) {
+  const boton = clic.target.closest('button[data-accion]');
+  if (!boton) return;
+  const { accion, id } = boton.dataset;
+  const pantalla = document.getElementById('contenido');
+  if (accion === 'abrir') dondeEstaba = pantalla?.scrollTop ?? 0;
+  if (accion === 'abrir' || accion === 'volver') abierto = accion === 'abrir' ? id : null;
+  if (accion === 'ver-todos') verTodos = true;
+  if (accion === 'ver-dejan') verTodosDejan = true;
+  if (accion === 'tipo') {
+    tipoElegido = id;
+    verTodos = false;
+    verTodosDejan = false;
+  }
   dibujar();
-  raiz.querySelector(`input[name="rep-tipo"][value="${CSS.escape(tipoElegido)}"]`)?.focus();
+  if (pantalla && accion === 'abrir') pantalla.scrollTop = 0;
+  if (pantalla && accion === 'volver') pantalla.scrollTop = dondeEstaba;
+  if (accion === 'tipo') raiz.querySelector('.chips [aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 
 // Separa los eventos guardados en los que enseñan algo (junto a los simulados) y los que no.
@@ -348,7 +299,10 @@ export async function mostrar(contenedor) {
   contenedor.innerHTML = `<style>${ESTILOS}</style>`;
   raiz = document.createElement('div');
   raiz.className = 'reportes';
-  raiz.addEventListener('change', alCambiar);
+  raiz.addEventListener('click', alHacerClic);
+  abierto = null;
+  verTodos = false;
+  verTodosDejan = false;
   contenedor.appendChild(raiz);
   // Si no se pueden leer, el error lo muestra app.js: sin eventos parecería que nunca se cerró ninguno.
   let eventos;
@@ -357,99 +311,44 @@ export async function mostrar(contenedor) {
   dibujar();
 }
 
-// Estilos solo de Reportes (para no tocar css/estilos.css, que es compartido).
+// Estilos solo de Reportes. Lo que se repite en otros apartados está en css/estilos.css.
 const ESTILOS = `
-  .tarjeta .rep-lista { list-style: none; margin: 0; padding: 0; }
-  .rep-nota { margin: 10px 0 0; font-size: 0.85rem; }
+  .reportes .fila-texto .etiqueta, .reportes h2 .etiqueta { margin-left: 2px; padding: 1px 8px; font-size: 0.75rem; }
 
-  /* Filtro por tipo: una fila de botones */
-  .rep-filtro { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 0; border: none; }
-  .rep-filtro legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
-  .rep-opcion { position: relative; }
-  .rep-opcion input { position: absolute; opacity: 0; }
-  .rep-opcion span {
-    display: grid; place-items: center; min-height: 40px; padding: 0 14px; border-radius: 20px;
-    border: 1px solid var(--color-borde); background: #fff; font-weight: 600; cursor: pointer;
-  }
-  .rep-opcion input:checked + span { background: var(--color-principal); border-color: var(--color-principal); color: #fff; }
-  .rep-opcion input:focus-visible + span { outline: 2px solid var(--color-principal); outline-offset: 2px; }
+  .rep-cifras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: var(--espacio); }
+  .rep-cifras .tarjeta { display: grid; align-content: start; gap: 2px; margin: 0; }
+  .rep-cifra span, .rep-cifra small { color: var(--color-texto-suave); font-size: 0.85rem; }
+  .rep-cifra strong { font-size: 1.3rem; letter-spacing: -0.02em; }
 
-  /* Cifras: 2 por fila */
-  .rep-cifras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .rep-cifra {
-    display: grid; gap: 2px; align-content: start; min-width: 0; padding: 10px 12px;
-    border-radius: var(--radio); background: var(--color-fondo); overflow-wrap: anywhere;
-  }
-  .rep-cifra small { color: var(--color-texto-suave); font-size: 0.8rem; }
-  .rep-cifra strong { font-size: 1.25rem; line-height: 1.2; }
-  .rep-cifra span { color: var(--color-texto-suave); font-size: 0.8rem; }
+  /* Lo que más te deja: nombre, monto y una barra */
+  .tarjeta .rep-medidores { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+  .rep-medidor { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; }
+  .rep-medidor > span { flex: 1; min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+  .rep-medidor small { color: var(--color-texto-suave); font-weight: 400; }
+  .rep-medidor strong { font-variant-numeric: tabular-nums; }
+  .rep-medidor::after { content: ''; width: 100%; height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--color-principal) var(--parte), var(--color-gris) var(--parte)); }
 
-  /* Productos que se agotan: nombre, cifra y barra delgada */
-  .rep-medidor {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: baseline;
-    padding: 8px 0; border-top: 1px solid var(--color-borde);
-  }
-  .rep-medidor-nombre { min-width: 0; overflow-wrap: anywhere; }
-  .rep-medidor-nombre small { display: block; color: var(--color-texto-suave); font-size: 0.8rem; }
-  .rep-medidor-cifra { font-weight: 700; font-variant-numeric: tabular-nums; }
-  .rep-pierde { color: #b3261e; font-weight: 600; }
-  .rep-barra { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--color-principal-suave); overflow: hidden; }
-  .rep-barra span { display: block; height: 100%; border-radius: 4px; background: var(--color-principal); }
-
-  /* Factor de rendimiento */
-  .rep-factor {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center;
-    padding: 10px 0; border-top: 1px solid var(--color-borde);
-  }
-  .rep-factor-nombre { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-  .rep-factor-nombre span { font-size: 0.85rem; }
-  .rep-factor-valor { display: grid; justify-items: end; text-align: right; line-height: 1.25; }
-  .rep-factor-valor small { color: var(--color-texto-suave); font-size: 0.75rem; }
-  .rep-factor-valor strong { font-size: 1.25rem; }
-  .rep-factor-ok { color: #1e5631; font-size: 0.8rem; font-weight: 600; }
-  .rep-factor-cambio { color: var(--color-principal-oscuro); font-size: 0.8rem; font-weight: 600; }
-  .rep-como { margin-top: 10px; font-size: 0.9rem; }
-  .rep-como summary { color: var(--color-principal-oscuro); font-weight: 600; cursor: pointer; min-height: 32px; }
-  .rep-como ul { margin: 6px 0 0; padding-left: 1.2rem; }
-  .rep-como li { margin-bottom: 4px; }
-
-  /* Historial */
-  .rep-evento-detalle { border-top: 1px solid var(--color-borde); }
-  .rep-evento {
-    display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
-    padding: 8px 0; font-size: 0.9rem; cursor: pointer; list-style: none;
-  }
-  .rep-evento::-webkit-details-marker { display: none; }
-  .rep-evento-detalle[open] > .rep-evento { color: var(--color-principal-oscuro); }
-  .rep-evento-total::after { content: ' ▸'; color: var(--color-texto-suave); }
-  .rep-evento-detalle[open] .rep-evento-total::after { content: ' ▾'; }
-  .rep-detalle { margin: 0 0 12px; padding: 4px 12px 10px; border-radius: var(--radio); background: var(--color-fondo); font-size: 0.9rem; }
-  .rep-detalle h4 { margin: 12px 0 4px; font-size: 0.95rem; }
-  .rep-detalle p { margin: 4px 0; }
-  .tarjeta .rep-tabla, .tarjeta .rep-compras { list-style: none; margin: 0; padding: 0; }
+  /* Detalle de un evento */
+  .rep-datos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .rep-datos small { display: block; color: var(--color-texto-suave); }
+  .rep-datos strong { font-size: 1.15rem; letter-spacing: -0.02em; }
+  .tarjeta .rep-tabla { margin: 0; padding: 0; list-style: none; }
   .rep-tabla-fila {
     position: relative;  /* sin esto, los textos ocultos (.rep-oculto) alargan la página entera */
-    display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 44px); gap: 6px; align-items: baseline;
-    padding: 5px 0; border-top: 1px solid var(--color-borde);
+    display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 46px); gap: 0 6px; align-items: baseline;
+    padding: 9px 0; border-top: 1px solid var(--color-borde);
   }
   .rep-tabla-fila > span:not(.rep-tabla-nombre) { text-align: right; font-variant-numeric: tabular-nums; }
   .rep-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .rep-tabla-cabeza { border-top: none; color: var(--color-texto-suave); font-size: 0.75rem; }
-  .rep-tabla-nombre { min-width: 0; overflow-wrap: anywhere; }
-  .rep-compra small { display: block; color: var(--color-texto-suave); font-size: 0.8rem; }
-  .rep-tabla-notas { grid-column: 1 / -1; margin-top: -4px; color: var(--color-texto-suave); font-size: 0.8rem; }
-  .rep-compra {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
-    padding: 5px 0; border-top: 1px solid var(--color-borde); overflow-wrap: anywhere;
+  .rep-tabla-cabeza { padding-top: 0; border-top: none; color: var(--color-texto-suave); font-size: 0.75rem; }
+  .rep-tabla-nombre { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .rep-tabla-cabeza .rep-tabla-nombre { font-weight: 400; }
+  .rep-tabla-notas { grid-column: 1 / -1; color: var(--color-texto-suave); font-size: 0.85rem; }
+
+  @media (min-width: 640px) { .rep-cifras { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 1000px) {
+    .rep-tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 var(--espacio); align-items: start; }
+    .rep-partes { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 0 var(--espacio); align-items: start; }
+    .rep-cifra strong { font-size: 1.55rem; }
   }
-  .rep-compra > span:last-child { font-variant-numeric: tabular-nums; }
-  .rep-subdetalle summary { color: var(--color-principal-oscuro); font-weight: 600; cursor: pointer; min-height: 32px; }
-  .rep-evento-fecha { color: var(--color-texto-suave); }
-  .rep-evento-info { min-width: 0; overflow-wrap: anywhere; }
-  .rep-evento-info small { display: block; }
-  .rep-ejemplo {
-    display: inline-block; padding: 0 8px; border-radius: 10px; font-size: 0.75rem; font-weight: 600;
-    background: var(--color-principal-suave); color: var(--color-principal-oscuro);
-  }
-  .rep-evento-total { font-weight: 700; }
 `;

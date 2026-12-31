@@ -1,9 +1,10 @@
 // Ayudantes de pantalla que usan el Calendario y la sugerencia de carga.
 // Responsable: Vicente (Persona 2).
 
-// 9990 → "$9.990"
+// 9990 → "$9.990"; -36000 → "−$36.000"
 export function formatoPesos(monto) {
-  return `$${Math.round(monto).toLocaleString('es-CL')}`;
+  const redondeado = Math.round(monto);
+  return `${redondeado < 0 ? '−' : ''}$${Math.abs(redondeado).toLocaleString('es-CL')}`;
 }
 
 // 6512, "g" → "6.512 g"

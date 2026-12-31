@@ -4,6 +4,7 @@
 // Las explicaciones van aquí y no repartidas por las pantallas, para que la app se vea ordenada.
 // Para agregar una: sumar { pregunta, respuesta } a la pantalla que corresponde. Respuestas de una o dos frases.
 
+import { MINIMO_EVENTOS_FACTOR, UMBRAL_MERMA } from './logica/reportes.js';
 import { icono } from './iconos.js';
 
 export const AYUDA = {
@@ -37,15 +38,30 @@ export const AYUDA = {
   ],
   inventario: [
     { pregunta: '¿Qué es cargar el camión?', respuesta: 'Confirmar lo que sube. Con eso la app sabe cuándo se agota algo y cuánto se perdió.' },
+    { pregunta: '¿Cuándo cambia la bodega?', respuesta: 'Sube al marcar una compra y baja al cargar el camión. Si contaste otra cantidad, escríbela y guarda.' },
+    { pregunta: '¿Cómo calculo el costo por unidad?', respuesta: 'Divide el precio por lo que trae. Si el kilo de palta cuesta $6.000 y la mides en gramos, el costo es 6.' },
+    { pregunta: '¿Qué es un insumo clave?', respuesta: 'Uno perecible o caro, como la palta o la carne. Al cerrar el evento solo se cuentan esos.' },
+    { pregunta: '¿Qué es el factor de rendimiento?', respuesta: 'Cuánto extra llevar de lo que siempre se pierde un poco. 1,10 es un 10 % más, como la palta al pelarla.' },
   ],
   menu: [
     { pregunta: '¿Qué es lo que «queda»?', respuesta: 'La parte del precio que ganas, después de pagar los insumos.' },
+    { pregunta: '¿Para qué pregunta si se vende mucho o poco?', respuesta: 'Para repartir lo que esperas vender en un evento cuando todavía no tienes eventos parecidos.' },
+    { pregunta: '¿Qué es importar una carta?', respuesta: 'Cargar un menú completo desde un archivo. Reemplaza los productos e insumos que tienes.' },
   ],
   reportes: [
     { pregunta: '¿De dónde salen los datos?', respuesta: 'De los eventos que cerraste en Caja y de los de ejemplo, que aparecen marcados.' },
+    { pregunta: '¿Qué descuentan los resultados?', respuesta: 'El costo de los insumos vendidos y las mermas. Los permisos, el gas y los sueldos se ven en Contabilidad.' },
+    { pregunta: '¿Qué hago con lo que se agota seguido?', respuesta: 'Nada: la sugerencia de cuánto llevar ya cuenta lo que faltó vender.' },
+    { pregunta: '¿Por qué me sugiere llevar un poco más de un insumo?', respuesta: `Porque en 2 de cada 3 eventos, con ${MINIMO_EVENTOS_FACTOR} o más, se gastó ${Math.round(UMBRAL_MERMA * 100)} % o más que la receta. Los incidentes no cuentan.` },
+    { pregunta: '¿Cómo se mide la merma?', respuesta: 'Lo que subió al camión, menos lo que piden las recetas de lo vendido, menos lo que sobró.' },
   ],
   contabilidad: [
     { pregunta: '¿Por qué el balance puede ser menor que la ganancia?', respuesta: 'Porque las compras se descuentan completas en el mes en que se pagan, aunque parte siga en tu bodega.' },
+    { pregunta: '¿Dónde anoto lo que compré para un evento?', respuesta: 'En sus compras, dentro de Eventos. Aquí anota solo lo que compraste por fuera.' },
+    { pregunta: '¿Qué pasa al anotar una compra?', respuesta: 'Entra a la bodega, y el costo del insumo pasa a ser el promedio entre lo que había y lo que compraste.' },
+    { pregunta: '¿Qué significa «sin mermas»?', respuesta: 'Que falta el cierre en Caja: la ganancia todavía no descuenta lo que se perdió.' },
+    { pregunta: '¿Dónde se guardan mis datos?', respuesta: 'En tu cuenta. Sin una cuenta, solo en este navegador: descarga un respaldo de vez en cuando.' },
+    { pregunta: '¿Reemplaza la contabilidad para el SII?', respuesta: 'No. Es un control interno, para saber cómo te va.' },
   ],
   ajustes: [
     { pregunta: '¿Para qué son los tipos de evento?', respuesta: 'Para comparar ferias con ferias y conciertos con conciertos al sugerirte cuánto llevar.' },

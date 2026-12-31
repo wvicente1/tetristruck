@@ -668,7 +668,7 @@ function dibujarProductos() {
     aria-pressed="${nombre === (elegida?.nombre ?? '')}">${escaparHtml(texto)}</button>`;
   const visibles = elegida ? elegida.productos : categorias.flatMap((categoria) => categoria.productos);
   return `
-    ${categorias.length > 1 ? `<div class="caja-chips">${chip('', 'Todo')}${categorias.map(({ nombre }) => chip(nombre, nombre)).join('')}</div>` : ''}
+    ${categorias.length > 1 ? `<div class="chips">${chip('', 'Todo')}${categorias.map(({ nombre }) => chip(nombre, nombre)).join('')}</div>` : ''}
     <div class="caja-productos">${visibles.map(dibujarBotonProducto).join('')}</div>`;
 }
 
@@ -900,7 +900,7 @@ function avisoDeCarga() {
   if (hayCarga()) return '';
   const enOperacion = document.body.classList.contains('modo-operacion');
   return `<p class="mensaje ojo" role="alert">Falta confirmar la carga del camión. Puedes vender igual, pero sin control de stock.
-    ${enOperacion ? 'La confirma el dueño.' : '<a href="#inventario">Ir a Inventario</a>'}</p>`;
+    ${enOperacion ? 'La confirma el dueño.' : `<a href="#inventario" data-inventario="carga" data-id="${escaparHtml(evento.id)}">Cargar el camión</a>`}</p>`;
 }
 
 // Sin eventos no hay qué vender. En modo operación no se puede entrar a Eventos.
@@ -1376,12 +1376,6 @@ const ESTILOS = `
   .caja-sin-stock { font-size: 0.85rem; text-align: center; }
 
   /* Productos */
-  .caja-chips { display: flex; gap: 8px; margin: 0 calc(var(--espacio) * -1) 12px; padding: 2px var(--espacio); overflow-x: auto; scrollbar-width: none; }
-  .caja-chips button {
-    flex: none; min-height: 42px; padding: 0 16px; border: 1px solid var(--color-borde); border-radius: 21px;
-    background: var(--color-tarjeta); color: inherit; font: inherit; font-size: 0.95rem; font-weight: 600; cursor: pointer;
-  }
-  .caja-chips [aria-pressed="true"] { border-color: var(--color-carbon); background: var(--color-carbon); color: #fff; }
   .caja-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(134px, 1fr)); gap: 10px; margin-bottom: var(--espacio); }
   .caja-producto {
     position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 126px; padding: 12px 8px;
@@ -1469,6 +1463,5 @@ const ESTILOS = `
     #caja-pedido .caja-opciones:not(.caja-medios) .caja-opcion { flex-direction: row; min-height: 44px; }
     .caja-lado-pedido > .mensaje { display: block; }
     .caja-solo-chico, .caja-barra { display: none; }
-    .caja-chips { margin-inline: 0; padding-inline: 0; }
   }
 `;
