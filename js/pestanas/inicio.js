@@ -1,127 +1,48 @@
-// Pestaña Inicio: resumen del próximo evento y qué falta para prepararlo.
+// Apartado Inicio: un resumen de toda la app. Cada tarjeta lleva a su apartado.
 // Responsable: Vicente (Persona 2).
 //
-// Muestra el próximo evento con sus pasos (carga, compras, cargar el camión, atender) y un botón
-// para el siguiente paso; los demás eventos que vienen; y el resultado del último evento.
-// Los botones abren el Calendario directo en la vista que corresponde (abrirEnCalendario).
-// Los cálculos están en js/logica/inicio.js.
+// - Próximo evento: en qué paso va (carga, compras, camión, atender) y un botón para el que toca.
+// - Cifras del último mes con eventos, calendario del mes, compras, últimos eventos y lo que más deja.
+// Los botones abren Eventos directo en la vista que corresponde (abrirEnCalendario).
+// Los cálculos están en js/logica/inicio.js. Las explicaciones, en js/ayuda.js.
 
 import { leerEventos, leerMenu, leerBodega } from '../datos.js';
 import { eventosSinCerrar, fechaComoTexto, separarPorFecha, textoHorario } from '../logica/eventos.js';
-import { diasHasta, textoCuandoFalta, preparacion } from '../logica/inicio.js';
+import { diasHasta, textoCuandoFalta, pasosDelEvento, cifrasDeInicio, diasDelMes } from '../logica/inicio.js';
+import { resumenCompras } from '../logica/compras.js';
+import { gananciaPorProducto } from '../logica/reportes.js';
 import { porQueRevisarCarga } from '../logica/reservas.js';
 import { historialParaAprender } from '../logica/historial.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { abrirEnCalendario } from './calendario.js';
 import { crearAvisoEventos } from './aviso-eventos.js';
-import { formatoPesos, escaparHtml, partesDeFecha, TEXTO_REVISAR } from './calendario-ayudantes.js';
+import { icono, CAMION } from '../iconos.js';
+import { formatoPesos, formatoPorcentaje, escaparHtml, partesDeFecha, TEXTO_REVISAR } from './calendario-ayudantes.js';
 
-const OTROS_EVENTOS = 3;  // cuántos de los que vienen después se muestran
+const EVENTOS_EN_GRAFICO = 8;     // en celular se ven los últimos 5 (ver ESTILOS)
+const PRODUCTOS_QUE_DEJAN = 5;
+const COMPRAS_A_LA_VISTA = 5;
 
 let raiz = null;
+let insumos = {};         // { insumoId: insumo del Menú }, para los nombres de las compras
+let productos = {};       // { productoId: producto del Menú }
 let porRevisar = {};      // { eventoId: por qué hay que revisar su carga }
 
-// ---------- Próximo evento: sus pasos ----------
+// "2026-12" → "diciembre"
+const nombreDelMes = (mes) => new Date(`${mes}-15T12:00:00`).toLocaleDateString('es-CL', { month: 'long' });
+const conMayuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
 
-// Un paso de la preparación. estado: "listo", "ahora" (el que toca) o "despues".
-function paso(numero, estado, titulo, detalle, boton = '') {
-  const marca = estado === 'listo' ? '✓' : numero;
-  return `
-    <li class="ini-paso ini-paso-${estado}">
-      <span class="ini-marca" aria-hidden="true">${marca}</span>
-      <div class="ini-paso-texto">
-        <strong>${titulo}</strong>
-        ${detalle ? `<span>${detalle}</span>` : ''}
-        ${boton}
-      </div>
-    </li>`;
+// Botón que abre un evento (o el formulario) en Eventos.
+function abre(vista, evento = null) {
+  return `data-inicio="${vista}" ${evento ? `data-id="${escaparHtml(evento.id)}"` : ''}`;
 }
 
-function boton(texto, accion, evento, principal) {
-  return `<button class="boton ${principal ? '' : 'boton-secundario'} ini-boton" data-inicio="${accion}" data-id="${escaparHtml(evento.id)}">${texto}</button>`;
+// Título de una tarjeta que se toca entera y lleva a otro apartado.
+function cabecera(titulo, ruta, nombreRuta) {
+  return `<div class="cabecera"><h2>${titulo}</h2><a class="toca-todo ini-ir" href="#${ruta}" aria-label="Ir a ${nombreRuta}">${icono('sigue')}</a></div>`;
 }
 
-function pasoCarga(evento, estado) {
-  const revisar = porRevisar[evento.id];
-  if (revisar) {
-    return paso(1, 'ahora', '⚠️ Revisa la carga', `${TEXTO_REVISAR[revisar]}.`, boton('Revisar la carga', 'carga', evento, true));
-  }
-  if (!estado.carga) {
-    return paso(1, 'ahora', 'Elegir cuánto llevar', 'La app sugiere cuánto llevar de cada producto.',
-      boton('Ver sugerencia de carga', 'carga', evento, true));
-  }
-  const unidades = evento.carga.productos.reduce((suma, { elegido }) => suma + elegido, 0);
-  return paso(1, 'listo', 'Carga elegida', `${unidades} unidades en total.`, boton(estado.cargado ? 'Ver carga' : 'Ver o cambiar', 'carga', evento, false));
-}
-
-function pasoCompras(evento, estado) {
-  if (!estado.carga) return paso(2, 'despues', 'Comprar', 'Después de elegir la carga.');
-  if (porRevisar[evento.id]) return paso(2, 'despues', 'Comprar', 'Después de revisar la carga.');
-  if (!estado.compras) {
-    return paso(2, 'ahora', 'Comprar', 'La lista de compras está lista para revisar.',
-      boton('Ir a la lista de compras', 'compras', evento, true));
-  }
-  const { total, comprados, estimadoPendiente } = estado.compras;
-  // Con el camión cargado ya no se apura: lo pendiente se puede ver igual.
-  if (estado.cargado && !estado.listo) {
-    return paso(2, 'listo', `Comprado: ${comprados} de ${total}`, 'El camión se cargó sin esperar el resto.', boton('Ver compras', 'compras', evento, false));
-  }
-  if (total === 0) return paso(2, 'listo', 'Nada que comprar', 'Alcanza con lo que hay en bodega.');
-  if (estado.listo) {
-    return paso(2, 'listo', 'Todo comprado', `${total} de ${total} insumos.`, boton('Ver compras', 'compras', evento, false));
-  }
-  const barra = `
-    <span class="ini-barra" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${comprados}"
-      aria-label="Insumos comprados"><span style="width: ${Math.round((comprados / total) * 100)}%"></span></span>`;
-  return paso(2, 'ahora', `Comprar: ${comprados} de ${total}`,
-    `Falta comprar unos ${formatoPesos(estimadoPendiente)}.${barra}`,
-    boton('Ir a la lista de compras', 'compras', evento, true));
-}
-
-function pasoCamion(estado) {
-  const titulo = 'Cargar el camión';
-  const enlace = (texto, principal) => `<a class="boton ${principal ? '' : 'boton-secundario'} ini-boton" href="#inventario">${texto}</a>`;
-  if (estado.cargado) return paso(3, 'listo', 'Camión cargado', 'La carga está confirmada.', enlace('Ver en Inventario', false));
-  if (estado.listo) return paso(3, 'ahora', titulo, 'Marca lo que sube, en Inventario → Cargar camión.', enlace('Ir a Inventario', true));
-  return paso(3, 'despues', titulo, 'Después de comprar, en Inventario.');
-}
-
-function pasoAtender(evento, estado) {
-  if (evento.estado === 'en-curso') {
-    return paso(4, 'ahora', 'Se está atendiendo', 'Cuando termine, ciérralo desde Caja.',
-      '<a class="boton ini-boton" href="#caja">Seguir en Caja</a>');
-  }
-  const clase = estado.cargado ? '' : 'boton-secundario';
-  return paso(4, estado.cargado ? 'ahora' : 'despues', 'Atender', 'El día del evento, abre la Caja.',
-    `<a class="boton ${clase} ini-boton" href="#caja">Ir a Caja</a>`);
-}
-
-function dibujarProximo(evento) {
-  const { dia, mes, semana } = partesDeFecha(evento.fecha);
-  const estado = preparacion(evento, porRevisar[evento.id]);
-  const falta = textoCuandoFalta(diasHasta(evento.fecha, fechaComoTexto()));
-  return `
-    <section class="tarjeta">
-      <div class="ini-cabeza">
-        <h2>Próximo evento</h2>
-        <span class="ini-falta">${falta}</span>
-      </div>
-      <div class="ini-evento">
-        <div class="ini-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
-        <div class="ini-info">
-          <strong>${escaparHtml(evento.tipo)}</strong>
-          <span>${escaparHtml(textoHorario(evento))}</span>
-          <span>${escaparHtml(evento.lugar)} · asistencia ${escaparHtml(evento.asistencia)}</span>
-        </div>
-      </div>
-      <ol class="ini-pasos">
-        ${pasoCarga(evento, estado)}
-        ${pasoCompras(evento, estado)}
-        ${pasoCamion(estado)}
-        ${pasoAtender(evento, estado)}
-      </ol>
-    </section>`;
-}
+// ---------- Avisos ----------
 
 // Un evento de otro día que nunca se cerró: la Caja sigue vendiendo en él.
 function dibujarSinCerrar(eventos) {
@@ -129,73 +50,174 @@ function dibujarSinCerrar(eventos) {
     const { dia, mes, semana } = partesDeFecha(evento.fecha);
     return `
     <section class="tarjeta ini-sin-cerrar" role="alert">
-      <h2>⚠️ Quedó un evento sin cerrar</h2>
-      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${escaparHtml(evento.lugar)}</p>
-      <p>Ciérralo antes de atender otro.</p>
-      <a class="boton ini-boton" href="#caja">Ir a Caja</a>
+      <div><h2>Quedó un evento sin cerrar</h2>
+        <p>${escaparHtml(evento.tipo)} en ${escaparHtml(evento.lugar)}, ${semana} ${dia} ${mes}</p></div>
+      <a class="boton" href="#caja">Ir a Caja</a>
     </section>`;
   }).join('');
 }
 
-function dibujarSinEventos() {
-  return `
-    <section class="tarjeta">
-      <h2>Próximo evento</h2>
-      <p class="texto-suave">No hay eventos planificados. Crea el próximo para que la app te sugiera cuánto llevar.</p>
-      <button class="boton ini-boton" data-inicio="nuevo">＋ Crear evento</button>
-    </section>`;
+// ---------- Próximo evento ----------
+
+// El botón del paso que toca ahora.
+function botonDelPaso(actual, evento) {
+  const boton = (texto, vista) => `<button class="boton ini-boton toca-todo" ${abre(vista, evento)}>${texto}</button>`;
+  const enlace = (texto, ruta) => `<a class="boton ini-boton toca-todo" href="#${ruta}">${texto}</a>`;
+  switch (actual) {
+    case 'carga': return boton('Elegir cuánto llevar', 'carga');
+    case 'revisar': return boton('Revisar la carga', 'carga');
+    case 'compras': return boton(evento.compras?.some((c) => c.comprado) ? 'Seguir con las compras' : 'Ir a las compras', 'compras');
+    case 'camion': return enlace('Cargar el camión', 'inventario');
+    case 'en-curso': return enlace('Seguir en Caja', 'caja');
+    default: return enlace('Ir a Caja', 'caja');
+  }
 }
 
-// ---------- Los que vienen después ----------
-
-function textoEstado(evento) {
-  const estado = preparacion(evento, porRevisar[evento.id]);
-  if (!estado.carga) return 'Falta elegir la carga';
-  if (porRevisar[evento.id]) return '⚠️ Revisa la carga';
-  if (estado.cargado) return '🚚 Camión cargado';
-  if (estado.listo) return '✓ Todo comprado';
-  if (!estado.compras) return 'Falta revisar las compras';
-  return `Compras: ${estado.compras.comprados} de ${estado.compras.total}`;
-}
-
-function dibujarOtros(otros) {
-  if (otros.length === 0) return '';
-  const filas = otros.slice(0, OTROS_EVENTOS).map((evento) => {
-    const { dia, mes } = partesDeFecha(evento.fecha);
+function dibujarProximo(evento) {
+  if (!evento) {
     return `
-      <li class="ini-otro">
-        <span class="ini-otro-fecha">${dia} ${mes}</span>
-        <span class="ini-otro-info"><strong>${escaparHtml(evento.tipo)}</strong> · ${escaparHtml(evento.lugar)}
-          <small class="texto-suave">${textoEstado(evento)}</small></span>
-      </li>`;
-  }).join('');
+    <section class="tarjeta se-toca ini-proximo">${CAMION}
+      <h2>¿Cuándo es tu próximo evento?</h2><p>Créalo y la app te dice cuánto llevar.</p>
+      <button class="boton ini-boton toca-todo" ${abre('nuevo')}>${icono('mas')}Crear evento</button>
+    </section>`;
+  }
+  const revisar = porRevisar[evento.id];
+  const { actual, pasos } = pasosDelEvento(evento, revisar);
+  const { dia, mes, semana } = partesDeFecha(evento.fecha);
+  const falta = actual === 'en-curso' ? 'Se está atendiendo' : textoCuandoFalta(diasHasta(evento.fecha, fechaComoTexto()));
   return `
-    <section class="tarjeta">
-      <h2>Después</h2>
-      <ul class="ini-lista">${filas}</ul>
-      <a class="ini-enlace" href="#calendario">Ver todos en el Calendario →</a>
+    <section class="tarjeta se-toca ini-proximo">${CAMION}
+      <strong>${falta}</strong>
+      <h2>${escaparHtml(evento.tipo)} en ${escaparHtml(evento.lugar)}</h2>
+      <p>${conMayuscula(semana)} ${dia} ${mes}, ${escaparHtml(textoHorario(evento))}</p>
+      ${revisar && actual === 'revisar' ? `<p class="ini-revisar">${icono('aviso')}${TEXTO_REVISAR[revisar]}</p>` : ''}
+      <ol class="ini-pasos">${pasos.map(({ nombre, avance }) => `
+        <li style="--avance: ${Math.round(avance * 100)}%">${nombre}<span class="ini-oculto">${avance === 1 ? ': listo' : ''}</span></li>`).join('')}</ol>
+      ${botonDelPaso(actual, evento)}
     </section>`;
 }
 
-// ---------- Último evento (Aprender) ----------
+// ---------- Cifras ----------
 
-// El último evento cerrado en Caja. Si todavía no hay ninguno, el último simulado.
-function dibujarUltimo(eventos) {
-  const historial = historialParaAprender(eventos, eventosPasados);
-  const ultimo = historial.find((registro) => !registro.ejemplo) ?? historial[0];
-  if (!ultimo) return '';
-  const { evento, cierre, ejemplo } = ultimo;
-  const { dia, mes } = partesDeFecha(evento.fecha);
+// tono: "bien", "mal" o "" · flecha: "sube", "baja" o ""
+function cifra({ nombre, valor, dibujo, color, detalle, tono = '', flecha = '', ruta }) {
   return `
-    <section class="tarjeta">
-      <h2>Último evento</h2>
-      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${dia} ${mes} · ${escaparHtml(evento.lugar)}</p>
-      <div class="ini-cifras">
-        <div><small>Vendiste</small><strong>${formatoPesos(cierre.totalVendido)}</strong></div>
-        <div><small>${cierre.ganancia < 0 ? 'Perdiste' : 'Ganaste'}</small><strong>${formatoPesos(Math.abs(cierre.ganancia))}</strong></div>
-      </div>
-      <p class="texto-suave ini-nota">${ejemplo ? 'Evento de ejemplo. Aquí verás el tuyo al cerrarlo en Caja.' : 'Antes de permisos, gas y sueldos.'}</p>
-      <a class="ini-enlace" href="#reportes">Ver reportes →</a>
+    <a class="tarjeta se-toca ini-cifra" href="#${ruta}">
+      <span>${nombre}</span><span class="cuadro" style="--fondo: var(--color-${color})">${icono(dibujo)}</span>
+      <strong>${valor}</strong><small class="${tono}">${flecha ? icono(flecha) : ''}${detalle}</small>
+    </a>`;
+}
+
+function comparacionDeVenta({ cambioVenta, mesAnterior }) {
+  if (cambioVenta === null) return { detalle: 'En promedio' };
+  const cambio = Math.round(cambioVenta * 100);
+  if (cambio === 0) return { detalle: `Igual que en ${nombreDelMes(mesAnterior)}` };
+  const [palabra, tono, flecha] = cambio > 0 ? ['más', 'bien', 'sube'] : ['menos', 'mal', 'baja'];
+  return { detalle: `${Math.abs(cambio)} % ${palabra} que en ${nombreDelMes(mesAnterior)}`, tono, flecha };
+}
+
+function comparacionDeMerma({ merma, mermaPromedio }) {
+  if (mermaPromedio === null) return { detalle: 'De lo vendido' };
+  const promedio = `Tu promedio: ${conUnDecimal(mermaPromedio)}`;
+  return merma > mermaPromedio ? { detalle: promedio, tono: 'mal', flecha: 'sube' } : { detalle: promedio, tono: 'bien', flecha: 'baja' };
+}
+
+const conUnDecimal = (fraccion) => `${(fraccion * 100).toLocaleString('es-CL', { maximumFractionDigits: 1 })} %`;
+
+// Con al menos un evento propio cerrado, son solo de los propios: nunca se suma plata de ejemplo a la del dueño.
+function dibujarCifras(historial) {
+  const cifras = cifrasDeInicio(historial);
+  if (!cifras) return '';
+  const { eventos, vendido, ganancia, margen, ventaPromedio, merma } = cifras;
+  const mes = nombreDelMes(cifras.mes);
+  return [
+    { nombre: `Vendiste en ${mes}`, valor: formatoPesos(vendido), dibujo: 'tienda', color: 'principal',
+      detalle: `${eventos} ${eventos === 1 ? 'evento' : 'eventos'}`, ruta: 'reportes' },
+    { nombre: `${ganancia < 0 ? 'Perdiste' : 'Ganaste'} en ${mes}`, valor: formatoPesos(Math.abs(ganancia)), dibujo: 'dinero', color: 'carbon', ruta: 'reportes',
+      ...(ganancia < 0 ? { detalle: 'Costó más que lo vendido', tono: 'mal', flecha: 'baja' } : { detalle: `${formatoPorcentaje(margen)} de lo vendido`, tono: 'bien', flecha: 'sube' }) },
+    { nombre: 'Venta por evento', valor: formatoPesos(ventaPromedio), dibujo: 'recibo', color: 'azul', ruta: 'reportes', ...comparacionDeVenta(cifras) },
+    { nombre: 'Última merma', valor: conUnDecimal(merma), dibujo: 'inventario', color: 'cafe', ruta: 'reportes', ...comparacionDeMerma(cifras) },
+  ].map(cifra).join('');
+}
+
+// ---------- Calendario del mes ----------
+
+// El mes del próximo evento; sin eventos, el de hoy. Los días con evento se pueden tocar, y los que
+// tienen que revisar su carga llevan un punto rojo.
+function dibujarMes(proximos) {
+  const hoy = fechaComoTexto();
+  const mes = (proximos[0]?.fecha ?? hoy).slice(0, 7);
+  const casillas = diasDelMes(mes).map((dia) => {
+    if (dia === null) return '<li></li>';
+    const fecha = `${mes}-${String(dia).padStart(2, '0')}`;
+    const delDia = proximos.filter((evento) => evento.fecha === fecha);
+    if (delDia.length === 0) return `<li class="${fecha === hoy ? 'ini-hoy' : ''}">${dia}</li>`;
+    const conAviso = delDia.find((evento) => pasosDelEvento(evento, porRevisar[evento.id]).actual === 'revisar');
+    const nombres = delDia.map((evento) => `${evento.tipo} en ${evento.lugar}`).join(' y ') + (conAviso ? '. Revisa la carga' : '');
+    return `<li><button class="${delDia.includes(proximos[0]) ? 'ini-siguiente' : ''} ${conAviso ? 'ini-ojo' : ''}" ${abre('carga', conAviso ?? delDia[0])}
+      title="${escaparHtml(nombres)}" aria-label="${dia}: ${escaparHtml(nombres)}">${dia}</button></li>`;
+  });
+  return `
+    <section class="tarjeta se-toca ini-calendario">${cabecera(conMayuscula(nombreDelMes(mes)), 'calendario', 'Eventos')}
+      <div class="ini-semana" aria-hidden="true">${[...'LMMJVSD'].map((letra) => `<span>${letra}</span>`).join('')}</div>
+      <ol class="ini-dias">${casillas.join('')}</ol>
+      <button class="boton boton-secundario ini-boton" ${abre('nuevo')}>${icono('mas')}Crear evento</button>
+    </section>`;
+}
+
+// ---------- Compras del próximo evento (no se ve en celular: el próximo evento ya lleva a ellas) ----------
+
+function dibujarCompras(evento) {
+  const compras = evento?.compras ?? [];
+  const { total, comprados, estimadoPendiente } = resumenCompras(compras);
+  const cuerpo = () => {
+    if (!evento?.carga) return '<p class="texto-suave">Aparecen al elegir la carga del próximo evento.</p>';
+    if (total === 0) return '<p class="texto-suave">Nada que comprar: alcanza con tu bodega.</p>';
+    const primeroLoQueFalta = [...compras].sort((a, b) => a.comprado - b.comprado).slice(0, COMPRAS_A_LA_VISTA);
+    return `<p class="texto-suave">${comprados === total ? 'Todo comprado' : `Faltan ${total - comprados} · ${formatoPesos(estimadoPendiente)}`}</p>
+      <ul class="ini-compras">${primeroLoQueFalta.map(({ insumoId, comprado, precio, costoEstimado }) => `
+        <li class="${comprado ? 'ini-comprado' : ''}"><i>${comprado ? icono('listo') : ''}</i>
+          <span>${escaparHtml(insumos[insumoId]?.nombre ?? insumoId)}</span><b>${formatoPesos(precio ?? costoEstimado)}</b></li>`).join('')}</ul>`;
+  };
+  const ir = evento?.carga
+    ? `<button class="toca-todo ini-ir" ${abre('compras', evento)} aria-label="Ir a las compras">${icono('sigue')}</button>` : '';
+  return `<section class="tarjeta ${ir ? 'se-toca' : ''} ini-lista-compras"><div class="cabecera"><h2>Compras</h2>${ir}</div>${cuerpo()}</section>`;
+}
+
+// ---------- Últimos eventos y lo que más deja ----------
+
+// 542200 → "542 mil", 1087200 → "1,1 M"
+function montoCorto(monto) {
+  if (monto < 1000000) return `${Math.round(monto / 1000)} mil`;
+  return `${(monto / 1000000).toLocaleString('es-CL', { maximumFractionDigits: 1 })} M`;
+}
+
+// Cada barra es lo vendido; la parte oscura, lo ganado.
+function dibujarGrafico(historial) {
+  const ultimos = historial.slice(0, EVENTOS_EN_GRAFICO).reverse();
+  if (ultimos.length === 0) return '';
+  const tope = Math.max(...ultimos.map(({ cierre }) => cierre.totalVendido), 1);
+  const barras = ultimos.map(({ evento, cierre: { totalVendido, ganancia } }) => {
+    const { dia, mes } = partesDeFecha(evento.fecha);
+    const ganado = totalVendido > 0 ? Math.max(0, ganancia / totalVendido) * 100 : 0;
+    const detalle = `${evento.tipo}, ${dia} ${mes}: vendiste ${formatoPesos(totalVendido)} y ${ganancia < 0 ? 'perdiste' : 'ganaste'} ${formatoPesos(Math.abs(ganancia))}`;
+    return `<li title="${escaparHtml(detalle)}"><b>${montoCorto(totalVendido)}</b>
+      <i style="--alto: ${Math.max(0.02, totalVendido / tope)}; --ganado: ${ganado}%"></i><span>${dia} ${mes}</span></li>`;
+  });
+  return `
+    <section class="tarjeta se-toca ini-ultimos">${cabecera('Tus últimos eventos', 'reportes', 'Reportes')}
+      <p class="ini-leyenda"><span>Vendido</span><span>Ganado</span></p>
+      <ol class="ini-grafico">${barras.join('')}</ol>
+    </section>`;
+}
+
+function dibujarLoQueDeja(historial) {
+  const mejores = gananciaPorProducto(historial).slice(0, PRODUCTOS_QUE_DEJAN).filter(({ ganancia }) => ganancia > 0);
+  if (mejores.length === 0) return '';
+  return `
+    <section class="tarjeta se-toca ini-deja">${cabecera('Lo que más te deja', 'reportes', 'Reportes')}
+      <ol>${mejores.map(({ productoId, nombre, ganancia }) => `
+        <li style="--parte: ${(ganancia / mejores[0].ganancia) * 100}%"><span>${escaparHtml(productos[productoId]?.nombre ?? nombre ?? productoId)}</span><b>${formatoPesos(ganancia)}</b></li>`).join('')}</ol>
     </section>`;
 }
 
@@ -204,25 +226,32 @@ function dibujarUltimo(eventos) {
 async function dibujar() {
   const eventos = await leerEventos();
   const { proximos } = separarPorFecha(eventos, fechaComoTexto());
-  const [proximo, ...otros] = proximos;
+  const historial = historialParaAprender(eventos, eventosPasados);
+  const propios = historial.filter(({ ejemplo }) => !ejemplo);
   raiz.innerHTML = `
     ${dibujarSinCerrar(eventos)}
-    ${proximo ? dibujarProximo(proximo) : dibujarSinEventos()}
-    ${dibujarOtros(otros)}
-    ${dibujarUltimo(eventos)}`;
+    ${dibujarProximo(proximos[0])}
+    ${dibujarCifras(propios.length > 0 ? propios : historial)}
+    ${dibujarMes(proximos)}
+    ${dibujarCompras(proximos[0])}
+    ${dibujarGrafico(historial)}
+    ${dibujarLoQueDeja(historial)}
+    <p class="ini-ejemplo">${propios.length > 0 ? 'Los gráficos incluyen eventos de ejemplo' : 'Las cifras son de eventos de ejemplo'}</p>`;
 }
 
-// Busca los eventos cuya carga hay que revisar. Necesita el Menú y la bodega, que con la cuenta pueden
-// tardar o fallar: por eso Inicio se dibuja antes, y si no se puede saber, sigue sin ese aviso.
-async function buscarPorRevisar() {
+// Completa los nombres del Menú y busca los eventos cuya carga hay que revisar. Con la cuenta, el Menú y
+// la bodega pueden tardar o fallar: por eso Inicio se dibuja antes, y si no se puede saber, sigue sin ellos.
+async function completar() {
   const miRaiz = raiz;
   try {
     const [eventos, menu, bodega] = await Promise.all([leerEventos(), leerMenu(), leerBodega()]);
+    const porId = (lista) => Object.fromEntries(lista.map((dato) => [dato.id, dato]));
+    [productos, insumos] = [porId(menu.productos), porId(menu.insumos)];
     const datos = { eventos, bodega, hoy: fechaComoTexto(), idsDelMenu: new Set(menu.productos.map((p) => p.id)) };
     porRevisar = Object.fromEntries(eventos.map((evento) => [evento.id, porQueRevisarCarga(evento, datos)]));
-    if (raiz === miRaiz && Object.values(porRevisar).some(Boolean)) await dibujar();
+    if (raiz === miRaiz) await dibujar();
   } catch (error) {
-    console.warn('Inicio: no se pudo revisar la carga de los eventos:', error);
+    console.warn('Inicio: no se pudo leer el Menú o la bodega:', error);
   }
 }
 
@@ -234,7 +263,7 @@ function alHacerClic(clic) {
 
 // Con los eventos recién subidos a la cuenta.
 function volverADibujar() {
-  dibujar().then(buscarPorRevisar).catch((error) => console.error('Error en Inicio:', error));
+  dibujar().then(completar).catch((error) => console.error('Error en Inicio:', error));
 }
 
 export async function mostrar(contenedor) {
@@ -244,66 +273,118 @@ export async function mostrar(contenedor) {
   raiz.addEventListener('click', alHacerClic);
   contenedor.append(crearAvisoEventos(volverADibujar), raiz);
   porRevisar = {};
-  buscarPorRevisar();
+  completar();
   await dibujar();   // si no se pueden leer los eventos, el error lo muestra app.js con "Reintentar"
 }
 
-// Estilos solo de Inicio (para no tocar css/estilos.css, que es compartido).
+// Estilos solo de Inicio. Lo que se repite en otros apartados está en css/estilos.css.
 const ESTILOS = `
-  .ini-cabeza { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-  .ini-cabeza h2 { margin: 0; }
-  .ini-sin-cerrar { background: #fff5f5; border-color: #f1aeb5; }
-  .ini-falta {
-    padding: 4px 12px; border-radius: 14px; background: var(--color-principal-suave);
-    color: var(--color-principal-oscuro); font-weight: 700;
-  }
-  .ini-evento { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; align-items: center; }
-  .ini-fecha {
-    display: grid; justify-items: center; padding: 6px 0; border-radius: var(--radio); line-height: 1.1;
-    background: var(--color-principal-suave); color: var(--color-principal-oscuro);
-  }
-  .ini-fecha strong { font-size: 1.5rem; }
-  .ini-fecha small { font-size: 0.75rem; text-transform: uppercase; }
-  .ini-info { display: grid; min-width: 0; overflow-wrap: anywhere; }
-  .ini-info strong { font-size: 1.1rem; }
+  /* Celular: 2 columnas. Las cifras ocupan una; lo demás, las dos. */
+  .inicio { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .inicio > * { grid-column: 1 / -1; margin: 0; }
+  .inicio > .ini-cifra { grid-column: span 1; }
+  .inicio > .ini-lista-compras { display: none; }
+  .inicio ol, .inicio ul { list-style: none; margin: 0; padding: 0; }
+  .inicio button:not(.boton) { border: none; background: none; font: inherit; color: inherit; cursor: pointer; }
+  .inicio .boton { position: relative; }
+  .inicio .ini-boton { width: 100%; }
+  .inicio .cabecera .ini-ir.ini-ir { display: grid; place-items: center; padding: 0; color: var(--color-principal-oscuro); }
+  .ini-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ini-ejemplo { color: var(--color-texto-suave); font-size: 0.8rem; text-align: center; }
 
-  /* Pasos de la preparación (".tarjeta .ini-pasos" para ganarle a ".tarjeta ol" de estilos.css) */
-  .tarjeta .ini-pasos { list-style: none; margin: 14px 0 0; padding: 0; }
-  .ini-paso {
-    display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px;
-    padding: 10px 0; border-top: 1px solid var(--color-borde);
-  }
-  .ini-marca {
-    display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
-    border: 2px solid var(--color-borde); color: var(--color-texto-suave); font-weight: 700; font-size: 0.9rem;
-  }
-  .ini-paso-listo .ini-marca { border-color: #2e7d32; background: #2e7d32; color: #fff; }
-  .ini-paso-ahora .ini-marca { border-color: var(--color-principal); color: var(--color-principal-oscuro); }
-  .ini-paso-texto { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-  .ini-paso-texto > span { color: var(--color-texto-suave); font-size: 0.9rem; }
-  .ini-paso-despues strong { color: var(--color-texto-suave); }
-  .ini-boton { justify-self: start; min-height: 44px; margin-top: 6px; padding: 0 16px; text-decoration: none; }
-  .ini-barra { display: block; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--color-principal-suave); overflow: hidden; }
-  .ini-barra span { display: block; height: 100%; border-radius: 4px; background: var(--color-principal); }
+  .ini-sin-cerrar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: var(--color-mal-suave); }
+  .ini-sin-cerrar h2, .ini-sin-cerrar p { margin: 0; overflow-wrap: anywhere; }
 
-  /* Los que vienen después */
-  .tarjeta .ini-lista { list-style: none; margin: 0; padding: 0; }
-  .ini-otro {
-    display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 8px; align-items: baseline;
-    padding: 8px 0; border-top: 1px solid var(--color-borde);
+  /* Próximo evento */
+  .ini-proximo { display: flex; flex-direction: column; background: var(--color-principal); color: #fff; }
+  .ini-proximo .dibujo-camion { position: absolute; top: 12px; right: 12px; width: 100px; }
+  .ini-proximo > strong, .ini-proximo h2 { margin-right: 108px; font-weight: 600; }
+  .ini-proximo h2 { margin-block: 2px 4px; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .ini-proximo p { margin: 0; }
+  .ini-proximo .ini-revisar { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-weight: 600; }
+  .ini-proximo .ini-pasos { display: flex; gap: 6px; margin: auto 0 14px; padding-top: 16px; }
+  .ini-pasos li { flex: 1; font-size: 0.78rem; font-weight: 550; }
+  .ini-pasos li::before {
+    content: ''; display: block; height: 5px; margin-bottom: 6px; border-radius: 3px;
+    background: linear-gradient(90deg, #fff var(--avance), rgb(255 255 255 / 0.32) var(--avance));
   }
-  .ini-otro-fecha { color: var(--color-texto-suave); }
-  .ini-otro-info { min-width: 0; overflow-wrap: anywhere; }
-  .ini-otro-info small { display: block; }
-  .ini-enlace {
-    display: inline-flex; align-items: center; min-height: 44px; margin-top: 4px;
-    color: var(--color-principal-oscuro); font-weight: 600; text-decoration: none;
-  }
+  .ini-proximo .boton { position: static; background: #fff; color: var(--color-principal-oscuro); }
 
-  /* Último evento */
-  .ini-cifras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .ini-cifras div { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--radio); background: var(--color-fondo); min-width: 0; }
-  .ini-cifras small { color: var(--color-texto-suave); font-size: 0.8rem; }
-  .ini-cifras strong { font-size: 1.25rem; overflow-wrap: anywhere; }
-  .ini-nota { margin: 8px 0 0; font-size: 0.85rem; }
+  /* Cifras */
+  .inicio .ini-cifra { display: grid; align-content: start; gap: 4px; color: inherit; text-decoration: none; }
+  .ini-cifra > span:first-child { min-height: 2.6em; padding-right: 42px; color: var(--color-texto-suave); font-size: 0.85rem; line-height: 1.3; }
+  .ini-cifra .cuadro { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 10px; }
+  .ini-cifra .cuadro .icono { width: 18px; height: 18px; }
+  .ini-cifra strong { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; }
+  .ini-cifra small { display: flex; align-items: center; gap: 5px; color: var(--color-texto-suave); font-size: 0.8rem; font-weight: 550; line-height: 1.3; }
+  .ini-cifra .bien { color: var(--color-bien); }
+  .ini-cifra .mal { color: var(--color-mal); }
+  .ini-cifra small .icono { width: 15px; height: 15px; }
+
+  /* Calendario */
+  .ini-calendario { display: flex; flex-direction: column; }
+  .ini-calendario .boton { margin-top: auto; }
+  .ini-semana, .ini-dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
+  .ini-semana { color: var(--color-texto-suave); font-size: 0.75rem; font-weight: 600; }
+  .inicio .ini-dias { gap: 2px; margin: 4px 0 12px; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+  .ini-dias li { display: grid; place-items: center; height: 42px; border-radius: 10px; }
+  .ini-dias .ini-hoy { box-shadow: inset 0 0 0 1px var(--color-borde); font-weight: 700; }
+  .inicio .ini-dias button { position: relative; width: 100%; height: 100%; padding: 0; border-radius: 10px; background: var(--color-principal-suave); color: var(--color-principal-oscuro); font-weight: 700; }
+  .inicio .ini-dias button:hover, .inicio .ini-dias .ini-siguiente { background: var(--color-principal); color: #fff; }
+
+  .inicio .ini-dias .ini-ojo::after { content: ''; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border: 1.5px solid #fff; border-radius: 50%; background: var(--color-mal); }
+
+  /* Compras */
+  .ini-compras li { display: flex; align-items: center; gap: 10px; min-height: 50px; border-top: 1px solid var(--color-borde); font-weight: 550; }
+  .ini-compras li:first-child { border-top: none; }
+  .ini-compras i { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; box-shadow: inset 0 0 0 2px #c4c8ce; color: #fff; }
+  .ini-compras i .icono { width: 16px; height: 16px; stroke-width: 3; }
+  .ini-compras span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .ini-comprado i { background: var(--color-bien); box-shadow: none; }
+  .ini-comprado span { color: var(--color-texto-suave); text-decoration: line-through; }
+
+  /* Últimos eventos */
+  .ini-leyenda { display: flex; gap: 14px; color: var(--color-texto-suave); font-size: 0.8rem; }
+  .ini-leyenda span::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; background: var(--color-principal-claro); }
+  .ini-leyenda span + span::before { background: var(--color-principal); }
+  .inicio .ini-grafico { display: flex; gap: 6px; height: 180px; }
+  .ini-grafico li { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+  .ini-grafico b { font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+  .ini-grafico i { flex: none; display: flex; align-items: end; width: 100%; height: calc((100% - 46px) * var(--alto)); max-width: 52px; border-radius: 7px; overflow: hidden; background: var(--color-principal-claro); }
+  .ini-grafico i::after { content: ''; width: 100%; height: var(--ganado); background: var(--color-principal); }
+  .ini-grafico span { color: var(--color-texto-suave); font-size: 0.75rem; white-space: nowrap; }
+
+  /* Lo que más te deja */
+  .inicio .ini-deja ol { display: grid; gap: 12px; }
+  .ini-deja li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; font-weight: 550; }
+  .ini-deja li::after { content: ''; width: 100%; height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--color-principal) var(--parte), var(--color-gris) var(--parte)); }
+  .ini-deja b, .ini-compras b { font-weight: 650; font-variant-numeric: tabular-nums; }
+
+  @media (max-width: 379px) { .ini-cifra > span:first-child { padding-right: 36px; font-size: 0.8rem; } }
+  @media (max-width: 639px) { .ini-grafico li:nth-last-child(n + 6) { display: none; } }
+  /* Tablet: el calendario y las compras quedan lado a lado */
+  @media (min-width: 640px) {
+    .inicio { gap: 14px; }
+    .inicio > .ini-calendario, .inicio > .ini-lista-compras { display: flex; flex-direction: column; grid-column: span 1; }
+    .ini-cifra > span:first-child { min-height: 0; }
+  }
+  /* Computador: 12 columnas. Primero las cifras, como en un panel */
+  @media (min-width: 1000px) {
+    .inicio { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+    .inicio .tarjeta { padding: 18px 20px; }
+    .inicio > .ini-sin-cerrar { order: -2; }
+    .inicio > .ini-cifra { grid-column: span 3; order: -1; }
+    .ini-cifra strong { font-size: 1.55rem; }
+    .inicio > .ini-proximo { grid-column: span 5; min-height: 380px; }
+    .inicio > .ini-calendario { grid-column: span 4; }
+    .inicio > .ini-lista-compras { grid-column: span 3; }
+    .inicio > .ini-ultimos { grid-column: span 8; }
+    .inicio > .ini-deja { grid-column: span 4; }
+    .ini-proximo .dibujo-camion { position: static; order: 1; align-self: flex-end; width: min(240px, 62%); margin: auto 0; }
+    .ini-proximo > strong, .ini-proximo h2 { margin-right: 0; }
+    .ini-proximo h2 { font-size: 1.6rem; }
+    .ini-proximo .ini-pasos { order: 2; margin-top: 0; }
+    .ini-proximo .boton { order: 3; }
+    .inicio .ini-grafico { height: 220px; }
+  }
 `;
