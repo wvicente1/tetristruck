@@ -12,13 +12,14 @@
 // - negocio:    formulario con nombre, comuna y horario habitual.
 // - tipo:       formulario de un tipo de evento (nuevo o existente).
 // - contrasena: crear o cambiar la contraseña.
+// - olvide:     crear otra si se olvidó (olvide-contrasena.js).
 // - cuenta:     entrar o crear la cuenta del dueño en Firebase.
 // - asistente:  los 5 pasos de la configuración inicial. Aparece solo la primera vez.
 // Las revisiones están en js/logica/ajustes.js; leer y guardar, en ajustes-datos.js.
 
 import {
   existeNegocio, leerNegocio, guardarNegocio, leerContrasena, guardarContrasena, leerModo, guardarModo,
-  CLAVE_CONTRASENA, revisarSubida, subirDatosDelNavegador,
+  revisarSubida, subirDatosDelNavegador,
 } from './ajustes-datos.js';
 import {
   esperarConexion, volverAEsperar, recuperarContrasena, usuarioActual, iniciarSesionConCorreo, crearCuentaConCorreo, iniciarSesionConGoogle,
@@ -37,6 +38,7 @@ import { leerEventos as leerEventosDeLaCuenta, eventosYaSubidos, borrarEventosDe
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, limpiarEntero } from './calendario-ayudantes.js';
 import { AYUDA, NOMBRES } from '../ayuda.js';
+import { mostrarOlvide } from './olvide-contrasena.js';
 import { icono } from '../iconos.js';
 
 // ¿datos.js ya entrega los eventos desde la cuenta? Mientras no, no se promete ni se ofrece subirlos.
@@ -130,6 +132,7 @@ const VISTAS = {
   negocio: vistaNegocio,
   tipo: vistaTipo,
   contrasena: vistaContrasena,
+  olvide: () => '<section class="tarjeta"><div data-zona-olvide></div></section>',
   cuenta: vistaCuenta,
   asistente: vistaAsistente,
   sinDatos: vistaSinDatos,
@@ -154,7 +157,7 @@ function negocioActual() {
 // Después de guardar o cancelar: al asistente si está abierto; desde un tipo, a los tipos; si no, a la lista.
 function volver() {
   if (asistente) irA('asistente');
-  else irA(vista === 'tipo' ? 'tipos' : 'resumen');
+  else irA({ tipo: 'tipos', olvide: 'contrasena' }[vista] ?? 'resumen');
 }
 
 function buscarProducto(id) {
@@ -238,7 +241,7 @@ function conListaAlLado(cuerpo) {
     <div class="aju-partes ${enLista ? 'aju-en-lista' : ''}">
       <div class="aju-opciones">${listaDeAjustes()}</div>
       <div class="aju-vista">
-        ${enLista ? '' : `<button type="button" class="boton-texto aju-solo-chico" data-accion="volver">${icono('vuelve')}${vista === 'tipo' ? 'Tipos de evento' : 'Ajustes'}</button>`}
+        ${enLista ? '' : `<button type="button" class="boton-texto aju-solo-chico" data-accion="volver">${icono('vuelve')}${{ tipo: 'Tipos de evento', olvide: 'Contraseña' }[vista] ?? 'Ajustes'}</button>`}
         ${cuerpo}
       </div>
     </div>`;
@@ -263,7 +266,7 @@ function listaDeAjustes() {
     <section class="tarjeta"><h2>Tu cuenta</h2><ul class="lista">
       ${opcion({ accion: 'ver-cuenta', dibujo: 'persona', color: 'carbon', nombre: 'Cuenta', vistas: ['resumen', 'miCuenta', 'cuenta'],
         detalle: `<span data-zona-estado>${estadoDeLaCuenta()}</span>` })}
-      ${opcion({ accion: 'abrir-contrasena', dibujo: 'candado', color: 'cafe', nombre: 'Contraseña del dueño', vistas: ['contrasena'],
+      ${opcion({ accion: 'abrir-contrasena', dibujo: 'candado', color: 'cafe', nombre: 'Contraseña del dueño', vistas: ['contrasena', 'olvide'],
         detalle: contrasena ? 'Creada' : 'Todavía no la creas' })}
     </ul></section>
     <section class="tarjeta"><h2>Ayuda</h2><ul class="lista">
@@ -314,19 +317,24 @@ function avisoSinCifrado() {
       una dirección que empiece con <strong>https://</strong>, o con <strong>localhost</strong> en el computador.</p>`;
 }
 
-function ayudaOlvido() {
-  return `
-    <details class="aju-detalles" data-seccion="olvido">
-      <summary>¿Y si se me olvida?</summary>
-      <p>Se borra solo la contraseña y después creas otra. En Chrome, en el computador:</p>
-      <ol>
-        <li>Abre esta app y aprieta <strong>F12</strong>.</li>
-        <li>Entra a <strong>Aplicación</strong> → <strong>Almacenamiento local</strong> y elige la dirección de la app.</li>
-        <li>Busca la clave <code>${CLAVE_CONTRASENA}</code>, haz clic en ella y aprieta <strong>Suprimir</strong>.</li>
-        <li>Recarga la página y crea una contraseña nueva aquí.</li>
-      </ol>
-      <p><strong>Borra solo esa clave.</strong> Así no pierdes el menú, la bodega, los eventos ni la contabilidad.</p>
-    </details>`;
+// Sin una cuenta no hay cómo confirmar quién es el dueño: mejor saberlo antes de olvidarla.
+function avisoRecuperar() {
+  if (usandoCuenta()) return '';
+  return `<p class="mensaje ojo">Entra con tu cuenta para poder recuperarla si la olvidas.
+    ${asistente ? '' : '<button type="button" class="boton-texto" data-accion="ver-cuenta">Entrar</button>'}</p>`;
+}
+
+function abrirOlvide() {
+  mensaje = '';
+  irA('olvide');
+  mostrarOlvide(raiz.querySelector('[data-zona-olvide]'), {
+    alCancelar: () => irA('contrasena'),
+    alTerminar: (nueva) => {
+      contrasena = nueva;
+      mensaje = '✓ Contraseña cambiada';
+      irA('resumen');
+    },
+  });
 }
 
 // ---------- Cuenta del dueño (Firebase) ----------
@@ -826,8 +834,9 @@ function vistaContrasena() {
     <section class="tarjeta">
       <h2>${contrasena ? 'Cambiar la contraseña del dueño' : 'Crear la contraseña del dueño'}</h2>
       ${sePuedeUsarContrasena() ? camposContrasena() : avisoSinCifrado()}
-      <p class="texto-suave">La pide el botón Dueño para salir de Caja y Cocina. Anótala en un lugar seguro.</p>
-      ${ayudaOlvido()}
+      ${contrasena ? '<button type="button" class="boton-texto" data-accion="abrir-olvide">Olvidé mi contraseña</button>' : ''}
+      <p class="texto-suave">La pide el botón Dueño para salir de Caja y Cocina.</p>
+      ${avisoRecuperar()}
     </section>
     <div class="aju-botones aju-acciones" ${sePuedeUsarContrasena() ? '' : 'hidden'}>
       <button type="button" class="boton" data-accion="guardar-contrasena">Guardar</button>
@@ -939,7 +948,7 @@ function pasoContrasena() {
     <p>${contrasena ? 'Ya tienes una. Para dejarla igual, no escribas nada.'
       : 'Para volver al modo dueño desde Caja y Cocina. Si prefieres hacerlo después, déjala en blanco.'}</p>
     ${camposContrasena()}
-    ${ayudaOlvido()}`;
+    ${avisoRecuperar()}`;
 }
 
 function cambiarPaso(cambio) {
@@ -1004,6 +1013,7 @@ const ACCIONES = {
   'confirmar-eliminar': eliminarTipo,
   'cancelar-confirmacion': () => { confirmar = null; dibujar(); },
   'abrir-contrasena': () => { mensaje = ''; irA('contrasena'); },
+  'abrir-olvide': abrirOlvide,
   'guardar-contrasena': guardarNuevaContrasena,
   'abrir-asistente': abrirAsistente,
   'paso-atras': () => cambiarPaso(-1),

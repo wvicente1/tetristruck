@@ -3,7 +3,8 @@
 // Simon (js/logica/ajustes.js y js/pestanas/ajustes-datos.js).
 //
 // - Modo dueño: el botón dice "Atender" y pasa a operación sin preguntar nada.
-// - Modo operación: el botón dice "Dueño" y pide la contraseña (si el dueño creó una).
+// - Modo operación: el botón dice "Dueño" y pide la contraseña (si el dueño creó una). Si se le olvidó, puede
+//   crear otra confirmando que es él con su cuenta (js/pestanas/olvide-contrasena.js).
 // El modo queda guardado en el dispositivo: al recargar la página se mantiene.
 //
 // OJO: evita que un trabajador entre por accidente, pero no es seguridad de verdad. Quien sepa abrir
@@ -12,6 +13,7 @@
 import { leerModo, guardarModo, leerContrasena } from './pestanas/ajustes-datos.js';
 import { revisarContrasena, sePuedeUsarContrasena } from './logica/ajustes.js';
 import { icono } from './iconos.js';
+import { mostrarOlvide } from './pestanas/olvide-contrasena.js';
 
 let modo = 'dueno';
 let boton;
@@ -73,7 +75,8 @@ async function pedirVolver() {
       ${hayContrasena
         ? `<label>Contraseña del dueño
             <input type="password" name="contrasena" autocomplete="current-password" maxlength="64" required>
-          </label>`
+          </label>
+          <button type="button" class="boton-texto" data-olvide-abrir>Olvidé mi contraseña</button>`
         : '<p>Todavía no hay una contraseña, así que cualquiera puede entrar. Puedes crearla en Ajustes.</p>'}
       <p class="modo-problema" role="alert" data-problema></p>
       <div class="modo-botones">
@@ -82,11 +85,24 @@ async function pedirVolver() {
       </div>
     </form>`;
   dialogo.querySelector('[data-cancelar]').addEventListener('click', () => dialogo.close());
+  dialogo.querySelector('[data-olvide-abrir]')?.addEventListener('click', olvideLaContrasena);
   dialogo.querySelector('form').addEventListener('submit', (envio) => {
     envio.preventDefault();
     intentarEntrar(envio.target);
   });
   dialogo.showModal();
+}
+
+function olvideLaContrasena() {
+  const zona = document.createElement('div');
+  dialogo.replaceChildren(zona);
+  mostrarOlvide(zona, {
+    alCancelar: () => dialogo.close(),
+    alTerminar: () => {
+      dialogo.close();
+      cambiarModo('dueno');
+    },
+  });
 }
 
 async function intentarEntrar(formulario) {

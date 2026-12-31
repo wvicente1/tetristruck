@@ -904,6 +904,8 @@ const MENSAJES = {
   'auth/email-already-in-use': 'Ya existe una cuenta con ese correo. Prueba con "Entrar".',
   'auth/weak-password': `La contraseña es muy corta o muy fácil. Usa al menos ${MINIMO_CLAVE_CUENTA} caracteres.`,
   'auth/password-does-not-meet-requirements': 'La contraseña no cumple lo que pide la cuenta. Prueba con una más larga.',
+  'auth/user-mismatch': 'Esa no es la cuenta que está abierta en este dispositivo.',
+  'sin-sesion': 'La sesión de tu cuenta se cerró. Vuelve a entrar en Ajustes.',
   'auth/too-many-requests': 'Demasiados intentos. Espera unos minutos y vuelve a probar.',
   'auth/user-disabled': 'Esta cuenta está desactivada.',
   'auth/popup-blocked': 'El navegador bloqueó la ventana de Google. Permite las ventanas emergentes y prueba de nuevo.',

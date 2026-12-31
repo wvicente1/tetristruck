@@ -160,6 +160,7 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
   - **En modo dueño** muestra "Atender": al tocarlo pasa a modo operación **sin pedir contraseña**, y la barra queda solo con Caja y Cocina.
   - **En modo operación** muestra "🔒 Dueño": al tocarlo **pide la contraseña del dueño**. Si es correcta, vuelven todas las pestañas; si no, se queda en operación.
   - **El modo queda guardado en el dispositivo:** al recargar la página sigue en el mismo modo.
+  - **"Olvidé mi contraseña"** (*Vicente, 31-12-2026*; `js/pestanas/olvide-contrasena.js`): en el cuadro del botón Dueño y en Ajustes. Confirma que es el dueño con la cuenta abierta (Google o la clave de su correo) y deja crear otra. Necesita internet. Sin una cuenta abierta no se puede recuperar en el celular, y Ajustes lo avisa al crearla.
 
 **Pestañas:** Inicio · Calendario · Caja · Cocina · Inventario · Menú · Reportes · Contabilidad · Ajustes.
 - *Cambió con el rediseño del 31-12-2026 (sección 3): ya no hay botón "Más", y los apartados se juntan en 5 grupos.* Decisión anterior, del 14-12-2026: **la barra de pestañas va abajo.** En modo dueño muestra **Inicio · Calendario · Caja · Cocina · Más**; "Más" abre un panel con **Inventario, Menú, Reportes, Contabilidad y Ajustes** (las que se usan menos). En modo operación muestra **solo Caja y Cocina**; Cierre se abre desde Caja (`#cierre`). Reemplaza a la barra lateral izquierda, que dejaba poco ancho en celular.

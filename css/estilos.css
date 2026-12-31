@@ -241,6 +241,36 @@ a {
   gap: 8px;
 }
 
+/* "Olvidé mi contraseña" (js/pestanas/olvide-contrasena.js) */
+.olvide,
+.olvide form {
+  display: grid;
+  gap: 10px;
+}
+
+.olvide :is(h2, p, .campo) {
+  margin: 0;
+}
+
+.olvide h2 {
+  font-size: 1.125rem;
+}
+
+.olvide p {
+  overflow-wrap: anywhere;
+}
+
+.olvide summary {
+  padding: 8px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.olvide ol {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
 /* Ayuda: en celular sale desde abajo; en pantallas grandes, al centro */
 .dialogo-ayuda {
   width: 100%;

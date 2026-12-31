@@ -43,6 +43,7 @@ export const AYUDA = {
     { pregunta: '¿Para qué son los tipos de evento?', respuesta: 'Para comparar ferias con ferias y conciertos con conciertos al sugerirte cuánto llevar.' },
     { pregunta: '¿Tengo que escribir cuántas unidades vendo de cada producto?', respuesta: 'No. Si las dejas en blanco, la app reparte lo que vendes en total según cuánto se vende cada uno.' },
     { pregunta: '¿Para qué es la contraseña del dueño?', respuesta: 'Para que el equipo no salga de Caja y Cocina por accidente. No es seguridad de verdad: quien sepa usar las herramientas del navegador puede saltársela.' },
+    { pregunta: '¿Y si olvido la contraseña del dueño?', respuesta: 'Toca «Olvidé mi contraseña» y confirma que eres tú con tu cuenta. Necesitas internet y tener la cuenta abierta.' },
     { pregunta: '¿Qué ve quien usa mi celular?', respuesta: 'Usa tu sesión. El botón Atender esconde las otras pantallas, pero no impide de verdad ver la contabilidad.' },
     { pregunta: '¿Puedo usar dos celulares a la vez?', respuesta: 'Sí. Lo que guardas en uno no borra lo del otro. Si cambian el mismo dato, queda lo último que se sube.' },
     { pregunta: '¿Y si no tengo internet?', respuesta: 'Los cambios quedan en el dispositivo y se suben cuando vuelve la señal con la app abierta.' },
