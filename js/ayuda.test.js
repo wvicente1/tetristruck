@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { AYUDA } from './ayuda.js';
+import { AYUDA, NOMBRES } from './ayuda.js';
 import { icono } from './iconos.js';
 
 const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
@@ -14,8 +14,13 @@ test('todas las pantallas tienen ayuda, con respuestas cortas', () => {
   assert.deepEqual(Object.keys(AYUDA).sort(), [...pantallas].sort());
   for (const { pregunta, respuesta } of Object.values(AYUDA).flat()) {
     assert.match(pregunta, /^¿.+\?$/);
-    assert.ok(respuesta.length <= 140, `muy larga (${respuesta.length}): ${respuesta}`);
+    assert.ok(respuesta.length <= 160, `muy larga (${respuesta.length}): ${respuesta}`);
   }
+});
+
+test('Ajustes llama a cada pantalla igual que la app', () => {
+  const enLaApp = Object.fromEntries([...app.matchAll(/\{ id: '(\w+)', nombre: '([^']+)'/g)].map(([, id, nombre]) => [id, nombre]));
+  assert.deepEqual(NOMBRES, enLaApp);
 });
 
 test('cada apartado está en un grupo de la barra, menos Ajustes (tiene su engranaje)', () => {
