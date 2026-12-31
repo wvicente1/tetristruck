@@ -105,6 +105,7 @@ const cierre = {
 };
 const PROXIMO = evento('proximo', { fecha: dia(2) });
 const CERRADO = veneno('cerrado');
+const SIN_CARGA = evento('sin-carga', { fecha: dia(4), lugar: veneno('sin-lugar'), carga: undefined, compras: undefined });
 
 guardado.set('tetristruck-menu', JSON.stringify(menu));
 guardado.set('tetristruck-bodega-prueba', JSON.stringify({ [INSUMO]: 3 }));
@@ -200,10 +201,18 @@ test('los formularios no ejecutan código guardado', async () => {
   revisar(await tocar({ accion: 'editar', id: PROXIMO.id }), 'lugar&quot;', 'producto-id&quot;');
 });
 
-test('un enlace a Inventario abre directo la carga de ese evento', async () => {
+test('un enlace a Inventario abre la carga de ese evento, nunca la de otro', async () => {
   const { pedirVista } = await import('./pestanas/inventario.js');
   pedirVista('carga', PROXIMO.id);
   revisar(await abrir('inventario'), 'Marca lo que sube', 'proximo&quot;');
+  // Sin carga: se dice que falta elegirla, en vez de abrir la de otro evento (PR #73).
+  guardado.set('tetristruck-eventos', JSON.stringify([...JSON.parse(guardado.get('tetristruck-eventos')), SIN_CARGA]));
+  pedirVista('carga', SIN_CARGA.id);
+  const sinCarga = await abrir('inventario');
+  revisar(sinCarga, 'Primero elige cuánto llevar', 'sin-lugar&quot;');
+  assert.ok(!sinCarga.includes('Marca lo que sube'));
+  pedirVista('carga', 'borrado-en-otro-celular');
+  revisar(await abrir('inventario'), 'Ese evento ya no existe');
   const otraVez = await abrir('inventario');   // el pedido se atiende una sola vez
   assert.ok(!otraVez.includes('Marca lo que sube'));
 });

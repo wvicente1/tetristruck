@@ -14,6 +14,7 @@ import { leerMenu, guardarMenu } from './menu-datos.js';
 import { tarjetaSinDatos } from './sin-datos.js';
 import { leerBodega, agregarVarios } from '../logica/stock.js';
 import { leerEventos, leerEvento, guardarEvento } from '../datos.js';
+import { abrirEnCalendario } from './calendario.js';
 import { idDesdeNombre, DESTINOS } from '../logica/menu.js';
 import { textoHorario, fechaComoTexto } from '../logica/eventos.js';
 import {
@@ -51,6 +52,7 @@ let aviso = '';             // aviso rojo (ej.: no se pudo confirmar)
 let conteoBodega = {};      // { insumoId: texto escrito } en la vista Bodega
 let eventos = [];           // eventos con carga elegida
 let eventoId = null;        // evento elegido en "Cargar camión"
+let eventoSinCarga = null;  // se pidió cargar este evento, pero todavía no se elige cuánto llevar
 let checklist = [];         // [{ insumoId, cantidad, subido }]
 let comprometido = {};      // { insumoId: cantidad } que van a sacar de la bodega los próximos eventos
 let pedido = null;          // { vista, id }: qué abrir al mostrarse (ver pedirVista)
@@ -64,10 +66,8 @@ export function pedirVista(vistaPedida, id = null) {
 async function atenderPedido() {
   const { vista: vistaPedida, id } = pedido;
   pedido = null;
-  if (vistaPedida === 'carga') {
-    eventoId = id ?? eventoId;
-    await abrirCarga();
-  } else if (vistaPedida === 'bodega') await abrirBodega();
+  if (vistaPedida === 'carga') await abrirCarga(id);
+  else if (vistaPedida === 'bodega') await abrirBodega();
   else if (buscarInsumo(id)) abrirEditor(buscarInsumo(id));
   else dibujar();
 }
@@ -427,11 +427,31 @@ async function guardarBodega() {
 
 // ---------- Vista: cargar el camión ----------
 
-async function abrirCarga() {
-  [eventos, bodega] = await Promise.all([leerEventos().then(eventosConCarga), leerBodega()]);
-  const actual = eventos.find((e) => e.id === eventoId) ?? eventoPorDefecto(eventos, fechaComoTexto());
+// "idPedido": el evento desde el que se tocó "Cargar el camión". Si no se puede cargar se avisa: nunca se
+// abre otro en su lugar sin decirlo, porque se podría confirmar la carga del evento equivocado.
+async function abrirCarga(idPedido = null) {
+  const [todos, bodegaActual] = await Promise.all([leerEventos(), leerBodega()]);
+  eventos = eventosConCarga(todos);
+  bodega = bodegaActual;
+  const buscado = idPedido ?? eventoId;
+  const actual = eventos.find((e) => e.id === buscado) ?? eventoPorDefecto(eventos, fechaComoTexto());
   elegirEvento(actual?.id ?? null);
+  const pedidoAhora = todos.find((e) => e.id === idPedido);
+  eventoSinCarga = pedidoAhora && pedidoAhora !== actual ? pedidoAhora : null;
   irA('carga');
+  if (idPedido && !pedidoAhora) {
+    aviso = 'Ese evento ya no existe: se eliminó en otro lugar.';
+    dibujar();
+  }
+}
+
+function vistaSinCarga() {
+  return `
+    <section class="tarjeta">
+      <h2>Primero elige cuánto llevar</h2>
+      <p class="texto-suave">${escaparHtml(textoEvento(eventoSinCarga))} todavía no tiene carga.</p>
+      <button type="button" class="boton ancho" data-accion="elegir-carga">Elegir cuánto llevar</button>
+    </section>`;
 }
 
 function eventoElegido() {
@@ -459,6 +479,7 @@ function textoFechaHora(iso) {
 }
 
 function vistaCarga() {
+  if (eventoSinCarga) return vistaSinCarga();
   if (eventos.length === 0) {
     return `
       ${cajaMensajes()}
@@ -562,6 +583,10 @@ function avisoDeFila(item, indice) {
 function zonaConfirmar() {
   const { problemas, faltantes } = revisarChecklist(checklist, bodega, nombreDe);
   const sinMarcar = checklist.filter((item) => item.cantidad > 0 && !item.subido).length;
+  if (checklist.every((item) => item.cantidad === 0)) {
+    return `<p>Todo está en 0. Marca tus compras o corrige la bodega.</p>
+      <button type="button" class="boton" disabled>No hay nada que cargar</button>`;
+  }
   let texto = 'Confirmar carga';
   if (problemas.length > 0) texto = 'Revisa las cantidades';
   if (faltantes.length > 0) texto = faltantes.length === 1 ? 'No alcanza 1 insumo' : `No alcanzan ${faltantes.length} insumos`;
@@ -661,6 +686,7 @@ async function alHacerClic(evento) {
   else if (accion === 'cancelar-confirmacion') { confirmar = null; dibujar(); }
   else if (accion === 'confirmar-eliminar') await eliminarInsumo();
   else if (accion === 'guardar-bodega') await guardarBodega();
+  else if (accion === 'elegir-carga') abrirEnCalendario('carga', eventoSinCarga.id);
   else if (accion === 'usar-bodega') llevarLoQueHay([Number(boton.dataset.indice)]);
   else if (accion === 'usar-bodega-todo') llevarLoQueHay([...checklist.keys()]);
   else if (accion === 'marcar-todo') {
@@ -738,7 +764,8 @@ const ESTILOS = `
   .fila-texto .etiqueta { display: inline-block; padding: 0 8px; }
   .fila-texto small.mal { color: var(--color-mal); font-weight: 600; }
   .inv-errores ul { margin: 4px 0 0; padding-left: 1.25rem; font-weight: 500; }
-  .inv-guardar p { margin: 12px 0 0; font-weight: 600; }
+  .inv-guardar { flex-wrap: wrap; }
+  .inv-guardar p { flex: 1 1 100%; margin: 0; font-weight: 600; }
   .inv-guardar:empty { display: none; }
   .inv-carga .mensaje { margin: 0 0 8px; }
   .inv-check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
