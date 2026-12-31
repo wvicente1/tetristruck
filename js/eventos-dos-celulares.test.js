@@ -177,7 +177,11 @@ const FUENTES = (letra) => ({
   'firebase-config.js': 'export const firebaseConfig = { apiKey: "x", projectId: "x" };',
   'firebase-app.js': 'export const getApps = () => []; export const initializeApp = () => ({});',
   'firebase-auth.js': `const c = globalThis.celulares.${letra}; export const getAuth = () => c.auth;
-    export const onAuthStateChanged = (auth, avisar) => { c.sesionCambio = avisar; }; export const signOut = async () => { c.auth.currentUser = null; };`,
+    export const onAuthStateChanged = (auth, avisar) => { c.sesionCambio = avisar; }; export const signOut = async () => { c.auth.currentUser = null; };
+    export const EmailAuthProvider = { credential: (correo, clave) => ({ correo, clave }) };
+    export const reauthenticateWithCredential = async (usuario, { correo, clave }) => {
+      if (correo !== usuario.email || clave !== 'clave-buena') throw Object.assign(new Error('x'), { code: 'auth/wrong-password' });
+    };`,
   'firebase-firestore.js': `const c = globalThis.celulares.${letra};
     export const initializeFirestore = () => ({}); export const persistentLocalCache = () => 0;
     export const persistentMultipleTabManager = () => 0;
@@ -1115,6 +1119,18 @@ test('al cerrar sesión se borran las copias, pero no los pendientes', opciones,
   assert.equal((await A.datos.leerEventos())[0].lugar, 'Parque');
   await A.subir();
   assert.equal(enNube().contenido.lugar, 'Parque');
+});
+
+test('confirmar que es el dueño: solo con la clave de la cuenta abierta, y sin tocar la sesión ni los datos', opciones, async () => {
+  await A.abrir();
+  await A.datos.leerEventos();
+  await A.firebase.conectarFirebase();
+  await assert.rejects(A.firebase.confirmarConClave('otra'), { code: 'auth/wrong-password' });
+  await A.firebase.confirmarConClave('clave-buena');
+  assert.equal(A.firebase.usuarioActual().uid, UID);
+  assert.equal((await A.datos.leerEventos())[0].id, 'feria');
+  await A.firebase.cerrarSesion();
+  await assert.rejects(A.firebase.confirmarConClave('clave-buena'), { code: 'sin-sesion' });
 });
 
 test('si se cierra la sesión con un evento abierto en pantalla, no se guarda en el lado equivocado', opciones, async () => {

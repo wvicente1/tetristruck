@@ -1,12 +1,13 @@
-// Pestaña Calendario: crear, ver, editar y eliminar eventos, y abrir su sugerencia de carga
-// (calendario-carga.js) y su lista de compras (calendario-compras.js).
-// Responsable: Vicente (Persona 2).
+// Apartado Eventos: el calendario del mes, los eventos que vienen y los pasados.
+// Al tocar un evento se abre con todo lo suyo: sus pasos, cuánto llevar (calendario-carga.js) y sus compras
+// (calendario-compras.js). También crea, edita y elimina eventos.
+// Responsable: Vicente (Persona 2). En la pantalla se llama "Eventos"; su dirección sigue siendo #calendario.
 //
 // De dónde vienen los datos:
 // - Eventos creados aquí: se guardan con js/datos.js (en la cuenta del dueño o, sin sesión, en el navegador).
 // - Productos y precios base: del Menú. Tipos de evento y horario habitual: de Ajustes (Simon).
-//   Se leen cada vez que se abre el Calendario, para ver los cambios del dueño.
-// - Eventos pasados: datos-simulados/eventos-pasados.js (15 eventos inventados, solo para ver).
+//   Se leen cada vez que se abre, para ver los cambios del dueño.
+// - Eventos pasados: datos-simulados/eventos-pasados.js (15 eventos inventados, marcados como "Ejemplo").
 
 import { leerEventos, leerEvento, guardarEvento, eliminarEvento, leerMenu, leerNegocio, leerBodega } from '../datos.js';
 import {
@@ -14,16 +15,21 @@ import {
   terminaAlDiaSiguiente, textoHorario, conCambiosDelFormulario, motivoParaNoEliminar,
   separarPorMenu, nombresDeTipos, motivoParaNoEditar,
 } from '../logica/eventos.js';
+import { pasosDelEvento } from '../logica/inicio.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, partesDeFecha, leerNumero, limpiarEntero } from './calendario-ayudantes.js';
-import { mostrarCarga, ESTILOS_CARGA } from './calendario-carga.js';
+import { mostrarCarga, ponerAlDiaLaBodega, ESTILOS_CARGA } from './calendario-carga.js';
 import { mostrarCompras, ESTILOS_COMPRAS } from './calendario-compras.js';
+import { dibujarMes, nombreDelMes, conMayuscula, sumarMeses } from './mes.js';
 import { resumenCompras } from '../logica/compras.js';
 import { cargaConfirmada } from '../logica/inventario.js';
 import { agruparPorCategoria } from '../logica/menu.js';
 import { porQueRevisarCarga, cambiaLaSugerencia } from '../logica/reservas.js';
 import { tarjetaDeError, textoNoSeGuardo } from './aviso-error.js';
 import { crearAvisoEventos } from './aviso-eventos.js';
+import { icono } from '../iconos.js';
+
+const PASADOS_A_LA_VISTA = 4;
 
 let raiz = null;
 let avisoEventos = null;      // eventos de este dispositivo que no están en la cuenta (solo en la lista)
@@ -31,13 +37,16 @@ let ocupado = false;          // mientras se guarda algo, un segundo toque no ha
 let productos = [];           // los del Menú
 let eventosGuardados = [];    // para proponer el horario del último evento de cada tipo
 let negocio = { tiposEvento: [] };  // lo que el dueño configuró en Ajustes
-let vista = 'lista';          // "lista", "formulario", "carga" o "compras"
+let vista = 'lista';          // "lista", "evento" o "formulario"
+let mesALaVista = null;       // "2027-01", el mes del calendario. null: el del próximo evento
+let todosLosPasados = false;  // si se tocó "Ver todos"
 let borrador = null;          // el evento que se está creando o editando
-let eventoAbierto = null;     // el evento cuya sugerencia de carga o lista de compras se está viendo
+let eventoAbierto = null;     // el evento que se está viendo
+let revisarAbierto = '';      // por qué hay que revisar su carga (ver porQueRevisarCarga)
 let productosTocados = false; // si el dueño ya cambió los productos a mano
 let problemas = [];           // lo que falta para poder guardar
-let mensaje = '';             // aviso arriba de la lista (ej: "Evento guardado")
-let pedido = null;            // vista que pidió otra pestaña (ej.: Inicio) para cuando se abra el Calendario
+let mensaje = null;           // aviso arriba: { texto, tono }, con tono "" (bien), "mal" u "ojo"
+let pedido = null;            // vista que pidió otra pestaña (ej.: Inicio) para cuando se abra Eventos
 
 // ---------- Ayudantes ----------
 
@@ -100,22 +109,33 @@ function alElegirTipo(nombreTipo) {
 function abrirFormulario(evento = null) {
   const motivo = evento ? motivoParaNoEditar(evento) : '';
   if (motivo) {
-    mensaje = `⚠️ ${motivo}`;
+    mensaje = { texto: motivo, tono: 'mal' };
     return;
   }
   vista = 'formulario';
   borrador = evento ? borradorDesdeEvento(evento) : borradorNuevo();
   productosTocados = Boolean(evento);
   problemas = [];
-  mensaje = '';
+  mensaje = null;
 }
 
-function volverALaLista(texto = '') {
+function volverALaLista(aviso = null) {
   vista = 'lista';
   borrador = null;
   eventoAbierto = null;
   problemas = [];
-  mensaje = texto;
+  mensaje = aviso;
+}
+
+function abrirEvento(evento, aviso = null) {
+  if (!evento) {
+    volverALaLista({ texto: 'Este evento ya no existe: se eliminó en otra ventana.', tono: 'mal' });
+    return;
+  }
+  vista = 'evento';
+  eventoAbierto = evento;
+  borrador = null;
+  mensaje = aviso;
 }
 
 async function guardar() {
@@ -127,21 +147,24 @@ async function guardar() {
   const guardado = nuevo ? null : await leerEvento(evento.id);
   const motivo = guardado ? motivoParaNoEditar(guardado) : '';   // pudo abrirse en Caja mientras se editaba
   if (motivo) {
-    volverALaLista(`⚠️ ${motivo}`);
+    volverALaLista({ texto: motivo, tono: 'mal' });
     return;
   }
-  await guardarEvento(guardado ? conCambiosDelFormulario(guardado, evento) : evento);
+  const listo = await guardarEvento(guardado ? conCambiosDelFormulario(guardado, evento) : evento);
   const revisar = guardado?.carga && !cargaConfirmada(guardado) && cambiaLaSugerencia(guardado, evento);
-  volverALaLista(nuevo ? '✓ Evento creado.'
-    : `✓ Cambios guardados.${revisar ? ' La sugerencia puede haber cambiado: revisa la carga.' : ''}`);
+  if (nuevo) abrirEvento(listo, { texto: 'Evento creado. Ahora elige cuánto llevar.' });
+  else abrirEvento(listo, { texto: `Cambios guardados.${revisar ? ' La sugerencia puede haber cambiado: revisa la carga.' : ''}`, tono: revisar ? 'ojo' : '' });
 }
 
 async function eliminar(id) {
   const evento = await leerEvento(id);
-  if (!evento) return;
+  if (!evento) {
+    volverALaLista();
+    return;
+  }
   const motivo = motivoParaNoEliminar(evento);
   if (motivo) {
-    mensaje = `⚠️ ${motivo}`;
+    mensaje = { texto: motivo, tono: 'mal' };
     return;
   }
   const { dia, mes } = partesDeFecha(evento.fecha);
@@ -151,68 +174,64 @@ async function eliminar(id) {
     : '';
   if (!confirm(`¿Eliminar el evento "${evento.tipo}" del ${dia} de ${mes}?${avisoCompras} No se puede deshacer.`)) return;
   await eliminarEvento(id);
-  mensaje = '🗑️ Evento eliminado.';
+  volverALaLista({ texto: 'Evento eliminado.' });
 }
 
 // ---------- Pantalla: lista ----------
 
-// Botón de la lista de compras: solo aparece cuando ya se eligió la carga.
-function botonCompras(evento, revisar) {
-  if (!evento.carga) return '';
-  const { total, comprados } = resumenCompras(evento.compras);
-  if (revisar && total === 0) return '';   // primero hay que revisar la carga
-  const listo = evento.compras && comprados === total && !revisar;
-  const texto = listo ? '✓ Todo comprado · ver compras' : `🛒 Lista de compras${evento.compras ? ` · ${comprados} de ${total}` : ''}`;
-  return `<button class="boton cal-boton-ancho ${listo ? 'cal-carga-lista' : ''}" data-accion="compras" data-id="${escaparHtml(evento.id)}">${texto}</button>`;
+function dibujarMensaje() {
+  return mensaje ? `<p class="mensaje ${mensaje.tono ?? ''}" role="status">${escaparHtml(mensaje.texto)}</p>` : '';
 }
 
-function textoBotonCarga(evento, revisar) {
-  if (revisar) return '⚠️ Revisa la carga';   // el motivo se explica al abrirla
-  if (cargaConfirmada(evento)) return '🚚 Camión cargado · ver carga';
-  return evento.carga ? '✓ Carga elegida · ver o cambiar' : 'Sugerencia de carga';
+// Lo que le falta a un evento, en pocas palabras: [texto, tono].
+function estadoDelEvento(evento, revisar) {
+  const { comprados, total } = resumenCompras(evento.compras);
+  return {
+    'en-curso': ['Atendiendo', 'bien'],
+    revisar: ['Revisa la carga', 'mal'],
+    carga: ['Elegir carga', ''],
+    compras: [evento.compras ? `Compras ${comprados} de ${total}` : 'Ver compras', 'ojo'],
+    camion: ['Cargar camión', 'ojo'],
+    atender: ['Listo', 'bien'],
+  }[pasosDelEvento(evento, revisar).actual];
 }
 
-// Un evento que se está atendiendo no se edita ni se elimina: solo se vuelve a Caja.
-function botonesEditar(evento) {
-  if (evento.estado === 'en-curso') return '<a class="boton boton-secundario cal-boton-ancho" href="#caja">🟢 Se está atendiendo · ir a Caja</a>';
-  return `
-        <button class="boton boton-secundario" data-accion="editar" data-id="${escaparHtml(evento.id)}">Editar</button>
-        <button class="boton cal-boton-borrar" data-accion="eliminar" data-id="${escaparHtml(evento.id)}">Eliminar</button>`;
-}
-
-// "datos" es lo que se necesita para saber si la carga sigue sirviendo (ver porQueRevisarCarga).
-function dibujarEventoProximo(evento, datos) {
+function dibujarFecha(evento, clase = '') {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
-  const cantidad = evento.productos.length;
-  const revisar = porQueRevisarCarga(evento, datos);
+  return `<span class="fecha-dia ${clase}">${clase ? mes : semana}<strong>${dia}</strong></span>`;
+}
+
+function dibujarEventoProximo(evento, revisar) {
+  const [texto, tono] = estadoDelEvento(evento, revisar);
   return `
-    <li class="cal-evento">
-      <div class="cal-fecha" aria-hidden="true"><small>${semana}</small><strong>${dia}</strong><small>${mes}</small></div>
-      <div class="cal-info">
-        <strong>${escaparHtml(evento.tipo)}</strong>
-        <span>${escaparHtml(textoHorario(evento))} · ${escaparHtml(evento.lugar)}</span>
-        <span class="texto-suave">Asistencia ${escaparHtml(evento.asistencia)} · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</span>
-      </div>
-      <div class="cal-acciones">
-        <button class="boton cal-boton-ancho ${evento.carga && !revisar ? 'cal-carga-lista' : ''}" data-accion="carga" data-id="${escaparHtml(evento.id)}">${textoBotonCarga(evento, revisar)}</button>
-        ${botonCompras(evento, revisar)}
-        ${botonesEditar(evento)}
-      </div>
+    <li><button type="button" class="fila" data-accion="abrir" data-id="${escaparHtml(evento.id)}">
+      ${dibujarFecha(evento)}
+      <span class="fila-texto"><strong>${escaparHtml(evento.tipo)}</strong>
+        <small>${escaparHtml(evento.lugar)}</small><small>${escaparHtml(textoHorario(evento))}</small></span>
+      <span class="etiqueta ${tono}">${texto}</span>
+    </button></li>`;
+}
+
+function dibujarEventoPasado({ evento, ventas, cierre, ejemplo }) {
+  let monto = '<small>Sin ventas</small>';
+  if (cierre) {   // no cuenta los pedidos que quedaron por pagar
+    monto = `${formatoPesos(cierre.totalVendido)}<small class="${cierre.ganancia < 0 ? 'mal' : 'bien'}">${cierre.ganancia < 0 ? '−' : '+'}${formatoPesos(Math.abs(cierre.ganancia))}</small>`;
+  } else if (ventas) monto = `${formatoPesos(totalVendido(ventas))}<small class="mal">Sin cerrar</small>`;
+  return `
+    <li class="fila">
+      ${dibujarFecha(evento, 'pasada')}
+      <span class="fila-texto"><strong>${escaparHtml(evento.tipo)}${ejemplo ? ' <span class="etiqueta">Ejemplo</span>' : ''}</strong>
+        <small>${escaparHtml(evento.lugar)}</small></span>
+      <span class="fila-monto">${monto}</span>
     </li>`;
 }
 
-function dibujarEventoPasado({ evento, ventas, cierre }) {
-  const { dia, mes } = partesDeFecha(evento.fecha);
-  let vendido = 'sin ventas';
-  if (cierre) vendido = formatoPesos(cierre.totalVendido);  // no cuenta los pedidos que quedaron por pagar
-  else if (ventas) vendido = `${formatoPesos(totalVendido(ventas))} · sin cerrar`;
-  return `
-    <li class="cal-pasado">
-      <span class="cal-pasado-fecha">${dia} ${mes}</span>
-      <span class="cal-pasado-info"><strong>${escaparHtml(evento.tipo)}</strong> · ${escaparHtml(evento.lugar)}
-        <small class="texto-suave">Asistencia ${escaparHtml(evento.asistencia)}</small></span>
-      <span class="cal-pasado-total">${vendido}</span>
-    </li>`;
+// Pasados: los 15 simulados y los creados aquí que ya pasaron o se cerraron en Caja (con sus ventas).
+function juntarPasados(guardados) {
+  return [
+    ...eventosPasados.map((registro) => ({ ...registro, ejemplo: true })),
+    ...guardados.map((evento) => ({ evento, ventas: evento.ventas ?? null, cierre: evento.cierre ?? null })),
+  ].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha));
 }
 
 async function dibujarLista() {
@@ -220,31 +239,131 @@ async function dibujarLista() {
   const [eventos, bodega] = await Promise.all([leerEventos(), leerBodega()]);
   eventosGuardados = eventos;
   const guardados = separarPorFecha(eventos, hoy);
-  const datos = { eventos, bodega, hoy, idsDelMenu: new Set(productos.map((producto) => producto.id)) };
-  // Pasados: los 15 simulados y los creados aquí que ya pasaron o se cerraron en Caja (con sus ventas).
-  const pasados = [
-    ...eventosPasados,
-    ...guardados.pasados.map((evento) => ({ evento, ventas: evento.ventas ?? null, cierre: evento.cierre ?? null })),
-  ].sort((a, b) => b.evento.fecha.localeCompare(a.evento.fecha));
-
-  const proximos = guardados.proximos.length
-    ? `<ul class="cal-lista">${guardados.proximos.map((evento) => dibujarEventoProximo(evento, datos)).join('')}</ul>`
-    : '<p class="texto-suave">No hay eventos planificados. Crea el próximo para preparar la carga.</p>';
+  const datos = { eventos, bodega, hoy, idsDelMenu: idsDelMenu() };
+  const revisar = Object.fromEntries(guardados.proximos.map((evento) => [evento.id, porQueRevisarCarga(evento, datos)]));
+  const pasados = juntarPasados(guardados.pasados);
+  const mes = mesALaVista ?? (guardados.proximos[0]?.fecha ?? hoy).slice(0, 7);
+  const [ano] = mes.split('-');
 
   raiz.innerHTML = `
-    ${mensaje ? `<p class="cal-mensaje ${mensaje.startsWith('⚠️') ? 'cal-mensaje-error' : ''}" role="status">${mensaje}</p>` : ''}
+    ${dibujarMensaje()}
+    <div class="cal-columnas">
+      <section class="tarjeta cal-mes">
+        <div class="cabecera">
+          <button type="button" class="boton-redondo" data-accion="mes" data-id="-1" aria-label="Mes anterior">${icono('vuelve')}</button>
+          <h2>${conMayuscula(nombreDelMes(mes))} ${ano}</h2>
+          <button type="button" class="boton-redondo" data-accion="mes" data-id="1" aria-label="Mes siguiente">${icono('sigue')}</button>
+        </div>
+        ${dibujarMes({ mes, hoy, proximos: guardados.proximos, pasados: pasados.map(({ evento }) => evento),
+          conAviso: (evento) => estadoDelEvento(evento, revisar[evento.id])[1] === 'mal',
+          alTocar: (evento) => `data-accion="abrir" data-id="${escaparHtml(evento.id)}"` })}
+        <button type="button" class="boton ancho" data-accion="nuevo">${icono('mas')}Crear evento</button>
+      </section>
+      <section class="tarjeta">
+        <h2>Próximos</h2>
+        ${guardados.proximos.length
+          ? `<ul class="lista">${guardados.proximos.map((evento) => dibujarEventoProximo(evento, revisar[evento.id])).join('')}</ul>`
+          : '<p class="texto-suave">No hay eventos planificados.</p>'}
+      </section>
+    </div>
     <section class="tarjeta">
-      <div class="cal-cabeza">
-        <h2>Próximos eventos</h2>
-        <button class="boton" data-accion="nuevo">＋ Crear evento</button>
-      </div>
-      ${proximos}
-    </section>
-    <section class="tarjeta">
-      <h2>Eventos pasados</h2>
-      <p class="texto-suave">Los de octubre a diciembre son simulados, para probar la sugerencia de carga.</p>
-      <ul class="cal-lista">${pasados.map(dibujarEventoPasado).join('')}</ul>
+      <div class="cabecera"><h2>Pasados</h2>
+        <button type="button" class="boton-texto" data-accion="ver-pasados">${todosLosPasados ? 'Ver menos' : 'Ver todos'}</button></div>
+      <ul class="lista">${pasados.slice(0, todosLosPasados ? pasados.length : PASADOS_A_LA_VISTA).map(dibujarEventoPasado).join('')}</ul>
     </section>`;
+}
+
+const idsDelMenu = () => new Set(productos.map((producto) => producto.id));
+
+// ---------- Pantalla: un evento ----------
+
+const ETAPAS = { Carga: 'menu', Compras: 'carro', Camión: 'camion', Atender: 'tienda' };
+
+// Los 4 pasos. Carga y Compras bajan a su parte de la pantalla; Camión y Atender llevan a su apartado.
+function dibujarEtapas({ actual, pasos }) {
+  const lugar = { revisar: 0, carga: 0, compras: 1, camion: 2 }[actual] ?? 3;
+  return `<ol class="cal-etapas">${pasos.map(({ nombre, avance }, i) => {
+    const dibujo = `<i>${icono(avance === 1 ? 'listo' : ETAPAS[nombre])}</i>${nombre}`;
+    const clase = avance === 1 ? 'hecha' : i === lugar ? 'ahora' : '';
+    const destino = { Camión: '#inventario', Atender: '#caja' }[nombre];
+    return `<li class="${clase}">${destino ? `<a href="${destino}">${dibujo}</a>`
+      : `<button type="button" data-accion="ir-a" data-id="${nombre.toLowerCase()}">${dibujo}</button>`}</li>`;
+  }).join('')}</ol>`;
+}
+
+function botonSiguiente(actual) {
+  const [texto, ruta] = {
+    camion: ['Cargar el camión', 'inventario'], atender: ['Ir a Caja', 'caja'], 'en-curso': ['Seguir en Caja', 'caja'],
+  }[actual] ?? [];
+  return texto ? `<a class="boton ancho cal-siguiente" href="#${ruta}">${texto}</a>` : '';
+}
+
+function dibujarCabeza() {
+  const evento = eventoAbierto;
+  const { dia, mes, semana } = partesDeFecha(evento.fecha);
+  const pasos = pasosDelEvento(evento, revisarAbierto);
+  const cantidad = evento.productos.length;
+  const id = escaparHtml(evento.id);
+  raiz.querySelector('[data-zona="cabeza"]').innerHTML = `
+    ${dibujarMensaje()}
+    <section class="tarjeta">
+      <div class="cabecera cal-titulo">
+        <h2>${escaparHtml(evento.tipo)} en ${escaparHtml(evento.lugar)}</h2>
+        ${pasos.actual === 'en-curso' ? '<span class="etiqueta bien">Atendiendo</span>' : `
+        <button type="button" class="boton-redondo" data-accion="editar" data-id="${id}" aria-label="Editar evento" title="Editar">${icono('editar')}</button>
+        <button type="button" class="boton-redondo" data-accion="eliminar" data-id="${id}" aria-label="Eliminar evento" title="Eliminar">${icono('borrar')}</button>`}
+      </div>
+      <p class="texto-suave">${conMayuscula(semana)} ${dia} ${mes}, ${escaparHtml(textoHorario(evento))} · asistencia ${escaparHtml(evento.asistencia)}
+        · ${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</p>
+      ${dibujarEtapas(pasos)}
+      ${botonSiguiente(pasos.actual)}
+    </section>`;
+}
+
+// Por qué hay que revisar la carga del evento abierto, con los datos de este momento.
+async function revisarEventoAbierto() {
+  const [eventos, bodega] = await Promise.all([leerEventos(), leerBodega()]);
+  revisarAbierto = porQueRevisarCarga(eventoAbierto, { eventos, bodega, hoy: fechaComoTexto(), idsDelMenu: idsDelMenu() });
+}
+
+async function dibujarEvento() {
+  await revisarEventoAbierto();
+  const { actual } = pasosDelEvento(eventoAbierto, revisarAbierto);
+  const primero = ['carga', 'revisar'].includes(actual) ? '' : 'cal-compras-primero';   // en celular, arriba lo que toca
+  raiz.innerHTML = `
+    <button type="button" class="boton-texto" data-accion="lista">${icono('vuelve')}Eventos</button>
+    <div data-zona="cabeza"></div>
+    <div class="cal-columnas cal-evento ${primero}"><div data-zona="carga"></div><div data-zona="compras"></div></div>`;
+  dibujarCabeza();
+  await mostrarCarga(raiz.querySelector('[data-zona="carga"]'), eventoAbierto, { revisar: revisarAbierto, alGuardar: alGuardarCarga });
+  await dibujarCompras();
+}
+
+function dibujarCompras() {
+  return mostrarCompras(raiz.querySelector('[data-zona="compras"]'), eventoAbierto, { alCambiar: alCambiarCompras });
+}
+
+// La carga nueva cambia los pasos y la lista de compras.
+async function alGuardarCarga(evento) {
+  eventoAbierto = evento;
+  revisarAbierto = '';
+  mensaje = null;
+  dibujarCabeza();
+  await dibujarCompras();
+  if (evento.compras?.some((compra) => !compra.comprado)) bajarA('compras');
+}
+
+// Lo comprado entró a la bodega: cambian los pasos y lo que falta comprar para la carga.
+async function alCambiarCompras(evento) {
+  eventoAbierto = evento;
+  mensaje = null;
+  await revisarEventoAbierto();
+  dibujarCabeza();
+  await ponerAlDiaLaBodega();
+}
+
+function bajarA(zona) {
+  raiz.querySelector(`[data-zona="${zona}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ---------- Pantalla: formulario ----------
@@ -252,7 +371,7 @@ async function dibujarLista() {
 function dibujarProblemas() {
   if (problemas.length === 0) return '';
   return `
-    <div class="cal-problemas" role="alert">
+    <div class="mensaje mal" role="alert">
       <strong>Falta completar:</strong>
       <ul>${problemas.map((problema) => `<li>${problema}</li>`).join('')}</ul>
     </div>`;
@@ -295,13 +414,12 @@ function dibujarBorrados() {
   const { borrados } = separarPorMenu(elegidos, productos);
   if (borrados.length === 0) return '';
   return `
-    <div class="cal-problemas">
-      <strong>Ya no están en el Menú</strong>
-      <p>No entran en la sugerencia de carga. Quítalos, o vuelve a crearlos en el Menú.</p>
+    <div class="mensaje ojo">
+      <strong>Ya no están en el Menú: no entran en la carga</strong>
       <ul class="cal-productos">${borrados.map(({ productoId }) => `
         <li class="cal-borrado">
           <span>${escaparHtml(productoId)}</span>
-          <button class="boton cal-boton-borrar" data-accion="quitar-producto" data-id="${escaparHtml(productoId)}">Quitar</button>
+          <button type="button" class="boton boton-secundario" data-accion="quitar-producto" data-id="${escaparHtml(productoId)}">Quitar</button>
         </li>`).join('')}</ul>
     </div>`;
 }
@@ -316,7 +434,7 @@ function dibujarProductos() {
 // Aviso bajo el horario cuando el evento termina después de la medianoche.
 function notaHorario() {
   if (!borrador.horaInicio || !borrador.horaFin || !terminaAlDiaSiguiente(borrador)) return '';
-  return '🌙 Termina al día siguiente, después de la medianoche.';
+  return 'Termina al día siguiente, después de la medianoche.';
 }
 
 function dibujarFormulario() {
@@ -326,65 +444,40 @@ function dibujarFormulario() {
   const elegidos = Object.keys(borrador.precios).length;
 
   raiz.innerHTML = `
-    <section class="tarjeta">
-      <h2>${borrador.id ? 'Editar evento' : 'Nuevo evento'}</h2>
-      ${dibujarProblemas()}
-      ${cargaConfirmada(borrador)
-        ? '<p class="cal-nota">🚚 El camión ya está cargado. Si agregas productos, sus insumos no van en la carga.</p>' : ''}
-      <label class="cal-campo">Tipo de evento
-        <select data-campo="tipo"><option value="">Elige un tipo…</option>${opcionesTipo}</select>
-      </label>
-      <label class="cal-campo">Fecha
-        <input type="date" data-campo="fecha" min="${hoy}" value="${escaparHtml(borrador.fecha)}">
-      </label>
-      <div class="cal-horario">
-        <label class="cal-campo">Desde <input type="time" data-campo="horaInicio" value="${escaparHtml(borrador.horaInicio)}"></label>
-        <label class="cal-campo">Hasta <input type="time" data-campo="horaFin" value="${escaparHtml(borrador.horaFin)}"></label>
+    ${dibujarProblemas()}
+    <div class="cal-columnas cal-formulario">
+      <section class="tarjeta">
+        <h2>${borrador.id ? 'Editar evento' : 'Nuevo evento'}</h2>
+        <label class="campo">Tipo
+          <select data-campo="tipo"><option value="">Elige un tipo…</option>${opcionesTipo}</select>
+        </label>
+        <label class="campo">Fecha
+          <input type="date" data-campo="fecha" min="${hoy}" value="${escaparHtml(borrador.fecha)}">
+        </label>
+        <div class="cal-horario">
+          <label class="campo">Desde <input type="time" data-campo="horaInicio" value="${escaparHtml(borrador.horaInicio)}"></label>
+          <label class="campo">Hasta <input type="time" data-campo="horaFin" value="${escaparHtml(borrador.horaFin)}"></label>
+        </div>
+        <p class="cal-nota" id="cal-nota-horario">${notaHorario()}</p>
+        <label class="campo">Lugar
+          <input type="text" data-campo="lugar" maxlength="80" placeholder="Ej.: Plaza Ñuñoa" value="${escaparHtml(borrador.lugar)}">
+        </label>
+        <fieldset class="cal-asistencia">
+          <legend>Asistencia esperada</legend>
+          ${dibujarAsistencia()}
+        </fieldset>
+      </section>
+      <section class="tarjeta">
+        <div class="cabecera"><h2>Productos y precios</h2><span class="etiqueta">${elegidos} ${elegidos === 1 ? 'elegido' : 'elegidos'}</span></div>
+        ${cargaConfirmada(borrador)
+          ? '<p class="cal-nota">El camión ya está cargado. Si agregas productos, sus insumos no van en la carga.</p>' : ''}
+        ${dibujarProductos()}
+      </section>
+      <div class="acciones-fijas cal-botones">
+        <button type="button" class="boton" data-accion="guardar">Guardar evento</button>
+        <button type="button" class="boton boton-secundario" data-accion="cancelar">Cancelar</button>
       </div>
-      <p class="cal-nota" id="cal-nota-horario">${notaHorario()}</p>
-      <label class="cal-campo">Lugar
-        <input type="text" data-campo="lugar" maxlength="80" placeholder="Ej: Plaza Ñuñoa" value="${escaparHtml(borrador.lugar)}">
-      </label>
-      <fieldset class="cal-asistencia">
-        <legend>Asistencia esperada</legend>
-        ${dibujarAsistencia()}
-      </fieldset>
-    </section>
-    <section class="tarjeta">
-      <h2>Productos y precios</h2>
-      <p class="texto-suave">El precio parte del precio base. Cambiarlo afecta solo a este evento.</p>
-      <p class="cal-contador"><strong>${elegidos}</strong> ${elegidos === 1 ? 'producto elegido' : 'productos elegidos'}</p>
-      ${dibujarProductos()}
-    </section>
-    <div class="cal-botones">
-      <button class="boton" data-accion="guardar">Guardar evento</button>
-      <button class="boton boton-secundario" data-accion="cancelar">Cancelar</button>
     </div>`;
-}
-
-// ---------- Pantallas: sugerencia de carga y lista de compras ----------
-
-function volverDesdeOtraPantalla() {
-  volverALaLista();
-  dibujar();
-  document.getElementById('contenido')?.scrollTo(0, 0);
-}
-
-function abrirCompras(evento) {
-  vista = 'compras';
-  eventoAbierto = evento;
-  dibujar();
-  document.getElementById('contenido')?.scrollTo(0, 0);
-}
-
-async function dibujarCarga() {
-  raiz.innerHTML = '';
-  await mostrarCarga(raiz, eventoAbierto, volverDesdeOtraPantalla, abrirCompras);
-}
-
-async function dibujarCompras() {
-  raiz.innerHTML = '';
-  await mostrarCompras(raiz, eventoAbierto, volverDesdeOtraPantalla);
 }
 
 // ---------- Dibujar y escuchar ----------
@@ -393,11 +486,10 @@ async function dibujar() {
   avisoEventos.hidden = vista !== 'lista';
   try {
     if (vista === 'formulario') dibujarFormulario();
-    else if (vista === 'carga') await dibujarCarga();
-    else if (vista === 'compras') await dibujarCompras();
+    else if (vista === 'evento') await dibujarEvento();
     else await dibujarLista();
   } catch (error) {
-    console.error('Error en Calendario:', error);
+    console.error('Error en Eventos:', error);
     raiz.innerHTML = tarjetaDeError(error);
   }
 }
@@ -413,20 +505,35 @@ async function alHacerClic(clic) {
   }
 }
 
+const irArriba = () => document.getElementById('contenido')?.scrollTo(0, 0);
+
 async function hacer({ accion, id }) {
-  if (accion === 'nuevo') abrirFormulario();
-  if (accion === 'editar') abrirFormulario(await leerEvento(id));
-  if (accion === 'carga' || accion === 'compras') {
-    vista = accion;
-    eventoAbierto = await leerEvento(id);
+  // Estas no suben al principio: se sigue donde estaba.
+  if (accion === 'ir-a') { bajarA(id); return; }
+  if (accion === 'mes') {
+    const { proximos } = separarPorFecha(eventosGuardados, fechaComoTexto());
+    mesALaVista = sumarMeses(mesALaVista ?? (proximos[0]?.fecha ?? fechaComoTexto()).slice(0, 7), Number(id));
+    await dibujar();
+    return;
   }
-  if (accion === 'eliminar') await eliminar(id);
+  if (accion === 'ver-pasados') {
+    todosLosPasados = !todosLosPasados;
+    await dibujar();
+    return;
+  }
   if (accion === 'quitar-producto') {
     delete borrador.precios[id];
     await dibujar();
-    return;  // sin subir: se sigue donde estaba
+    return;
   }
-  if (accion === 'cancelar') volverALaLista();
+  if (accion === 'nuevo') abrirFormulario();
+  if (accion === 'editar') abrirFormulario(await leerEvento(id));
+  if (accion === 'abrir') abrirEvento(await leerEvento(id));
+  if (accion === 'eliminar') await eliminar(id);
+  if (accion === 'lista') volverALaLista();
+  if (accion === 'cancelar') {
+    if (borrador.id) abrirEvento(await leerEvento(borrador.id)); else volverALaLista();
+  }
   if (accion === 'guardar') {
     try {
       await guardar();
@@ -436,7 +543,7 @@ async function hacer({ accion, id }) {
     }
   }
   await dibujar();
-  if (accion !== 'eliminar' || mensaje.startsWith('⚠️')) document.getElementById('contenido')?.scrollTo(0, 0);
+  irArriba();
 }
 
 // Al escribir: se guarda en el borrador sin redibujar, para no perder el cursor.
@@ -471,11 +578,11 @@ function alCambiar(evento) {
   }
 }
 
-// Abre el Calendario directo en una vista. Lo usa Inicio para sus botones, por ejemplo:
-//   abrirEnCalendario('compras', evento.id)   → lista de compras de ese evento
-//   abrirEnCalendario('carga', evento.id)     → sugerencia de carga de ese evento
+// Abre Eventos directo en un evento o en el formulario. Lo usa Inicio para sus botones, por ejemplo:
+//   abrirEnCalendario('carga', evento.id)     → ese evento, en cuánto llevar
+//   abrirEnCalendario('compras', evento.id)   → ese evento, en sus compras
 //   abrirEnCalendario('nuevo')                → formulario para crear un evento
-// Se anota el pedido y se cambia de pestaña; al mostrarse, el Calendario lo atiende.
+// Se anota el pedido y se cambia de apartado; al mostrarse, Eventos lo atiende.
 export function abrirEnCalendario(vistaPedida, eventoId = null) {
   pedido = { vista: vistaPedida, eventoId };
   location.hash = '#calendario';
@@ -484,14 +591,14 @@ export function abrirEnCalendario(vistaPedida, eventoId = null) {
 async function atenderPedido() {
   const { vista: vistaPedida, eventoId } = pedido;
   pedido = null;
-  if (vistaPedida === 'nuevo') abrirFormulario();
-  if (vistaPedida === 'carga' || vistaPedida === 'compras') {
-    const evento = await leerEvento(eventoId);
-    if (evento) {
-      vista = vistaPedida;
-      eventoAbierto = evento;
-    }
+  if (vistaPedida === 'nuevo') {
+    abrirFormulario();
+    await dibujar();
+    return;
   }
+  abrirEvento(await leerEvento(eventoId));
+  await dibujar();
+  if (vista === 'evento') bajarA(vistaPedida);
 }
 
 export async function mostrar(contenedor) {
@@ -503,107 +610,88 @@ export async function mostrar(contenedor) {
   raiz.addEventListener('change', alCambiar);
   avisoEventos = crearAvisoEventos(() => {
     if (vista !== 'lista') return;   // se verán al volver a la lista
-    mensaje = '✓ Eventos subidos a tu cuenta.';
+    mensaje = { texto: 'Eventos subidos a tu cuenta.' };
     dibujar();
   });
   contenedor.append(avisoEventos, raiz);
   volverALaLista();
+  mesALaVista = null;
+  todosLosPasados = false;
   // Si no se pueden leer, el error lo muestra app.js: no se usa el ejemplo en vez de los datos reales.
   [{ productos }, negocio, eventosGuardados] = await Promise.all([leerMenu(), leerNegocio(), leerEventos()]);
   if (pedido) await atenderPedido();
-  await dibujar();
+  else await dibujar();
 }
 
-// Estilos solo del Calendario (para no tocar css/estilos.css, que es compartido).
+// Estilos solo de Eventos. Lo que se repite en otros apartados está en css/estilos.css.
 // Todo usa minmax(0, 1fr) y min-width: 0 para que nada se salga en celulares de 320 px.
 const ESTILOS = `
-  .calendario h3 { margin: 16px 0 4px; font-size: 0.95rem; }
-  .cal-mensaje {
-    margin: 0 0 var(--espacio); padding: 10px 14px; border-radius: var(--radio);
-    background: #e6f4ea; color: #1e5631; font-weight: 600;
-  }
-  .cal-cabeza { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-  .cal-cabeza h2 { margin: 0; }
-  /* ".tarjeta .cal-lista" para ganarle a ".tarjeta ul" de estilos.css, que agrega sangría */
-  .tarjeta .cal-lista, .tarjeta .cal-productos { list-style: none; margin: 0; padding: 0; }
+  .cal-columnas { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--espacio); align-items: start; }
+  .cal-mes .cabecera h2 { flex: 1; text-align: center; }
 
-  /* Próximos eventos */
-  .cal-evento {
-    display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px 12px;
-    padding: 12px 0; border-top: 1px solid var(--color-borde);
+  /* Un evento */
+  .cal-titulo { gap: 0; margin-bottom: 2px; }
+  .cal-titulo h2 { flex: 1; min-width: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+  .cal-siguiente { margin-top: 16px; }
+  .cal-compras-primero > [data-zona="compras"] { order: -1; }
+  .tarjeta .cal-etapas { display: flex; margin: 16px 0 0; padding: 0; list-style: none; }
+  .cal-etapas li { position: relative; flex: 1; }
+  .cal-etapas li + li::before { content: ''; position: absolute; top: 17px; right: 50%; width: 100%; height: 3px; background: var(--color-gris); }
+  .cal-etapas :is(a, button) {
+    position: relative; z-index: 1; display: grid; justify-items: center; gap: 6px; width: 100%; padding: 0; border: none; background: none;
+    color: var(--color-texto-suave); font: inherit; font-size: 0.8rem; font-weight: 600; text-decoration: none; cursor: pointer;
   }
-  .cal-fecha {
-    display: grid; justify-items: center; align-content: center; padding: 6px 0;
-    border-radius: var(--radio); background: var(--color-principal-suave); color: var(--color-principal-oscuro);
-    line-height: 1.1;
-  }
-  .cal-fecha strong { font-size: 1.4rem; }
-  .cal-fecha small { font-size: 0.75rem; text-transform: uppercase; }
-  .cal-info { display: grid; min-width: 0; overflow-wrap: anywhere; }
-  .cal-acciones { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .cal-acciones .boton { min-height: 44px; padding: 0 12px; }
-  .cal-boton-ancho { grid-column: 1 / -1; }
-  .cal-carga-lista { background: #e6f4ea; color: #1e5631; }
-  .cal-boton-borrar { background: #fff; color: #b71c1c; border: 1px solid #f1aeb5; }
-  .cal-boton-borrar:active { background: #fff5f5; }
-
-  /* Eventos pasados */
-  .cal-pasado {
-    display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
-    padding: 8px 0; border-top: 1px solid var(--color-borde); font-size: 0.9rem;
-  }
-  .cal-pasado-fecha { color: var(--color-texto-suave); }
-  .cal-pasado-info { min-width: 0; overflow-wrap: anywhere; }
-  .cal-pasado-info small { display: block; }
-  .cal-pasado-total { max-width: 110px; font-weight: 700; text-align: right; }
+  .cal-etapas i { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-gris); }
+  .cal-etapas .icono { width: 18px; height: 18px; }
+  .cal-etapas .hecha + li::before, .cal-etapas .hecha i { background: var(--color-bien); color: #fff; }
+  .cal-etapas .ahora :is(a, button) { color: var(--color-principal-oscuro); }
+  .cal-etapas .ahora i { background: var(--color-principal); color: #fff; }
 
   /* Formulario */
-  .cal-problemas {
-    margin-bottom: 12px; padding: 10px 14px; border-radius: var(--radio);
-    background: #fff5f5; border: 1px solid #f1aeb5; color: #8a1c1c;
-  }
-  .cal-problemas ul { margin: 4px 0 0; padding-left: 1.2rem; }
-  .cal-problemas p { margin: 4px 0; }
-  .cal-borrado { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 0; overflow-wrap: anywhere; }
-  .cal-borrado .boton { min-height: 40px; padding: 0 14px; }
-  .cal-campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 12px; font-weight: 600; }
-  .cal-campo input, .cal-campo select, .cal-precio input {
-    width: 100%; min-width: 0; min-height: 44px; padding: 0 10px;
-    border: 1px solid var(--color-borde); border-radius: var(--radio); background: #fff; font: inherit; font-weight: 400;
-  }
-  .cal-campo input:focus, .cal-campo select:focus, .cal-precio input:focus {
-    outline: 2px solid var(--color-principal); outline-offset: 1px;
-  }
+  .calendario .mensaje ul { margin: 4px 0 0; padding-left: 1.2rem; font-weight: 500; }
+  .calendario .mensaje .cal-productos { padding: 0; list-style: none; }
+  .cal-borrado { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 0; }
+  .cal-borrado .boton { min-height: 40px; padding: 0 14px; background: #fff; }
   .cal-horario { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-  .cal-nota { margin: -4px 0 12px; color: var(--color-principal-oscuro); font-size: 0.9rem; font-weight: 600; }
-  .cal-nota:empty { display: none; }
+  .tarjeta .cal-nota { margin: -6px 0 12px; color: var(--color-principal-oscuro); font-size: 0.85rem; font-weight: 600; }
+  .tarjeta .cal-nota:empty { display: none; }
   .cal-asistencia { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: none; }
-  .cal-asistencia legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
+  .cal-asistencia legend { margin-bottom: 5px; padding: 0; font-size: 0.9rem; font-weight: 600; }
   .cal-opcion { position: relative; }
   .cal-opcion input { position: absolute; opacity: 0; }
   .cal-opcion span {
-    display: grid; place-items: center; min-height: 44px; border-radius: var(--radio);
-    border: 1px solid var(--color-borde); background: #fff; font-weight: 600; cursor: pointer;
+    display: grid; place-items: center; min-height: 44px; border: 1px solid var(--color-borde); border-radius: 10px; font-weight: 600; cursor: pointer;
   }
   .cal-opcion input:checked + span { background: var(--color-principal); border-color: var(--color-principal); color: #fff; }
   .cal-opcion input:focus-visible + span { outline: 2px solid var(--color-principal); outline-offset: 2px; }
 
   /* Productos y precios */
-  .cal-contador { margin: 8px 0 0; }
-  .cal-categoria { color: var(--color-texto-suave); text-transform: uppercase; letter-spacing: 0.03em; }
-  .cal-producto {
-    display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 0 8px; align-items: center;
-    padding: 6px 0; border-top: 1px solid var(--color-borde);
-  }
+  .tarjeta .cal-productos { margin: 0; padding: 0; list-style: none; }
+  .tarjeta .cal-categoria { margin: 14px 0 2px; color: var(--color-texto-suave); font-size: 0.85rem; }
+  .cal-producto { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 0 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--color-borde); }
   .cal-producto-nombre { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; cursor: pointer; }
-  .cal-producto-nombre input { width: 22px; height: 22px; flex: none; accent-color: var(--color-principal); }
-  .cal-producto-nombre span { overflow-wrap: anywhere; }
+  .cal-producto-nombre input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--color-principal); }
+  .cal-producto-nombre span { min-width: 0; overflow-wrap: anywhere; }
   .cal-producto:not(.cal-producto-elegido) .cal-producto-nombre span { color: var(--color-texto-suave); }
   .cal-precio { display: flex; align-items: center; gap: 4px; }
-  .cal-precio input { text-align: right; padding: 0 8px; }
-  .cal-precio input:disabled { background: var(--color-fondo); color: var(--color-texto-suave); }
-  .cal-base { grid-column: 2; text-align: right; color: var(--color-principal-oscuro); font-size: 0.8rem; }
+  .cal-precio input {
+    width: 100%; min-width: 0; min-height: 44px; padding: 0 8px; border: 1px solid var(--color-borde); border-radius: 10px;
+    background: #fff; font: inherit; text-align: right;
+  }
+  .cal-precio input:focus-visible { outline: 2px solid var(--color-principal); outline-offset: 1px; }
+  .cal-precio input:disabled { border-color: transparent; background: none; color: var(--color-texto-suave); }
+  .cal-base { grid-column: 2; color: var(--color-principal-oscuro); font-size: 0.8rem; text-align: right; }
   .cal-base:empty { display: none; }
 
-  .cal-botones { display: grid; gap: 10px; margin-bottom: var(--espacio); }
+  @media (min-width: 1000px) {
+    .cal-columnas { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+    .cal-evento { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+    .cal-compras-primero > [data-zona="compras"] { order: 0; }
+    .calendario .tarjeta { padding: 18px 20px; }
+    .cal-siguiente.ancho { width: auto; }
+    /* Los botones van bajo los datos, al lado de los productos */
+    .cal-formulario { grid-template-rows: auto 1fr; }
+    .cal-formulario > section + section { grid-area: 1 / 2 / 3 / 3; }
+    .cal-botones { top: 0; bottom: auto; align-self: start; padding: 0; }
+  }
 `;

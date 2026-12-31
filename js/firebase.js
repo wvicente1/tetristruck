@@ -151,7 +151,12 @@ export function usandoCuenta() {
 
 export function usuarioActual() {
   const usuario = conexion?.auth.currentUser;
-  return usuario ? { uid: usuario.uid, correo: usuario.email, verificado: usuario.emailVerified } : null;
+  if (!usuario) return null;
+  const entraCon = (proveedor) => (usuario.providerData ?? []).some(({ providerId }) => providerId === proveedor);
+  return {
+    uid: usuario.uid, correo: usuario.email, verificado: usuario.emailVerified,
+    conGoogle: entraCon('google.com'), conClave: entraCon('password'),
+  };
 }
 
 // Llama a la función cada vez que alguien entra o sale. Devuelve otra función para dejar de avisar.
@@ -201,6 +206,28 @@ export async function recuperarContrasena(correo) {
 // Sin límite: en la ventana de Google el dueño puede demorarse lo que necesite.
 export function iniciarSesionConGoogle() {
   return conAuth((m, auth) => m.signInWithPopup(auth, new m.GoogleAuthProvider()));
+}
+
+// Confirman que quien usa el dispositivo es el dueño de la cuenta que ya está abierta: Firebase rechaza otra
+// cuenta. Las usa "Olvidé mi contraseña" del modo dueño (js/pestanas/olvide-contrasena.js).
+export function confirmarConGoogle() {
+  return conAuth((m, auth) => {
+    const google = new m.GoogleAuthProvider();
+    google.setCustomParameters({ prompt: 'select_account' });   // que no pase de largo sin mostrar nada
+    return m.reauthenticateWithPopup(conSesion(auth), google);
+  });
+}
+
+export function confirmarConClave(clave) {
+  return conAuth((m, auth, limitar) => {
+    const usuario = conSesion(auth);
+    return limitar(m.reauthenticateWithCredential(usuario, m.EmailAuthProvider.credential(usuario.email, clave)));
+  });
+}
+
+function conSesion(auth) {
+  if (!auth.currentUser) throw errorConCodigo('sin-sesion');
+  return auth.currentUser;
 }
 
 // Lo que falte por subir queda anotado en el navegador y se sube al volver a entrar con la misma cuenta.

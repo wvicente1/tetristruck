@@ -8,7 +8,7 @@
 
 import { leerEventos, leerMenu, leerBodega } from '../datos.js';
 import { eventosSinCerrar, fechaComoTexto, separarPorFecha, textoHorario } from '../logica/eventos.js';
-import { diasHasta, textoCuandoFalta, pasosDelEvento, cifrasDeInicio, diasDelMes } from '../logica/inicio.js';
+import { diasHasta, textoCuandoFalta, pasosDelEvento, cifrasDeInicio } from '../logica/inicio.js';
 import { resumenCompras } from '../logica/compras.js';
 import { gananciaPorProducto } from '../logica/reportes.js';
 import { porQueRevisarCarga } from '../logica/reservas.js';
@@ -16,6 +16,7 @@ import { historialParaAprender } from '../logica/historial.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { abrirEnCalendario } from './calendario.js';
 import { crearAvisoEventos } from './aviso-eventos.js';
+import { dibujarMes, nombreDelMes, conMayuscula } from './mes.js';
 import { icono, CAMION } from '../iconos.js';
 import { formatoPesos, formatoPorcentaje, escaparHtml, partesDeFecha, TEXTO_REVISAR } from './calendario-ayudantes.js';
 
@@ -27,10 +28,6 @@ let raiz = null;
 let insumos = {};         // { insumoId: insumo del Menú }, para los nombres de las compras
 let productos = {};       // { productoId: producto del Menú }
 let porRevisar = {};      // { eventoId: por qué hay que revisar su carga }
-
-// "2026-12" → "diciembre"
-const nombreDelMes = (mes) => new Date(`${mes}-15T12:00:00`).toLocaleDateString('es-CL', { month: 'long' });
-const conMayuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
 
 // Botón que abre un evento (o el formulario) en Eventos.
 function abre(vista, evento = null) {
@@ -142,25 +139,14 @@ function dibujarCifras(historial) {
 
 // ---------- Calendario del mes ----------
 
-// El mes del próximo evento; sin eventos, el de hoy. Los días con evento se pueden tocar, y los que
-// tienen que revisar su carga llevan un punto rojo.
-function dibujarMes(proximos) {
+// El mes del próximo evento; sin eventos, el de hoy.
+function dibujarCalendario(proximos) {
   const hoy = fechaComoTexto();
   const mes = (proximos[0]?.fecha ?? hoy).slice(0, 7);
-  const casillas = diasDelMes(mes).map((dia) => {
-    if (dia === null) return '<li></li>';
-    const fecha = `${mes}-${String(dia).padStart(2, '0')}`;
-    const delDia = proximos.filter((evento) => evento.fecha === fecha);
-    if (delDia.length === 0) return `<li class="${fecha === hoy ? 'ini-hoy' : ''}">${dia}</li>`;
-    const conAviso = delDia.find((evento) => pasosDelEvento(evento, porRevisar[evento.id]).actual === 'revisar');
-    const nombres = delDia.map((evento) => `${evento.tipo} en ${evento.lugar}`).join(' y ') + (conAviso ? '. Revisa la carga' : '');
-    return `<li><button class="${delDia.includes(proximos[0]) ? 'ini-siguiente' : ''} ${conAviso ? 'ini-ojo' : ''}" ${abre('carga', conAviso ?? delDia[0])}
-      title="${escaparHtml(nombres)}" aria-label="${dia}: ${escaparHtml(nombres)}">${dia}</button></li>`;
-  });
   return `
     <section class="tarjeta se-toca ini-calendario">${cabecera(conMayuscula(nombreDelMes(mes)), 'calendario', 'Eventos')}
-      <div class="ini-semana" aria-hidden="true">${[...'LMMJVSD'].map((letra) => `<span>${letra}</span>`).join('')}</div>
-      <ol class="ini-dias">${casillas.join('')}</ol>
+      ${dibujarMes({ mes, hoy, proximos, alTocar: (evento) => abre('carga', evento),
+        conAviso: (evento) => pasosDelEvento(evento, porRevisar[evento.id]).actual === 'revisar' })}
       <button class="boton boton-secundario ini-boton" ${abre('nuevo')}>${icono('mas')}Crear evento</button>
     </section>`;
 }
@@ -232,7 +218,7 @@ async function dibujar() {
     ${dibujarSinCerrar(eventos)}
     ${dibujarProximo(proximos[0])}
     ${dibujarCifras(propios.length > 0 ? propios : historial)}
-    ${dibujarMes(proximos)}
+    ${dibujarCalendario(proximos)}
     ${dibujarCompras(proximos[0])}
     ${dibujarGrafico(historial)}
     ${dibujarLoQueDeja(historial)}
@@ -285,10 +271,9 @@ const ESTILOS = `
   .inicio > .ini-cifra { grid-column: span 1; }
   .inicio > .ini-lista-compras { display: none; }
   .inicio ol, .inicio ul { list-style: none; margin: 0; padding: 0; }
-  .inicio button:not(.boton) { border: none; background: none; font: inherit; color: inherit; cursor: pointer; }
   .inicio .boton { position: relative; }
   .inicio .ini-boton { width: 100%; }
-  .inicio .cabecera .ini-ir.ini-ir { display: grid; place-items: center; padding: 0; color: var(--color-principal-oscuro); }
+  .ini-ir { display: grid; place-items: center; padding: 0; border: none; background: none; cursor: pointer; color: var(--color-principal-oscuro); }
   .ini-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ini-ejemplo { color: var(--color-texto-suave); font-size: 0.8rem; text-align: center; }
 
@@ -324,15 +309,6 @@ const ESTILOS = `
   /* Calendario */
   .ini-calendario { display: flex; flex-direction: column; }
   .ini-calendario .boton { margin-top: auto; }
-  .ini-semana, .ini-dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
-  .ini-semana { color: var(--color-texto-suave); font-size: 0.75rem; font-weight: 600; }
-  .inicio .ini-dias { gap: 2px; margin: 4px 0 12px; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
-  .ini-dias li { display: grid; place-items: center; height: 42px; border-radius: 10px; }
-  .ini-dias .ini-hoy { box-shadow: inset 0 0 0 1px var(--color-borde); font-weight: 700; }
-  .inicio .ini-dias button { position: relative; width: 100%; height: 100%; padding: 0; border-radius: 10px; background: var(--color-principal-suave); color: var(--color-principal-oscuro); font-weight: 700; }
-  .inicio .ini-dias button:hover, .inicio .ini-dias .ini-siguiente { background: var(--color-principal); color: #fff; }
-
-  .inicio .ini-dias .ini-ojo::after { content: ''; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border: 1.5px solid #fff; border-radius: 50%; background: var(--color-mal); }
 
   /* Compras */
   .ini-compras li { display: flex; align-items: center; gap: 10px; min-height: 50px; border-top: 1px solid var(--color-borde); font-weight: 550; }

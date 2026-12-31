@@ -241,6 +241,36 @@ a {
   gap: 8px;
 }
 
+/* "Olvidé mi contraseña" (js/pestanas/olvide-contrasena.js) */
+.olvide,
+.olvide form {
+  display: grid;
+  gap: 10px;
+}
+
+.olvide :is(h2, p, .campo) {
+  margin: 0;
+}
+
+.olvide h2 {
+  font-size: 1.125rem;
+}
+
+.olvide p {
+  overflow-wrap: anywhere;
+}
+
+.olvide summary {
+  padding: 8px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.olvide ol {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
 /* Ayuda: en celular sale desde abajo; en pantallas grandes, al centro */
 .dialogo-ayuda {
   width: 100%;
@@ -460,6 +490,265 @@ a {
 
 .bien { color: var(--color-bien); }
 .mal { color: var(--color-mal); }
+.etiqueta.bien { background: var(--color-bien-suave); }
+.etiqueta.mal { background: var(--color-mal-suave); }
+.etiqueta.ojo { background: var(--color-ojo-suave); color: var(--color-ojo); }
+
+/* Aviso arriba de una pantalla: verde si salió bien, rojo o amarillo si hay que hacer algo */
+.mensaje {
+  margin: 0 0 var(--espacio);
+  padding: 10px 14px;
+  border-radius: var(--radio);
+  background: var(--color-bien-suave);
+  color: var(--color-bien);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mensaje.mal { background: var(--color-mal-suave); color: var(--color-mal); }
+.mensaje.ojo { background: var(--color-ojo-suave); color: var(--color-ojo); }
+
+/* Lista sin puntos, con una línea entre cada fila */
+.tarjeta .lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lista > li + li {
+  border-top: 1px solid var(--color-borde);
+}
+
+/* Fila de una lista: algo a la izquierda, un texto al medio y algo a la derecha */
+.fila {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+:is(a, button).fila {
+  cursor: pointer;
+}
+
+.fila .fila-texto {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.fila-texto strong {
+  display: block;
+  font-weight: 600;
+}
+
+.fila-texto small {
+  display: block;
+  color: var(--color-texto-suave);
+  font-size: 0.85rem;
+}
+
+.fila > .icono {
+  color: #9aa0a8;
+}
+
+.fila-monto {
+  flex: none;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.fila-monto small {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+/* Cuadrito con el día y el mes */
+.fecha-dia {
+  flex: none;
+  display: grid;
+  place-content: center;
+  width: 46px;
+  height: 48px;
+  border-radius: 11px;
+  background: var(--color-principal-suave);
+  color: var(--color-principal-oscuro);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.fecha-dia strong {
+  font-size: 1.15rem;
+}
+
+.fecha-dia.pasada {
+  background: var(--color-gris);
+  color: var(--color-texto-suave);
+}
+
+/* Botones para sumar y restar, con el número al medio */
+.cantidad {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cantidad button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--color-gris);
+  color: var(--color-texto);
+  cursor: pointer;
+}
+
+.cantidad button:active {
+  background: var(--color-principal-suave);
+}
+
+.cantidad input {
+  width: 50px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.cantidad input:hover,
+.cantidad input:focus {
+  border-color: var(--color-borde);
+}
+
+.cantidad input[aria-invalid="true"] {
+  border-color: var(--color-mal);
+  background: var(--color-mal-suave);
+}
+
+/* Campo de un formulario: la etiqueta arriba. La letra nunca baja de 16 px: si no, el iPhone agranda la pantalla */
+.campo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  margin-bottom: 14px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.campo :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--color-borde);
+  border-radius: 10px;
+  background: var(--color-tarjeta);
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+:is(.campo, .cantidad) :is(input, select):focus-visible {
+  outline: 2px solid var(--color-principal);
+  outline-offset: 1px;
+}
+
+/* Calendario de un mes (js/pestanas/mes.js) */
+.mes-semana,
+.tarjeta .mes {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+
+.mes-semana {
+  color: var(--color-texto-suave);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.tarjeta .mes {
+  gap: 2px;
+  margin: 4px 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mes li {
+  display: grid;
+  place-items: center;
+  height: 42px;
+  border-radius: 10px;
+}
+
+.mes .hoy {
+  box-shadow: inset 0 0 0 1px #c4c8ce;
+  font-weight: 700;
+}
+
+.mes .paso-un-evento {
+  background: var(--color-gris);
+  color: var(--color-texto-suave);
+}
+
+.mes button {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--color-principal-suave);
+  color: var(--color-principal-oscuro);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mes button:hover,
+.mes .siguiente {
+  background: var(--color-principal);
+  color: #fff;
+}
+
+/* Punto rojo: hay que revisar la carga de ese evento */
+.mes .con-aviso::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: var(--color-mal);
+}
 
 /* Tarjeta que se puede tocar entera: su enlace o botón con la clase "toca-todo" la cubre */
 .se-toca {
@@ -506,6 +795,53 @@ a {
   background: var(--color-principal-claro);
 }
 
+.boton.ancho {
+  width: 100%;
+}
+
+.boton:disabled {
+  opacity: 0.6;
+}
+
+/* Botones de un formulario largo: quedan siempre a la vista, abajo */
+.acciones-fijas {
+  position: sticky;
+  bottom: -36px;                      /* tapa el margen de abajo de #contenido */
+  z-index: 2;
+  display: flex;
+  gap: 10px;
+  padding: 10px 0 36px;
+  background: var(--color-fondo);
+}
+
+.acciones-fijas .boton {
+  flex: 1;
+  padding: 0 12px;
+}
+
+.acciones-fijas .boton + .boton {
+  flex: none;
+}
+
+/* Botón o enlace que se ve como texto, ej.: "Ver todos" */
+.boton-texto {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-principal-oscuro);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 :is(a, button):focus-visible {
   outline: 3px solid var(--color-principal-oscuro);
   outline-offset: 2px;
@@ -521,6 +857,16 @@ a {
   .boton-redondo:hover {
     background: #e9eaed;
     color: var(--color-texto);
+  }
+
+  :is(a, button).fila:hover {
+    background: var(--color-fondo);
+    box-shadow: 0 0 0 6px var(--color-fondo);
+    border-radius: 4px;
+  }
+
+  .boton-texto:hover {
+    text-decoration: underline;
   }
 
   .boton-modo:hover {

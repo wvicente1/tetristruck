@@ -41,17 +41,35 @@ export const AYUDA = {
   ],
   ajustes: [
     { pregunta: '¿Para qué son los tipos de evento?', respuesta: 'Para comparar ferias con ferias y conciertos con conciertos al sugerirte cuánto llevar.' },
+    { pregunta: '¿Tengo que escribir cuántas unidades vendo de cada producto?', respuesta: 'No. Si las dejas en blanco, la app reparte lo que vendes en total según cuánto se vende cada uno.' },
+    { pregunta: '¿Para qué es la contraseña del dueño?', respuesta: 'Para que el equipo no salga de Caja y Cocina por accidente. No es seguridad de verdad: quien sepa usar las herramientas del navegador puede saltársela.' },
+    { pregunta: '¿Y si olvido la contraseña del dueño?', respuesta: 'Toca «Olvidé mi contraseña» y confirma que eres tú con tu cuenta. Necesitas internet y tener la cuenta abierta.' },
+    { pregunta: '¿Qué ve quien usa mi celular?', respuesta: 'Usa tu sesión. El botón Atender esconde las otras pantallas, pero no impide de verdad ver la contabilidad.' },
+    { pregunta: '¿Puedo usar dos celulares a la vez?', respuesta: 'Sí. Lo que guardas en uno no borra lo del otro. Si cambian el mismo dato, queda lo último que se sube.' },
+    { pregunta: '¿Y si no tengo internet?', respuesta: 'Los cambios quedan en el dispositivo y se suben cuando vuelve la señal con la app abierta.' },
   ],
 };
 
+// Cómo se llama cada pantalla para el dueño (los mismos nombres de app.js).
+export const NOMBRES = {
+  inicio: 'Inicio', calendario: 'Eventos', caja: 'Caja', cocina: 'Cocina', cierre: 'Cierre', menu: 'Menú',
+  inventario: 'Inventario', contabilidad: 'Contabilidad', reportes: 'Reportes', ajustes: 'Ajustes',
+};
+
 export function abrirAyuda(pantalla, titulo) {
+  abrirCuadro(titulo, `<dl>${AYUDA[pantalla].map(({ pregunta, respuesta }) => `<dt>${pregunta}</dt><dd>${respuesta}</dd>`).join('')}</dl>`);
+}
+
+// Cuadro con una explicación. Lo pueden usar las pantallas, ej.: por qué se sugiere llevar 46 completos.
+// El título y el contenido se escriben como HTML: los datos del dueño tienen que venir con escaparHtml().
+export function abrirCuadro(titulo, html) {
   const dialogo = document.getElementById('dialogo-ayuda');
   dialogo.innerHTML = `
     <div class="cabecera">
       <h2 id="titulo-ayuda">${titulo}</h2>
       <button type="button" class="boton-redondo" data-cerrar aria-label="Cerrar">${icono('cerrar')}</button>
     </div>
-    <dl>${AYUDA[pantalla].map(({ pregunta, respuesta }) => `<dt>${pregunta}</dt><dd>${respuesta}</dd>`).join('')}</dl>`;
+    ${html}`;
   dialogo.showModal();
 }
 

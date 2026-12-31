@@ -32,14 +32,14 @@ import { abrirAyuda, prepararAyuda } from './ayuda.js';
 // su ayuda en ayuda.js. "ancho": usa todo el ancho del computador; los demás quedan en una columna.
 const PESTANAS = [
   { id: 'inicio', nombre: 'Inicio', icono: 'casa', modulo: inicio, ancho: true },
-  { id: 'calendario', nombre: 'Eventos', icono: 'calendario', modulo: calendario },
+  { id: 'calendario', nombre: 'Eventos', icono: 'calendario', modulo: calendario, ancho: true },
   { id: 'caja', nombre: 'Caja', icono: 'tienda', modulo: caja },
   { id: 'cocina', nombre: 'Cocina', icono: 'cocina', modulo: cocina },
   { id: 'menu', nombre: 'Menú', icono: 'menu', modulo: menu },
   { id: 'inventario', nombre: 'Inventario', icono: 'inventario', modulo: inventario },
   { id: 'contabilidad', nombre: 'Contabilidad', icono: 'dinero', modulo: contabilidad },
   { id: 'reportes', nombre: 'Reportes', icono: 'reportes', modulo: reportes },
-  { id: 'ajustes', nombre: 'Ajustes', icono: 'ajustes', modulo: ajustes },
+  { id: 'ajustes', nombre: 'Ajustes', icono: 'ajustes', modulo: ajustes, ancho: true },
 ];
 
 // Pantallas sin botón propio: se llega a ellas desde otra (ej: href="#cierre"). "desde": a cuál pertenecen.
@@ -187,6 +187,13 @@ document.getElementById('enlace-ajustes').innerHTML = icono('ajustes');
 const botonAyuda = document.getElementById('boton-ayuda');
 botonAyuda.innerHTML = icono('ayuda');
 botonAyuda.addEventListener('click', () => abrirAyuda(pantallaALaVista.id, pantallaALaVista.nombre));
+// Tocar el apartado en que ya se está vuelve a su inicio (ej.: de un evento a la lista). La dirección no
+// cambia, así que "hashchange" no avisa.
+for (const menuDeApartados of [barra, menuLado, cambioGrupo]) {
+  menuDeApartados.addEventListener('click', (clic) => {
+    if (clic.target.closest('a')?.hash === location.hash) mostrarPantallaActual();
+  });
+}
 window.addEventListener('hashchange', mostrarPantallaActual);
 mostrarPantallaActual();
 

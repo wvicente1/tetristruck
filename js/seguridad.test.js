@@ -14,7 +14,7 @@ const veneno = (campo) => `${campo}${CODIGO}`;
 // ---------- Un navegador de mentira ----------
 
 const escrito = [];   // todo lo que se escribió como HTML
-let alTocar = null;   // lo que hace la pantalla abierta cuando se toca algo
+const alTocar = [];   // lo que hace la pantalla abierta cuando se toca algo (pueden ser varias funciones)
 
 // Un elemento que acepta cualquier cosa que se le pida.
 function elemento() {
@@ -27,7 +27,7 @@ function elemento() {
       if (campo === 'querySelectorAll' || campo === 'getClientRects') return () => [];
       if (['querySelector', 'closest', 'appendChild', 'cloneNode', 'getContext'].includes(campo)) return () => elemento();
       if (campo === 'getBoundingClientRect') return () => ({ top: 0, left: 0, width: 0, height: 0 });
-      if (campo === 'addEventListener') return (tipo, funcion) => { if (tipo === 'click') alTocar = funcion; };
+      if (campo === 'addEventListener') return (tipo, funcion) => { if (tipo === 'click') alTocar.push(funcion); };
       if (campo === 'insertAdjacentHTML') return (_lugar, html) => { escrito.push(html); };
       if (typeof campo === 'symbol' || campo === 'then') return undefined;
       return () => undefined;
@@ -132,6 +132,7 @@ const espera = () => new Promise((listo) => { setTimeout(listo, 20); });
 async function abrir(nombre) {
   const { mostrar } = await import(`./pestanas/${nombre}.js`);
   escrito.length = 0;
+  alTocar.length = 0;
   location.hash = `#${nombre}`;
   await mostrar(elemento());
   await espera();
@@ -141,8 +142,15 @@ async function abrir(nombre) {
 // Toca un botón de la pantalla abierta (ej.: para abrir un formulario) y devuelve el HTML que se escribió.
 async function tocar(dataset) {
   const boton = Object.assign(elemento(), { dataset });
+  // Como en el navegador: closest('button[data-carga]') solo encuentra el botón si tiene ese dato.
+  const enCamello = (dato) => dato.replace(/-(\w)/g, (_, letra) => letra.toUpperCase());
+  const closest = (buscado) => {
+    const dato = /\[data-([\w-]+)/.exec(buscado)?.[1];
+    return !dato || enCamello(dato) in dataset ? boton : null;
+  };
   escrito.length = 0;
-  await alTocar({ target: Object.assign(elemento(), { dataset, closest: () => boton, matches: () => false }), preventDefault() {} });
+  const evento = { target: Object.assign(elemento(), { dataset, closest, matches: () => false }), preventDefault() {} };
+  for (const funcion of [...alTocar]) await funcion(evento);
   await espera();
   return escrito.join('\n');
 }
@@ -164,11 +172,13 @@ test('Inicio, Menú, Inventario, Reportes, Contabilidad y Ajustes no ejecutan c�
 
 test('Calendario, sugerencia de carga y compras no ejecutan código guardado', async () => {
   const { abrirEnCalendario } = await import('./pestanas/calendario.js');
-  revisar(await abrir('calendario'), 'proximo&quot;', 'asistencia&quot;');
+  revisar(await abrir('calendario'), 'proximo&quot;', 'lugar&quot;');
   abrirEnCalendario('carga', PROXIMO.id);
-  revisar(await abrir('calendario'), 'Necesitas', 'unidad&quot;');
-  abrirEnCalendario('compras', PROXIMO.id);
-  revisar(await abrir('calendario'), 'compra-nombre&quot;', 'unidad&quot;');
+  revisar(await abrir('calendario'), 'asistencia&quot;', 'producto-nombre&quot;', 'insumo-nombre&quot;', 'compra-nombre&quot;');
+  revisar(await tocar({ carga: 'insumos' }), 'Necesitas', 'unidad&quot;', 'compra-nombre&quot;');
+  revisar(await tocar({ carga: 'porque', id: PRODUCTO }), 'producto-nombre&quot;');
+  revisar(await tocar({ compras: 'abrir', indice: '0' }), 'unidad&quot;');
+  revisar(await tocar({ compras: 'abrir', indice: '1' }), 'unidad&quot;');
 });
 
 test('los formularios no ejecutan código guardado', async () => {
