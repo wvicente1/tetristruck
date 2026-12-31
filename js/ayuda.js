@@ -44,7 +44,7 @@ export const AYUDA = {
     { pregunta: '¿Qué es el factor de rendimiento?', respuesta: 'Cuánto extra llevar de lo que siempre se pierde un poco. 1,10 es un 10 % más, como la palta al pelarla.' },
   ],
   menu: [
-    { pregunta: '¿Qué es lo que «queda»?', respuesta: 'La parte del precio que ganas, después de pagar los insumos.' },
+    { pregunta: '¿Qué es la ganancia?', respuesta: 'Lo que ganas por cada unidad: el precio menos los insumos. No descuenta mermas, gas, permisos ni sueldos.' },
     { pregunta: '¿Para qué pregunta si se vende mucho o poco?', respuesta: 'Para repartir lo que esperas vender en un evento cuando todavía no tienes eventos parecidos.' },
     { pregunta: '¿Qué es importar una carta?', respuesta: 'Cargar un menú completo desde un archivo. Reemplaza los productos e insumos que tienes.' },
   ],
