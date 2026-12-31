@@ -4,12 +4,16 @@
 // Venta rápida: el cajero toca productos, ve el total y cobra con un solo toque
 // en el medio de pago. Al cobrar se descuentan los insumos según la receta.
 //
+// En computador se ven los productos y, al lado, el pedido. En celular se ven los productos y una barra
+// "Cobrar" que abre el pedido (pedidoAbierto). Lo que está pendiente (por pagar, transferencias, cocina)
+// va en paneles que se abren al tocarlos.
+//
 // Antes de vender se inicia el evento con el sencillo (dinero para dar vuelto).
 // El evento viene del Calendario: solo se muestran sus productos, con el precio de ese evento
 // (qué evento se abre: caja-evento.js).
 // Los datos del evento, el stock y las ventas están en evento-en-curso.js (los comparte con Cierre).
 
-import { dibujoProducto, iconoSeCayo } from './caja-dibujos.js';
+import { dibujoProducto } from './caja-dibujos.js';
 import {
   sonar, vibrar, animar, destello, estaEnSilencio, alternarSilencio, ESTILOS_EFECTOS,
   iniciarAmbiente, detenerAmbiente, alternarAmbiente, ambienteEncendido,
@@ -20,32 +24,34 @@ import {
   empezarNuevoEvento, registrarAgotamientos, linkWhatsApp, linkAvisarListo,
   unidadesQueAlcanzan, cierres, tarjetaSinDatosDelEvento, volvioAlCamion,
 } from './evento-en-curso.js';
-import { agruparPorCategoria, esParaHoy, estiloDeCategoria, eventosParaCaja, quedoAbierto, yaTermino } from './caja-evento.js';
+import { agruparPorCategoria, esParaHoy, eventosParaCaja, quedoAbierto, tiempoDelEvento, yaTermino } from './caja-evento.js';
 import {
-  dibujarEscena, dibujarEntradas, dibujarPizarra, dibujarCarretera, dibujarCamionDormido, dibujoMisterioso,
-  actualizarTiempo, subirPersiana, jugar, sonarAmbiente, ESTILOS_DECORACION,
+  dibujarCamion, dibujarCarretera, dibujoMisterioso, actualizarTiempo, tocarBocina, ESTILOS_DECORACION,
 } from './caja-decoracion.js';
+import { icono } from '../iconos.js';
 import { textoHorario } from '../logica/eventos.js';
 import { descontarPorReceta, devolverPorReceta } from '../logica/stock.js';
 import { leerEventos } from '../datos.js';
 import { pedidosEnCola, esperaEstimada, textoEspera } from './cocina-calculos.js';
 import { leerPesos, leerCantidad, escribirCantidad } from './caja-numeros.js';
 import { guardarAvance, recuperarEvento, actualizarCarga, escucharCambios } from './evento-guardado.js';
-import { limpiarEntero } from './calendario-ayudantes.js';
+import { limpiarEntero, partesDeFecha } from './calendario-ayudantes.js';
 
 // ---------- Estado de la pantalla ----------
 
 let pedido = {};                   // pedido actual: { productoId: cantidad }
 let medioElegido = null;           // medio de pago que tocó el cajero (null = el más usado)
 let mensaje = '';                  // aviso de "venta registrada"
-let avisoFlotante = '';            // aviso corto abajo (ej: "anotado como no atendido")
+let avisoFlotante = null;          // aviso corto abajo: { texto, tono }, con tono "bien", "ojo" o nada
 let panelIncidente = false;        // panel de "¿pasó un accidente?" abierto
 let motivoIncidente = 'se-cayo';
 let mensajeIncidente = '';
 let recibido = 0;                  // efectivo que pasó el cliente (para calcular el vuelto)
 let canal = 'ventanilla';          // "ventanilla" o "whatsapp" (los de WhatsApp se ingresan a mano)
 let cliente = { nombre: '', telefono: '', retiro: '' };  // retiro vacío = lo antes posible
-let cocinaAbierta = false;         // lista "En cocina" desplegada (para marcar listos desde la caja)
+let pedidoAbierto = false;         // en celular: se ve el pedido en vez de los productos
+let categoriaElegida = '';         // solo se ven los productos de esta categoría ('' = todos)
+const panelesAbiertos = new Set(); // paneles de pendientes que están abiertos: 'por-pagar', 'cocina'…
 let mensajeCocina = '';            // aviso del último pedido marcado listo desde la caja
 let eventosDisponibles = [];       // eventos del Calendario que se pueden abrir
 let seguirVendiendoEn = null;      // evento olvidado en que el cajero eligió seguir vendiendo
@@ -157,21 +163,21 @@ function cobrar(medio) {
 
   const esWhatsApp = canal === 'whatsapp';
   if (!cliente.nombre.trim()) {
-    avisoFlotante = '✍️ Escribe el nombre del cliente para enviar el pedido';
+    avisoFlotante = { texto: 'Escribe el nombre del cliente' };
     return;
   }
   if (esWhatsApp && !cliente.telefono.trim()) {
-    avisoFlotante = '💬 Para un pedido de WhatsApp falta el teléfono';
+    avisoFlotante = { texto: 'Falta el teléfono para el pedido de WhatsApp' };
     return;
   }
   if (faltaEfectivo(medio)) {
-    avisoFlotante = `💵 Faltan ${formatoPesos(totalPedido() - recibido)}: pide el resto o borra el monto`;
+    avisoFlotante = { texto: `Faltan ${formatoPesos(totalPedido() - recibido)}: pide el resto o borra el monto`, tono: 'ojo' };
     return;
   }
 
   const noAlcanza = productoQueNoAlcanza();
   if (noAlcanza) {
-    avisoFlotante = `⚠️ Ya no queda stock para todo: quita ${noAlcanza.nombre} del pedido`;
+    avisoFlotante = { texto: `Ya no queda stock para todo: quita ${noAlcanza.nombre} del pedido`, tono: 'ojo' };
     return;
   }
 
@@ -204,20 +210,21 @@ function cobrar(medio) {
   const como = porPagar ? 'por pagar' : `en ${MEDIOS_PAGO[medio].toLowerCase()}`;
   // Espera con este pedido ya en la cola (para decírsela al cliente).
   const espera = esperaEstimada(ventas, productos);
-  mensaje = `✅ Pedido #${venta.numero}${quien} · ${formatoPesos(venta.total)} ${como}.`;
-  if (!venta.retiro) mensaje += ` <span class="caja-mensaje-espera">⏱️ Espera ${textoEspera(espera)}</span>`;
+  mensaje = `Pedido #${venta.numero}${quien} · ${formatoPesos(venta.total)} ${como}.`;
+  if (!venta.retiro) mensaje += ` Espera ${textoEspera(espera)}.`;
   if (esWhatsApp) {
     // Se abre solo el chat del cliente con el mensaje escrito; el cajero solo aprieta "Enviar".
     const link = linkConfirmarPedido(venta, espera);
     window.open(link, '_blank', 'noopener');
-    mensaje += `<br><a class="boton caja-wsp" href="${link}" target="_blank" rel="noopener">Abrir WhatsApp de nuevo</a>`;
+    mensaje += `<br><a class="boton-texto" href="${link}" target="_blank" rel="noopener">${icono('chat')}Abrir WhatsApp de nuevo</a>`;
   }
 
   if (medio === 'efectivo' && recibido > venta.total) {
-    mensaje += `<br><span class="caja-mensaje-vuelto">💵 Entrega ${formatoPesos(recibido - venta.total)} de vuelto</span>`;
+    mensaje += `<strong class="caja-mensaje-vuelto">Vuelto: ${formatoPesos(recibido - venta.total)}</strong>`;
   }
 
   // El próximo pedido parte limpio: ventanilla, sin cliente y con el medio más usado.
+  pedidoAbierto = false;
   pedido = {};
   recibido = 0;
   medioElegido = null;
@@ -254,7 +261,7 @@ const estaPorPagar = (venta) => venta?.pagado === false && !venta.anulada;
 const estaPorVerificar = (venta) => venta?.medioPago === 'transferencia' && !venta.verificada && !venta.anulada;
 const estaPorPreparar = (venta) => Boolean(venta) && !venta.listo && !venta.anulada;
 
-const YA_CAMBIO = '🔄 Ese pedido ya había cambiado en otro celular. La pantalla quedó al día.';
+const YA_CAMBIO = 'Ese pedido ya había cambiado en otro celular. La pantalla quedó al día.';
 
 // Las acciones de abajo devuelven false si otro celular ya cambió el pedido: vale lo primero que se hizo.
 
@@ -269,7 +276,7 @@ function pagarPedido(id, medio) {
   venta.pagado = true;
   venta.verificada = medio !== 'transferencia';
   venta.horaPago = new Date().toISOString();
-  mensaje = `✅ Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
+  mensaje = `Pedido #${venta.numero} pagado: ${formatoPesos(venta.total)} en ${MEDIOS_PAGO[medio].toLowerCase()}.`;
   return true;
 }
 
@@ -288,18 +295,13 @@ async function prepararInicio() {
   usarEvento(eventosDisponibles.find((e) => e.id === evento.id) ?? eventosDisponibles[0] ?? null);
 }
 
-// Cambiar de evento no debe borrar el sencillo que ya se escribió ni mover la fila de entradas.
+// Cambiar de evento no debe borrar el sencillo que ya se escribió.
 function cambiarEvento(eventoId) {
   const sencillo = raiz.querySelector('#caja-sencillo').value;
-  const corrido = raiz.querySelector('.deco-entradas').scrollLeft;
   usarEvento(eventosDisponibles.find((e) => e.id === eventoId));
+  categoriaElegida = '';
   dibujar();
-  const entradas = raiz.querySelector('.deco-entradas');
-  const elegida = entradas.querySelector('[aria-pressed="true"]');
-  entradas.scrollLeft = corrido;  // parte donde estaba y se desliza hasta centrar la elegida
-  entradas.scrollTo({ left: elegida.offsetLeft - (entradas.clientWidth - elegida.offsetWidth) / 2, behavior: 'smooth' });
-  elegida.focus({ preventScroll: true });
-  sonarAmbiente(evento.tipo);
+  raiz.querySelector('[data-accion="elegir-evento"][aria-pressed="true"]').focus({ preventScroll: true });
   raiz.querySelector('#caja-sencillo').value = sencillo;
 }
 
@@ -313,6 +315,9 @@ function limpiarPedido() {
   panelIncidente = false;
   mensajeIncidente = '';
   mensajeCocina = '';
+  pedidoAbierto = false;
+  categoriaElegida = '';
+  panelesAbiertos.clear();
 }
 
 // El sencillo se escribe en pesos; si queda vacío se parte con $0.
@@ -352,7 +357,7 @@ function anularVenta(id, sePuede, motivo) {
   venta.anulada = true;
   if (!volvioAlCamion(venta)) {
     const donde = venta.pagado ? 'ya se entregó' : 'ya estaba preparada';
-    mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. La comida ${donde}, así que no vuelve al stock.`;
+    mensaje = `Venta anulada: ${formatoPesos(venta.total)}. La comida ${donde}, así que no vuelve al stock.`;
     return;
   }
   for (const item of venta.items) {
@@ -362,7 +367,7 @@ function anularVenta(id, sePuede, motivo) {
   for (const productoId of Object.keys(agotamientos)) {
     if (unidadesPosibles(buscarProducto(productoId), false) > 0) delete agotamientos[productoId];
   }
-  mensaje = `❌ Venta anulada: ${formatoPesos(venta.total)}. Los productos volvieron al stock.`;
+  mensaje = `Venta anulada: ${formatoPesos(venta.total)}. Los productos volvieron al stock.`;
 }
 
 // Marcar listo desde la caja (cuando la cocina no tiene pantalla táctil o no hay segundo celular).
@@ -380,9 +385,9 @@ function marcarListoDesdeCaja(id) {
 // Deja en "En cocina" el aviso de que el pedido está listo, con el botón para avisarle al cliente.
 function anunciarListo(venta) {
   avisoListoDe = venta.id;
-  mensajeCocina = `✅ Pedido #${venta.numero} de ${escaparHtml(venta.nombre)} listo.`;
+  mensajeCocina = `Pedido #${venta.numero} de ${escaparHtml(venta.nombre)} listo.`;
   if (venta.canal === 'whatsapp' && venta.telefono) {
-    mensajeCocina += ` <a class="boton caja-wsp" href="${linkAvisarListo(venta)}" target="_blank" rel="noopener">💬 Avisar listo</a>`;
+    mensajeCocina += ` <a class="boton-texto" href="${linkAvisarListo(venta)}" target="_blank" rel="noopener">${icono('chat')}Avisar listo</a>`;
   }
 }
 
@@ -390,20 +395,18 @@ function anunciarListo(venta) {
 function registrarNoAtendido(productoId) {
   noAtendidos.push({ id: crearId('no-atendido'), eventoId: evento.id, productoId, hora: new Date().toISOString() });
   const producto = buscarProducto(productoId);
-  avisoFlotante = `🙋 ${producto.nombre} agotado · anotado como pedido no atendido (${noAtendidosDe(productoId)})`;
+  avisoFlotante = { texto: `${producto.nombre} agotado: anotado como pedido no atendido (${noAtendidosDe(productoId)})` };
 }
 
 // Aviso que aparece un momento abajo de la pantalla, donde está mirando el cajero.
 function mostrarAvisoFlotante() {
   if (!avisoFlotante) return;
   const aviso = document.createElement('p');
-  // Verde si es una buena noticia, naranjo si hay que hacer algo; los demás, oscuros como siempre.
-  const color = { '✅': 'caja-flotante-listo', '⚠': 'caja-flotante-cuidado' }[[...avisoFlotante][0]] ?? '';
-  aviso.className = `caja-flotante ${color}`;
+  aviso.className = `caja-flotante ${avisoFlotante.tono ?? ''}`;
   aviso.setAttribute('role', 'status');
-  aviso.textContent = avisoFlotante;
+  aviso.textContent = avisoFlotante.texto;
   raiz.appendChild(aviso);
-  avisoFlotante = '';
+  avisoFlotante = null;
   setTimeout(() => aviso.remove(), 2500);
 }
 
@@ -419,7 +422,7 @@ function alHacerClic(clic) {
     return;
   }
   if (accion === 'deco') {  // decoración: solo suena y se mueve
-    jugar(boton);
+    tocarBocina(boton);
     return;
   }
   // Otro celular acaba de cerrar (o iniciar) el evento y la pantalla todavía no cambia: no se hace lo que
@@ -432,8 +435,16 @@ function alHacerClic(clic) {
     cambiarEvento(id);
     return;
   }
-  if (accion === 'ver-pedido') {
-    document.getElementById('caja-pedido').scrollIntoView({ behavior: 'smooth' });
+  if (accion === 'ver-pedido' || accion === 'ver-productos') {
+    pedidoAbierto = accion === 'ver-pedido';
+    mensaje = '';
+    dibujar();
+    irArriba();
+    return;
+  }
+  if (accion === 'categoria') {
+    categoriaElegida = id;
+    redibujarParte(raiz.querySelector('[data-vivo="productos"]'));
     return;
   }
   // Cómo estaba todo antes del toque, para saber qué efecto mostrar después.
@@ -464,7 +475,7 @@ function alHacerClic(clic) {
   if (accion === 'pagar') antes.cambio = pagarPedido(id, boton.dataset.medio);
   if (accion === 'cocina-listo') {
     antes.cambio = marcarListoDesdeCaja(id);
-    cocinaAbierta = true;
+    panelesAbiertos.add('cocina');
   }
   if (accion === 'abrir-incidente') {
     panelIncidente = !panelIncidente;
@@ -476,7 +487,6 @@ function alHacerClic(clic) {
     motivoIncidente = id;
     for (const boton of raiz.querySelectorAll('.caja-motivo')) {
       const activo = boton.dataset.id === id;
-      boton.classList.toggle('caja-motivo-activo', activo);
       boton.setAttribute('aria-pressed', activo);
     }
     return;
@@ -502,10 +512,18 @@ function alHacerClic(clic) {
     abrirCaja();
     return;
   }
+  if (productosSinCobrar() === 0) pedidoAbierto = false;   // sin productos no hay pedido que mirar
   dibujar();
+  if (ventas.length > antes.ventas) irArriba();   // ahí están el vuelto y la espera
   mostrarAvisoFlotante();
   aplicarEfectos(accion, id, antes);
   if (ACCIONES_QUE_GUARDAN.includes(accion)) guardarYAvisar();
+}
+
+// Lo que se desliza es <main>, no la ventana (ver css/estilos.css).
+function irArriba() {
+  const contenido = raiz.closest('main');
+  if (contenido) contenido.scrollTop = 0;
 }
 
 // Lo que cambia ventas, incidentes o la caja se guarda al tiro. Armar el pedido no se guarda.
@@ -515,7 +533,7 @@ const ACCIONES_QUE_GUARDAN = [
 
 async function guardarYAvisar() {
   if (await guardarAvance()) return;
-  avisoFlotante = '⚠️ No se pudo guardar en este celular. No cierres ni recargues la app.';
+  avisoFlotante = { texto: 'No se pudo guardar en este celular. No cierres ni recargues la app.', tono: 'ojo' };
   mostrarAvisoFlotante();
 }
 
@@ -550,8 +568,7 @@ function aplicarEfectos(accion, id, antes) {
   if (accion === 'quitar' || accion === 'vaciar') sonar('quitar');
   if (accion === 'billete' || accion === 'justo') sonar('billete');
   if (accion === 'iniciar' && !antes.iniciado && cajaEvento.iniciado) {
-    sonar('persiana');
-    subirPersiana();
+    sonar('inicio');
   }
   if ((accion === 'verificar' || accion === 'cocina-listo') && antes.cambio) sonar('listo');
   if ((accion === 'anular' || accion === 'no-vino')
@@ -595,27 +612,14 @@ function aplicarEfectos(accion, id, antes) {
 
 // ---------- Pantalla ----------
 
-// Una sección por categoría, en este orden, con su emoji. Los colores están en ESTILOS.
-const CATEGORIAS = [
-  { nombre: 'Comida', emoji: '🍽️' },
-  { nombre: 'Empanadas', emoji: '🥟' },
-  { nombre: 'Papas', emoji: '🍟' },
-  { nombre: 'Bebidas', emoji: '🥤' },
-  { nombre: 'Jugos naturales', emoji: '🧃' },
-  { nombre: 'Dulces', emoji: '🍩' },
-];
-
-// Si el dueño inventa una categoría que Caja no conoce (ej: "Ensaladas"), sus productos
-// salen en una sección con ese nombre, después de las conocidas. Su emoji y colores: estiloDeCategoria().
-function emojiDeCategoria(nombre) {
-  return CATEGORIAS.find((c) => c.nombre === nombre)?.emoji ?? estiloDeCategoria(nombre).emoji;
-}
+// El orden de las categorías. Si el dueño inventa otra (ej: "Ensaladas"), va después de las conocidas.
+const CATEGORIAS = ['Comida', 'Empanadas', 'Papas', 'Bebidas', 'Jugos naturales', 'Dulces'];
 
 // Imagen del producto: la elige caja-dibujos.js (dibujo propio, biblioteca por nombre o
-// genérico de la categoría). Si nada calza, el emoji de la categoría.
+// genérico de la categoría). Si nada calza, un ícono.
 function imagenDe(producto) {
   if (producto.sinDatos) return dibujoMisterioso();
-  return dibujoProducto(producto) ?? emojiDeCategoria(producto.categoria);
+  return dibujoProducto(producto) ?? icono('menu');
 }
 
 // Un producto agotado se puede tocar igual: así se anota el pedido no atendido.
@@ -625,23 +629,15 @@ function dibujarBotonProducto({ productoId, precio }) {
   const agotado = quedan <= 0;
   const enPedido = pedido[productoId] ?? 0;
   const sinAtender = noAtendidosDe(productoId);
-  let etiqueta = '';
-  if (agotado && sinAtender > 0) etiqueta = `<span class="caja-quedan caja-quedan-agotado">🙋 ${sinAtender} sin atender</span>`;
-  else if (!agotado && quedan <= AVISO_QUEDAN_POCOS) {
-    // Medidor tipo "estanque": se vacía a medida que quedan menos.
-    etiqueta = `
-      <span class="caja-quedan">Quedan ${quedan}
-        <span class="caja-medidor" aria-hidden="true"><span style="width: ${(quedan / AVISO_QUEDAN_POCOS) * 100}%"></span></span>
-      </span>`;
-  }
-  if (agotado) etiqueta = `<span class="caja-sello-agotado" aria-hidden="true">AGOTADO</span>${etiqueta}`;
+  let detalle = `<span class="caja-precio">${formatoPesos(precio)}</span>`;
+  if (agotado) detalle = `<span class="caja-precio mal">Agotado${sinAtender > 0 ? ` · ${sinAtender} sin atender` : ''}</span>`;
+  else if (quedan <= AVISO_QUEDAN_POCOS) detalle = `<span class="caja-precio caja-pocos">${formatoPesos(precio)} · quedan ${quedan}</span>`;
   return `
-    <button class="caja-producto ${agotado ? 'caja-agotado' : ''}" data-accion="${agotado ? 'no-atendido' : 'agregar'}"
+    <button type="button" class="caja-producto ${agotado ? 'caja-agotado' : ''}" data-accion="${agotado ? 'no-atendido' : 'agregar'}"
       data-id="${escaparHtml(productoId)}">
-      <span class="caja-emoji" aria-hidden="true">${imagenDe(producto)}</span>
-      <span class="caja-nombre">${escaparHtml(producto.nombre)}</span>
-      <strong class="caja-precio">${agotado ? 'Agotado' : formatoPesos(precio)}</strong>
-      ${etiqueta}
+      <span class="caja-imagen" aria-hidden="true">${imagenDe(producto)}</span>
+      <strong class="caja-nombre">${escaparHtml(producto.nombre)}</strong>
+      ${detalle}
       ${enPedido ? `<span class="caja-contador">${enPedido}</span>` : ''}
     </button>`;
 }
@@ -658,63 +654,56 @@ function dibujarAlertaStock() {
   }
   if (pocos.length === 0 && agotados.length === 0) return '';
   return `
-    <section class="caja-stock-alerta" role="status">
-      ${pocos.length ? `<p><span class="efecto-luz efecto-luz-naranja" aria-hidden="true"></span><strong>Quedan pocos:</strong> ${pocos.join(', ')}</p>` : ''}
-      ${agotados.length ? `<p><span class="efecto-luz efecto-luz-roja" aria-hidden="true"></span><strong>Agotados:</strong> ${agotados.join(', ')}</p>` : ''}
-    </section>`;
+    <p class="mensaje caja-stock-alerta ${pocos.length ? 'ojo' : 'mal'}" role="status">
+      ${pocos.length ? `<span><strong>Quedan pocos:</strong> ${pocos.join(', ')}</span>` : ''}
+      ${agotados.length ? `<span class="mal"><strong>Agotados:</strong> ${agotados.join(', ')}</span>` : ''}
+    </p>`;
 }
 
-// Solo lo que se vende en este evento: las categorías sin productos no se muestran.
-function dibujarCategorias() {
-  const orden = CATEGORIAS.map((categoria) => categoria.nombre);
-  return agruparPorCategoria(evento.productos, buscarProducto, orden).map(dibujarCategoria).join('');
-}
-
-function dibujarCategoria(categoria) {
-  const nombre = escaparHtml(categoria.nombre);
-  const conocida = CATEGORIAS.some((c) => c.nombre === categoria.nombre);
-  const { fondo, borde, texto } = estiloDeCategoria(categoria.nombre);
-  const colores = conocida ? '' : `style="--cat-fondo: ${fondo}; --cat-borde: ${borde}; --cat-texto: ${texto}"`;
+// Los productos del evento, con un botón por categoría para ver solo esos.
+function dibujarProductos() {
+  const categorias = agruparPorCategoria(evento.productos, buscarProducto, CATEGORIAS);
+  const elegida = categorias.find(({ nombre }) => nombre === categoriaElegida);
+  const chip = (nombre, texto) => `<button type="button" data-accion="categoria" data-id="${escaparHtml(nombre)}"
+    aria-pressed="${nombre === (elegida?.nombre ?? '')}">${escaparHtml(texto)}</button>`;
+  const visibles = elegida ? elegida.productos : categorias.flatMap((categoria) => categoria.productos);
   return `
-    <section class="tarjeta caja-seccion" data-categoria="${nombre}" ${colores}>
-      <h2 class="caja-categoria"><span aria-hidden="true">${emojiDeCategoria(categoria.nombre)}</span> ${nombre}</h2>
-      <div class="caja-productos">${categoria.productos.map(dibujarBotonProducto).join('')}</div>
-    </section>`;
+    ${categorias.length > 1 ? `<div class="caja-chips">${chip('', 'Todo')}${categorias.map(({ nombre }) => chip(nombre, nombre)).join('')}</div>` : ''}
+    <div class="caja-productos">${visibles.map(dibujarBotonProducto).join('')}</div>`;
 }
 
-// Barra fija abajo con el total, para no tener que bajar hasta el pedido.
+
+// En celular: barra fija abajo con el total, que abre el pedido.
 function dibujarBarraTotal() {
-  const unidades = Object.values(pedido).reduce((suma, cantidad) => suma + cantidad, 0);
+  const unidades = productosSinCobrar();
   if (unidades === 0) return '';
   return `
-    <div class="caja-barra">
-      <span class="caja-barra-texto">
-        <small>${unidades} ${unidades === 1 ? 'producto' : 'productos'}</small>
-        <strong>${formatoPesos(totalPedido())}</strong>
-      </span>
-      <button class="boton" data-accion="ver-pedido">Ver pedido ↓</button>
-    </div>`;
+    <button type="button" class="boton caja-barra" data-accion="ver-pedido">
+      <span>${unidades} ${unidades === 1 ? 'producto' : 'productos'}</span>
+      <strong>Cobrar ${formatoPesos(totalPedido())}</strong>
+    </button>`;
 }
 
 function dibujarLineaPedido([productoId, cantidad]) {
   const producto = buscarProducto(productoId);
+  const id = escaparHtml(productoId);
   return `
-    <li class="caja-linea">
-      <span>${escaparHtml(producto.nombre)}</span>
-      <button class="boton boton-secundario caja-mini" data-accion="quitar" data-id="${escaparHtml(productoId)}" aria-label="Quitar uno">−</button>
-      <span>${cantidad}</span>
-      <button class="boton boton-secundario caja-mini" data-accion="agregar" data-id="${escaparHtml(productoId)}" aria-label="Agregar uno"
-        ${alcanzaParaUnaMas(producto) ? '' : 'disabled'}>+</button>
-      <span class="caja-subtotal">${formatoPesos(precioEvento(productoId) * cantidad)}</span>
+    <li class="fila caja-linea">
+      <span class="fila-texto"><strong>${escaparHtml(producto.nombre)}</strong><small>${formatoPesos(precioEvento(productoId) * cantidad)}</small></span>
+      <span class="cantidad">
+        <button type="button" data-accion="quitar" data-id="${id}" aria-label="Quitar uno">${icono('menos')}</button>
+        <strong>${cantidad}</strong>
+        <button type="button" data-accion="agregar" data-id="${id}" aria-label="Agregar uno" ${alcanzaParaUnaMas(producto) ? '' : 'disabled'}>${icono('mas')}</button>
+      </span>
     </li>`;
 }
 
+const ICONO_MEDIO = { efectivo: 'billete', tarjeta: 'tarjeta', transferencia: 'transferencia', 'por-pagar': 'reloj' };
+
 // Elegir el medio de pago no cobra: solo lo marca. El elegido queda en naranjo.
 function dibujarBotonPago(medio) {
-  const elegido = medio === medioActual();
-  const nombre = medio === 'por-pagar' ? '⏳ Por pagar' : MEDIOS_PAGO[medio];
-  return `<button class="boton ${elegido ? '' : 'boton-secundario'}" data-accion="elegir-medio" data-id="${medio}"
-    aria-pressed="${elegido}">${elegido ? '✓ ' : ''}${nombre}</button>`;
+  return `<button type="button" class="caja-opcion" data-accion="elegir-medio" data-id="${medio}"
+    aria-pressed="${medio === medioActual()}">${icono(ICONO_MEDIO[medio])}${medio === 'por-pagar' ? 'Por pagar' : MEDIOS_PAGO[medio]}</button>`;
 }
 
 // Los medios que se muestran: "Por pagar" solo existe para pedidos de WhatsApp.
@@ -723,20 +712,20 @@ function mediosDisponibles() {
   return canal === 'whatsapp' ? [...medios, 'por-pagar'] : medios;
 }
 
-// El botón que de verdad cobra: dice cuánto y con qué medio.
+// El botón que de verdad cobra.
 function dibujarBotonCobrar(hayPedido) {
   const medio = medioActual();
   let texto = 'Agrega productos para cobrar';
-  if (hayPedido && medio === 'por-pagar') texto = `Enviar pedido de ${formatoPesos(totalPedido())} (por pagar)`;
-  else if (hayPedido) texto = `Cobrar ${formatoPesos(totalPedido())} en ${MEDIOS_PAGO[medio].toLowerCase()}`;
-  return `<button class="boton caja-cobrar" data-accion="cobrar" ${hayPedido ? '' : 'disabled'}>${texto}</button>`;
+  if (hayPedido && medio === 'por-pagar') texto = `Enviar ${formatoPesos(totalPedido())} por pagar`;
+  else if (hayPedido) texto = `Cobrar ${formatoPesos(totalPedido())}`;
+  return `<button type="button" class="boton ancho caja-cobrar" data-accion="cobrar" ${hayPedido ? '' : 'disabled'}>${texto}</button>`;
 }
 
 // ---------- Calculadora de vuelto (solo para efectivo) ----------
 
-// Billetes chilenos: tocar uno lo suma a lo que pasó el cliente (puede pasar varios).
+// Billetes chilenos, con su color: tocar uno lo suma a lo que pasó el cliente (puede pasar varios).
 const BILLETES = [
-  { valor: 1000, color: '#3f7fbf' },
+  { valor: 1000, color: '#4d9a5b' },
   { valor: 2000, color: '#8a4fb5' },
   { valor: 5000, color: '#d0457a' },
   { valor: 10000, color: '#2f5f9e' },
@@ -745,10 +734,10 @@ const BILLETES = [
 
 function textoVuelto() {
   const total = totalPedido();
-  if (recibido === 0) return { clase: '', texto: 'Toca los billetes que te pasó el cliente' };
-  if (recibido < total) return { clase: 'caja-vuelto-falta', texto: `Faltan ${formatoPesos(total - recibido)}` };
-  if (recibido === total) return { clase: 'caja-vuelto-ok', texto: 'Pagó justo · sin vuelto' };
-  return { clase: 'caja-vuelto-ok', texto: `Vuelto: ${formatoPesos(recibido - total)}` };
+  if (recibido === 0) return { clase: '', texto: '' };
+  if (recibido < total) return { clase: 'mal', texto: `Faltan ${formatoPesos(total - recibido)}` };
+  if (recibido === total) return { clase: 'bien', texto: 'Pagó justo, sin vuelto' };
+  return { clase: 'bien', texto: `Vuelto: ${formatoPesos(recibido - total)}` };
 }
 
 // Al escribir el monto a mano solo se cambia el resultado (así no se pierde el cursor).
@@ -760,97 +749,86 @@ function actualizarVuelto() {
   resultado.textContent = texto;
 }
 
-function dibujarVuelto(hayPedido) {
+// El vuelto va junto al botón de cobrar, que siempre se ve.
+function dibujarResultadoVuelto(hayPedido) {
   if (!hayPedido || medioActual() !== 'efectivo') return '';
   const { clase, texto } = textoVuelto();
-  const billetes = BILLETES.map(({ valor, color }) => `
-    <button class="caja-billete" style="--billete: ${color}" data-accion="billete" data-id="${valor}"
-      aria-label="Suma un billete de ${formatoPesos(valor)}">
-      <span class="caja-billete-sello" aria-hidden="true"></span>${formatoPesos(valor)}
-    </button>`).join('');
-  return `
-    <div class="caja-vuelto">
-      <p class="caja-subtitulo">💵 ¿Con cuánto paga?</p>
-      <div class="caja-billetes">${billetes}</div>
-      <div class="caja-vuelto-fila">
-        <input id="caja-recibido" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="O escribe el monto"
-          value="${recibido || ''}" aria-label="Monto que paga el cliente">
-        <button class="boton boton-secundario" data-accion="justo">Justo</button>
-        <button class="boton boton-secundario" data-accion="borrar-recibido" aria-label="Borrar el monto que pagó el cliente">↺ Borrar monto</button>
-      </div>
-      <p id="caja-vuelto-resultado" class="caja-vuelto-resultado ${clase}" role="status">${texto}</p>
-    </div>`;
+  return `<p id="caja-vuelto-resultado" class="caja-vuelto-resultado ${clase}" role="status">${texto}</p>`;
 }
 
-// Íconos de canal: burbuja verde con teléfono (estilo WhatsApp) y ventanilla del food truck.
-const ICONO_WHATSAPP = `
-  <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-    <path d="M16 3a13 13 0 0 0-11.2 19.6L3 29l6.6-1.7A13 13 0 1 0 16 3z" fill="#25d366"/>
-    <path d="M16 5.4a10.6 10.6 0 0 0-9 16.2l.3.4-1 3.7 3.8-1 .4.2A10.6 10.6 0 1 0 16 5.4z" fill="#fff"/>
-    <path d="M16 7a9 9 0 0 0-7.6 13.8l.2.4-.7 2.6 2.7-.7.4.2A9 9 0 1 0 16 7z" fill="#25d366"/>
-    <path d="M12.4 10.6c-.3-.6-.6-.6-.9-.6h-.7c-.3 0-.7.1-1 .5-.4.4-1.3 1.3-1.3 3.1s1.3 3.6 1.5 3.8c.2.3 2.6 4.1 6.4 5.6 3.1 1.2 3.8 1 4.5.9.7-.1 2.2-.9 2.5-1.8.3-.9.3-1.6.2-1.8-.1-.2-.3-.3-.7-.5l-2.4-1.2c-.3-.1-.6-.2-.8.2l-1.1 1.4c-.2.2-.4.3-.8.1-.4-.2-1.6-.6-3-1.9-1.1-1-1.9-2.2-2.1-2.6-.2-.4 0-.6.2-.8l.6-.7.4-.6c.1-.3 0-.5 0-.7l-1.2-2.8z" fill="#fff"/>
-  </svg>`;
-
-const ICONO_VENTANILLA = `
-  <svg viewBox="0 0 44 32" width="44" height="32" aria-hidden="true">
-    <rect x="2" y="4" width="40" height="25" rx="4" fill="#e8590c"/>
-    <rect x="8" y="11" width="22" height="11" rx="1.5" fill="#3b2a20"/>
-    <circle cx="15" cy="17" r="2.2" fill="#ffd8a8"/><rect x="12.6" y="18.5" width="4.8" height="3.5" rx="1.5" fill="#fff"/>
-    <path d="M6 7h26l-2 5H8z" fill="#fff"/>
-    <path d="M8.6 7h4.3l-.6 5H8zM17.2 7h4.3l-.1 5h-3.7zM25.8 7h4.3L30 12h-3.6z" fill="#e03131"/>
-    <rect x="6" y="21.5" width="26" height="2.5" rx="1" fill="#adb5bd"/>
-    <rect x="34" y="10" width="5" height="9" rx="1" fill="#a5d8ff"/>
-    <circle cx="11" cy="29" r="3" fill="#343a40"/><circle cx="34" cy="29" r="3" fill="#343a40"/>
-  </svg>`;
+function dibujarVuelto(hayPedido) {
+  if (!hayPedido || medioActual() !== 'efectivo') return '';
+  const billetes = BILLETES.map(({ valor, color }) => `
+    <button type="button" class="caja-billete" style="--billete: ${color}" data-accion="billete" data-id="${valor}"
+      aria-label="Suma un billete de ${formatoPesos(valor)}">${formatoPesos(valor)}</button>`).join('');
+  return `
+    <div class="caja-vuelto">
+      <div class="caja-vuelto-fila campo">
+        <input id="caja-recibido" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="¿Con cuánto paga?"
+          value="${recibido || ''}" aria-label="Monto que paga el cliente">
+        <button type="button" class="boton-redondo" data-accion="borrar-recibido" aria-label="Borrar el monto que pagó el cliente">${icono('cerrar')}</button>
+      </div>
+      <div class="caja-billetes">${billetes}<button type="button" class="caja-billete" data-accion="justo">Justo</button></div>
+    </div>`;
+}
 
 // Ventanilla o WhatsApp. En WhatsApp se piden nombre, teléfono y hora de retiro.
 function dibujarCanal() {
-  const botonCanal = (valor, texto) => `
-    <button class="caja-canal-boton caja-canal-${valor} ${canal === valor ? 'caja-canal-activo' : ''}" data-accion="canal" data-id="${valor}"
-      aria-pressed="${canal === valor}">${texto}</button>`;
+  const botonCanal = (valor, dibujo, texto) => `
+    <button type="button" class="caja-opcion" data-accion="canal" data-id="${valor}" aria-pressed="${canal === valor}">${icono(dibujo)}${texto}</button>`;
   const datosWhatsApp = canal === 'whatsapp' ? `
-    <label>Teléfono <input data-cliente="telefono" type="tel" inputmode="tel" placeholder="9 1234 5678"
+    <label class="campo">Teléfono <input data-cliente="telefono" type="tel" inputmode="tel" placeholder="9 1234 5678"
       value="${escaparHtml(cliente.telefono)}"></label>
-    <label>Hora de retiro <input data-cliente="retiro" type="time" value="${escaparHtml(cliente.retiro)}">
-      <small class="texto-suave">Vacío = lo antes posible</small></label>` : '';
+    <label class="campo">Retira a las <input data-cliente="retiro" type="time" value="${escaparHtml(cliente.retiro)}">
+      <small class="texto-suave">Vacío: lo antes posible</small></label>` : '';
   return `
-    <div class="caja-canal">
-      ${botonCanal('ventanilla', `${ICONO_VENTANILLA}<span>Ventanilla</span>`)}
-      ${botonCanal('whatsapp', `${ICONO_WHATSAPP}<span>WhatsApp</span>`)}
+    <div class="caja-opciones">
+      ${botonCanal('ventanilla', 'tienda', 'Ventanilla')}
+      ${botonCanal('whatsapp', 'chat', 'WhatsApp')}
     </div>
-    <div class="caja-cliente ${canal === 'whatsapp' ? 'caja-cliente-wsp' : ''}">
-      <label>Nombre del cliente *
-        <input data-cliente="nombre" type="text" autocomplete="off" required placeholder="Ej: Antonia" value="${escaparHtml(cliente.nombre)}"></label>
+    <div class="caja-cliente">
+      <label class="campo">Nombre del cliente
+        <input data-cliente="nombre" type="text" autocomplete="off" required placeholder="Ej.: Antonia" value="${escaparHtml(cliente.nombre)}"></label>
       ${datosWhatsApp}
     </div>`;
 }
+
+// ---------- Pendientes: paneles que se abren al tocarlos ----------
+
+function dibujarPanel({ id, dibujo, color, titulo, detalle, cuerpo }) {
+  return `
+    <details class="tarjeta caja-panel" data-panel="${id}" ${panelesAbiertos.has(id) ? 'open' : ''}>
+      <summary class="fila"><span class="cuadro" style="--fondo: var(--color-${color})">${icono(dibujo)}</span>
+        <span class="fila-texto"><strong>${titulo}</strong><small>${detalle}</small></span>${icono('sigue')}</summary>
+      ${cuerpo}
+    </details>`;
+}
+
+const sumarTotales = (lista) => formatoPesos(lista.reduce((suma, venta) => suma + venta.total, 0));
 
 // Pedidos de WhatsApp que se enviaron "por pagar": se cobran cuando el cliente llega.
 function dibujarPorPagar() {
   const pendientes = ventas.filter(estaPorPagar);
   if (pendientes.length === 0) return '';
-  // Cada pedido se ve como una comanda de papel con borde picado.
-  const filas = pendientes.map((venta) => `
-    <li class="caja-comanda">
-      <div class="caja-comanda-cabeza">
-        <span class="caja-comanda-numero">#${venta.numero}</span>
-        <span class="caja-comanda-cliente"><strong>${escaparHtml(venta.nombre)}</strong>
-          <small>🕐 ${venta.retiro ? `retira a las ${escaparHtml(venta.retiro)}` : 'lo antes posible'}</small></span>
-        <strong class="caja-comanda-total">${formatoPesos(venta.total)}</strong>
+  const filas = pendientes.map((venta) => {
+    const id = escaparHtml(venta.id);
+    return `
+    <li class="caja-pendiente">
+      <div class="fila"><span class="fila-texto"><strong>#${venta.numero} ${escaparHtml(venta.nombre)}</strong>
+          <small>${venta.retiro ? `Retira a las ${escaparHtml(venta.retiro)}` : 'Lo antes posible'}</small></span>
+        <span class="fila-monto">${formatoPesos(venta.total)}</span></div>
+      <div class="caja-opciones caja-medios">${Object.keys(MEDIOS_PAGO).map((medio) => `
+        <button type="button" class="caja-opcion" data-accion="pagar" data-id="${id}" data-medio="${medio}">${icono(ICONO_MEDIO[medio])}${MEDIOS_PAGO[medio]}</button>`).join('')}</div>
+      <div class="caja-enlaces">
+        <a class="boton-texto" href="${linkConfirmarPedido(venta)}" target="_blank" rel="noopener">${icono('chat')}Escribirle</a>
+        <button type="button" class="boton-texto mal" data-accion="no-vino" data-id="${id}">No vino</button>
       </div>
-      <div class="caja-por-pagar-botones">
-        ${Object.keys(MEDIOS_PAGO).map((medio) => `
-          <button class="boton boton-secundario" data-accion="pagar" data-id="${escaparHtml(venta.id)}" data-medio="${medio}">${MEDIOS_PAGO[medio]}</button>`).join('')}
-        <a class="boton caja-wsp" href="${linkConfirmarPedido(venta)}" target="_blank" rel="noopener" aria-label="Escribir por WhatsApp">WhatsApp</a>
-        <button class="boton caja-no-llego" data-accion="no-vino" data-id="${escaparHtml(venta.id)}">No vino ✕</button>
-      </div>
-    </li>`).join('');
-  return `
-    <section class="tarjeta caja-por-pagar">
-      <h2>⏳ Pedidos por pagar (${pendientes.length})</h2>
-      <p class="texto-suave">Cuando el cliente pague, toca cómo pagó.</p>
-      <ul class="caja-comandas">${filas}</ul>
-    </section>`;
+    </li>`;
+  }).join('');
+  return dibujarPanel({
+    id: 'por-pagar', dibujo: 'reloj', color: 'cafe', titulo: `${pendientes.length} por pagar`, detalle: sumarTotales(pendientes),
+    cuerpo: `<ul class="lista">${filas}</ul>`,
+  });
 }
 
 // Pedidos en la cola de Cocina, con la espera estimada y un botón "Listo" por pedido.
@@ -861,41 +839,35 @@ function dibujarEnCocina() {
   const filas = cola.map(({ venta }) => {
     const detalle = venta.items.map((item) => `${item.cantidad} ${buscarProducto(item.productoId).nombre}`).join(', ');
     return `
-      <li class="caja-linea caja-cocina-linea">
-        <span><strong>#${venta.numero}</strong> ${escaparHtml(venta.nombre)} <small class="texto-suave">· ${escaparHtml(detalle)}</small></span>
-        <button class="boton caja-llego" data-accion="cocina-listo" data-id="${escaparHtml(venta.id)}">✓ Listo</button>
+      <li class="fila caja-cocina-linea">
+        <span class="fila-texto"><strong>#${venta.numero} ${escaparHtml(venta.nombre)}</strong><small>${escaparHtml(detalle)}</small></span>
+        <button type="button" class="boton caja-verde" data-accion="cocina-listo" data-id="${escaparHtml(venta.id)}">Listo</button>
       </li>`;
   }).join('');
-  return `
-    <details class="tarjeta caja-en-cocina" ${cocinaAbierta ? 'open' : ''}>
-      <summary>🍳 En cocina: <strong>${cola.length}</strong> · espera ${textoEspera(esperaEstimada(ventas, productos))}</summary>
-      ${mensajeCocina ? `<p class="caja-cocina-mensaje" role="status">${mensajeCocina}</p>` : ''}
-      ${cola.length ? `<ul class="caja-lista">${filas}</ul>` : '<p class="texto-suave">No quedan pedidos por preparar.</p>'}
-    </details>`;
+  return dibujarPanel({
+    id: 'cocina', dibujo: 'cocina', color: 'principal', titulo: `<span data-en-cocina>${cola.length}</span> en cocina`,
+    detalle: `Espera ${textoEspera(esperaEstimada(ventas, productos))}`,
+    cuerpo: `${mensajeCocina ? `<p class="mensaje" role="status">${mensajeCocina}</p>` : ''}<ul class="lista">${filas}</ul>`,
+  });
 }
 
 function dibujarStock() {
-  if (!hayCarga()) {
-    return `
-    <section class="tarjeta">
-      <p class="texto-suave">📦 Sin control de stock: no se confirmó la carga del camión en Inventario. ${ventas.length} ventas.</p>
-    </section>`;
-  }
+  const vendidos = `${ventas.length} ${ventas.length === 1 ? 'venta' : 'ventas'}`;
+  if (!hayCarga()) return `<p class="texto-suave caja-sin-stock">Sin control de stock: falta confirmar la carga del camión. ${vendidos}.</p>`;
   const filas = Object.values(stock)
-    .map((insumo) => `<li>${escaparHtml(insumo.nombre)}: ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</li>`)
+    .map((insumo) => `<li class="fila"><span class="fila-texto">${escaparHtml(insumo.nombre)}</span>
+      <span class="fila-monto">${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</span></li>`)
     .join('');
-  return `
-    <details class="tarjeta">
-      <summary>Stock en el camión · ${ventas.length} ventas</summary>
-      <ul>${filas}</ul>
-    </details>`;
+  return dibujarPanel({
+    id: 'stock', dibujo: 'camion', color: 'carbon', titulo: 'Stock en el camión', detalle: vendidos, cuerpo: `<ul class="lista">${filas}</ul>`,
+  });
 }
 
 // Antes de vender: anotar el sencillo con que parte la caja.
 // Montos típicos de sencillo: un toque y queda escrito.
 const SENCILLOS_RAPIDOS = [20000, 30000, 50000];
 
-// ---------- Fecha y horario del evento (los pone Vicente en el Calendario) ----------
+// ---------- Fecha y horario del evento (los pone Vicente en Eventos) ----------
 
 // "2026-12-20" → fecha local (sin el desfase de zona horaria que da new Date("2026-12-20")).
 function fechaDelEvento() {
@@ -907,17 +879,18 @@ function textoFecha(fecha) {
   return fecha.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
-// Ej: "Feria · lunes, 14 de diciembre · 12:00–18:00"
+// Ej: "Lunes, 14 de diciembre, 12:00–18:00"
 function textoCuandoEsElEvento() {
-  return `${escaparHtml(evento.tipo)} · ${textoFecha(fechaDelEvento())} · ${escaparHtml(textoHorario(evento))}`;
+  const fecha = textoFecha(fechaDelEvento());
+  return `${fecha.charAt(0).toUpperCase()}${fecha.slice(1)}, ${escaparHtml(textoHorario(evento))}`;
 }
 
 function avisoDeFecha() {
   if (!esParaHoy(evento)) {
-    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento es para el <strong>${textoFecha(fechaDelEvento())}</strong>, no para hoy.</p>`;
+    return `<p class="mensaje ojo" role="alert">Este evento es para el ${textoFecha(fechaDelEvento())}, no para hoy.</p>`;
   }
   if (yaTermino(evento)) {
-    return `<p class="caja-inicio-aviso" role="alert">⚠️ Ojo: este evento terminaba a las <strong>${escaparHtml(evento.horaFin)}</strong>.</p>`;
+    return `<p class="mensaje ojo" role="alert">Este evento terminaba a las ${escaparHtml(evento.horaFin)}.</p>`;
   }
   return '';
 }
@@ -926,82 +899,81 @@ function avisoDeFecha() {
 function avisoDeCarga() {
   if (hayCarga()) return '';
   const enOperacion = document.body.classList.contains('modo-operacion');
-  return `<p class="caja-inicio-aviso" role="alert">📦 Falta <strong>confirmar la carga</strong> del camión.
-    Puedes vender igual, pero la app no sabrá cuándo se agota algo ni calculará las mermas.
-    ${enOperacion ? 'La confirma el dueño en Inventario.' : '<a href="#inventario">Ir a Inventario</a>'}</p>`;
+  return `<p class="mensaje ojo" role="alert">Falta confirmar la carga del camión. Puedes vender igual, pero sin control de stock.
+    ${enOperacion ? 'La confirma el dueño.' : '<a href="#inventario">Ir a Inventario</a>'}</p>`;
 }
 
-// Sin eventos en el Calendario no hay qué vender. En modo operación no se puede entrar al Calendario.
+// Sin eventos no hay qué vender. En modo operación no se puede entrar a Eventos.
 function dibujarSinEventos() {
   const enOperacion = document.body.classList.contains('modo-operacion');
-  return `
-    <section class="caja-inicio">
-      <div class="caja-inicio-toldo" aria-hidden="true"></div>
-      ${dibujarCamionDormido()}
-      <div class="caja-inicio-caja caja-inicio-vacio">
-        <h2>El camión está descansando</h2>
-        <p>No hay un evento para atender. ${enOperacion ? 'Pídele al dueño que lo cree.' : 'Créalo y aquí aparecerán sus productos y precios.'}</p>
-        ${enOperacion ? '' : '<a class="boton" href="#calendario">📅 Crear evento</a>'}
-      </div>
-    </section>`;
+  return dibujarSinVender(`
+    <h2>No hay un evento para atender</h2>
+    <p class="texto-suave">${enOperacion ? 'Pídele al dueño que lo cree.' : 'Créalo y aquí aparecen sus productos y precios.'}</p>
+    ${enOperacion ? '' : `<a class="boton ancho" href="#calendario">${icono('mas')}Crear evento</a>`}`);
 }
 
-// Antes de vender: el food truck "abre la ventanilla" con un toldo, el camión y el sencillo.
+// Tarjeta con el camión dormido: cuando ahora no se puede vender.
+function dibujarSinVender(contenido) {
+  return `<section class="tarjeta caja-al-centro caja-sin-vender">${dibujarCamion({ dormido: true })}${contenido}</section>`;
+}
+
+// Los eventos que se pueden abrir, si hay más de uno.
+function dibujarEventos() {
+  if (eventosDisponibles.length < 2) return '';
+  const filas = eventosDisponibles.map((e) => {
+    const { dia, semana } = partesDeFecha(e.fecha);
+    const elegido = e.id === evento.id;
+    return `
+      <li><button type="button" class="fila" data-accion="elegir-evento" data-id="${escaparHtml(e.id)}" aria-pressed="${elegido}">
+        <span class="fecha-dia">${semana}<strong>${dia}</strong></span>
+        <span class="fila-texto"><strong>${escaparHtml(e.tipo)} en ${escaparHtml(e.lugar ?? '')}</strong>
+          <small>${escaparHtml(e.horaInicio)}–${escaparHtml(e.horaFin)} · ${tiempoDelEvento(e).texto}</small></span>
+        <i class="caja-marca">${elegido ? icono('listo') : ''}</i></button></li>`;
+  }).join('');
+  return `<section class="tarjeta"><h2>¿Qué evento vas a atender?</h2><ul class="lista">${filas}</ul></section>`;
+}
+
+// Antes de vender: el evento, los avisos y el sencillo con que parte la caja.
 function dibujarInicio() {
-  const rapidos = SENCILLOS_RAPIDOS.map((monto) => `
-    <button class="caja-inicio-rapido" data-accion="sencillo-rapido" data-id="${monto}">${formatoPesos(monto)}</button>`).join('');
+  const cantidad = evento.productos.length;
   return `
-    <section class="caja-inicio">
-      <div class="caja-inicio-toldo" aria-hidden="true"></div>
-      ${dibujarEscena(evento)}
-      <div class="caja-inicio-letrero">
-        <h2>¡A abrir la ventanilla!</h2>
+    <div class="caja-al-centro">
+      <section class="tarjeta caja-portada">
+        <h2>${escaparHtml(evento.tipo)}${evento.lugar ? ` en ${escaparHtml(evento.lugar)}` : ''}</h2>
         <p>${textoCuandoEsElEvento()}</p>
-        ${evento.lugar ? `<p>📍 ${escaparHtml(evento.lugar)}</p>` : ''}
-      </div>
-      <div class="caja-inicio-caja">
-        ${eventosDisponibles.length > 1 ? dibujarEntradas(eventosDisponibles, evento.id) : ''}
-        ${avisoDeFecha()}
-        ${avisoDeCarga()}
-        <label class="caja-inicio-campo">💵 ¿Con cuánto sencillo parte la caja?
-          <span class="texto-suave">Es el dinero para dar vuelto.</span>
-          <input id="caja-sencillo" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="Ej: 30000">
-        </label>
-        <div class="caja-inicio-rapidos">${rapidos}</div>
-        <button class="boton caja-inicio-boton" data-accion="iniciar">▶ Iniciar evento</button>
-        ${dibujarPizarra(evento)}
-      </div>
-    </section>`;
+        <p>${cantidad} ${cantidad === 1 ? 'producto' : 'productos'}</p>
+        ${dibujarCamion()}
+      </section>
+      ${avisoDeFecha()}
+      ${avisoDeCarga()}
+      <section class="tarjeta">
+        <label class="campo">¿Con cuánto sencillo parte la caja?
+          <input id="caja-sencillo" type="text" inputmode="numeric" autocomplete="off" data-pesos placeholder="Ej.: 30000"></label>
+        <div class="caja-opciones">${SENCILLOS_RAPIDOS.map((monto) => `
+          <button type="button" class="caja-opcion" data-accion="sencillo-rapido" data-id="${monto}">${formatoPesos(monto)}</button>`).join('')}</div>
+        <button type="button" class="boton ancho" data-accion="iniciar">Iniciar evento</button>
+      </section>
+      ${dibujarEventos()}
+    </div>`;
 }
 
 // Un evento de otro día que nadie cerró: sin esta pregunta, lo de hoy se vendería en ese evento.
 function dibujarEventoOlvidado() {
   const vendidas = ventas.filter((venta) => !venta.anulada).length;
-  return `
-    <section class="caja-inicio">
-      <div class="caja-inicio-toldo" aria-hidden="true"></div>
-      ${dibujarCamionDormido()}
-      <div class="caja-inicio-caja caja-inicio-vacio">
-        <h2>Este evento quedó abierto</h2>
-        <p>${textoCuandoEsElEvento()}<br><strong>${vendidas} ${vendidas === 1 ? 'venta' : 'ventas'}</strong></p>
-        <p>Ciérralo antes de vender, para no mezclar las ventas.</p>
-        <a class="boton caja-olvidado-boton" href="#cierre">■ Cerrar este evento</a>
-        <button class="boton boton-secundario caja-olvidado-boton" data-accion="seguir-evento">Seguir vendiendo en este</button>
-      </div>
-    </section>`;
+  return dibujarSinVender(`
+    <h2>Este evento quedó abierto</h2>
+    <p>${escaparHtml(evento.tipo)} · ${textoCuandoEsElEvento()} · <strong>${vendidas} ${vendidas === 1 ? 'venta' : 'ventas'}</strong></p>
+    <p class="texto-suave">Ciérralo antes de vender, para no mezclar las ventas.</p>
+    <a class="boton ancho" href="#cierre">Cerrar este evento</a>
+    <button type="button" class="boton boton-secundario ancho" data-accion="seguir-evento">Seguir vendiendo en este</button>`);
 }
 
 function dibujarEventoCerrado() {
-  return `
-    <section class="tarjeta caja-pedido">
-      ${dibujarCamionDormido()}
-      <h2>✅ Evento cerrado</h2>
-      <p>Ya no se pueden registrar ventas en este evento.</p>
-      <div class="caja-acciones">
-        <a class="boton boton-secundario" href="#cierre">Ver resumen del cierre</a>
-        <button class="boton" data-accion="nuevo-evento">Empezar nuevo evento</button>
-      </div>
-    </section>`;
+  return dibujarSinVender(`
+    <h2>Evento cerrado</h2>
+    <p class="texto-suave">Ya no se pueden registrar ventas en este evento.</p>
+    <a class="boton ancho" href="#cierre">Ver resumen del cierre</a>
+    <button type="button" class="boton boton-secundario ancho" data-accion="nuevo-evento">Empezar nuevo evento</button>`);
 }
 
 // Transferencias que el cajero todavía no confirma en su banco.
@@ -1009,105 +981,91 @@ function dibujarTransferenciasPendientes() {
   const pendientes = ventas.filter(estaPorVerificar);
   if (pendientes.length === 0) return '';
   const filas = pendientes.map((venta) => `
-    <li class="caja-linea">
-      <span>${formatoPesos(venta.total)} · ${new Date(venta.hora).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
-      <button class="boton caja-llego" data-accion="verificar" data-id="${escaparHtml(venta.id)}">Llegó ✓</button>
-      <button class="boton caja-no-llego" data-accion="anular" data-id="${escaparHtml(venta.id)}">No llegó ✕</button>
+    <li class="caja-pendiente">
+      <div class="fila"><span class="fila-texto"><strong>#${venta.numero} ${escaparHtml(venta.nombre)}</strong><small>${horaCorta(venta.hora)}</small></span>
+        <span class="fila-monto">${formatoPesos(venta.total)}</span></div>
+      <div class="caja-opciones">
+        <button type="button" class="boton caja-verde" data-accion="verificar" data-id="${escaparHtml(venta.id)}">Llegó</button>
+        <button type="button" class="boton caja-rojo" data-accion="anular" data-id="${escaparHtml(venta.id)}">No llegó</button>
+      </div>
     </li>`).join('');
-  return `
-    <section class="tarjeta caja-alerta">
-      <h2>🏦 Transferencias por verificar (${pendientes.length})</h2>
-      <p class="texto-suave">Revisa en el banco y marca las que llegaron.</p>
-      <ul class="caja-lista">${filas}</ul>
-    </section>`;
+  return dibujarPanel({
+    id: 'transferencias', dibujo: 'banco', color: 'azul', titulo: `${pendientes.length} por verificar`,
+    detalle: sumarTotales(pendientes), cuerpo: `<ul class="lista">${filas}</ul>`,
+  });
 }
 
 function dibujarEncabezadoEvento() {
+  const conMusica = ambienteEncendido();
+  const callado = estaEnSilencio();
   return `
-    <div class="caja-evento">
-      <span>🟢 ${escaparHtml(evento.tipo)} en curso${evento.horaFin ? ` hasta las ${escaparHtml(evento.horaFin)}` : ''} · Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</span>
-      <span class="caja-evento-botones">
-        <button class="caja-boton-sonido" data-accion="ambiente" aria-pressed="${ambienteEncendido()}"
-          aria-label="${ambienteEncendido() ? 'Apagar música de ambiente' : 'Encender música de ambiente'}">🎵</button>
-        <button class="caja-boton-sonido" data-accion="silencio" aria-pressed="${!estaEnSilencio()}"
-          aria-label="${estaEnSilencio() ? 'Activar sonido y vibración' : 'Silenciar sonido y vibración'}">${estaEnSilencio() ? '🔇' : '🔊'}</button>
-        <button class="caja-boton-incidente" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">💥 Incidente</button>
-        <a class="caja-boton-rojo" href="#cierre">■ Cerrar evento</a>
-      </span>
+    <section class="tarjeta caja-evento">
+      <div class="cabecera">
+        <h2>${escaparHtml(evento.tipo)} <small>en curso${evento.horaFin ? ` hasta las ${escaparHtml(evento.horaFin)}` : ''}</small></h2>
+        <button type="button" class="boton-redondo caja-sonido" data-accion="ambiente" aria-pressed="${conMusica}"
+          aria-label="${conMusica ? 'Apagar música de ambiente' : 'Encender música de ambiente'}">${icono('musica')}</button>
+        <button type="button" class="boton-redondo caja-sonido" data-accion="silencio" aria-pressed="${!callado}"
+          aria-label="${callado ? 'Activar sonido y vibración' : 'Silenciar sonido y vibración'}">${icono(callado ? 'mudo' : 'sonido')}</button>
+      </div>
       ${dibujarCarretera(evento)}
-    </div>`;
+      <div class="caja-enlaces">
+        <small class="texto-suave caja-sencillo-inicial">Sencillo ${formatoPesos(cajaEvento.sencilloInicial)}</small>
+        <button type="button" class="boton-texto" data-accion="abrir-incidente" aria-expanded="${panelIncidente}">Anotar incidente</button>
+        <a class="boton-texto" href="#cierre">Cerrar evento</a>
+      </div>
+    </section>`;
 }
 
 // ---------- Incidentes (opcional): "se cayó una bandeja de palta" ----------
 
-const MOTIVOS_INCIDENTE = [
-  { id: 'se-cayo', emoji: iconoSeCayo(), texto: 'Se cayó' },
-  { id: 'se-quemo', emoji: '🔥', texto: 'Se quemó' },
-  { id: 'se-echo-a-perder', emoji: '🤢', texto: 'Se echó a perder' },
-  { id: 'otro', emoji: '❓', texto: 'Otro' },
-];
-
-function buscarMotivo(motivoId) {
-  return MOTIVOS_INCIDENTE.find((motivo) => motivo.id === motivoId) ?? { emoji: '❓', texto: motivoId };
-}
+const MOTIVOS_INCIDENTE = { 'se-cayo': 'Se cayó', 'se-quemo': 'Se quemó', 'se-echo-a-perder': 'Se echó a perder', otro: 'Otro' };
+const textoMotivo = (motivo) => MOTIVOS_INCIDENTE[motivo] ?? motivo;
 
 function anotarIncidente() {
   const insumoId = raiz.querySelector('#caja-incidente-insumo').value;
   const cantidad = leerCantidad(raiz.querySelector('#caja-incidente-cantidad').value);
   if (!insumoId || !(cantidad > 0)) {
-    avisoFlotante = '💥 Elige el insumo y cuánto se perdió';
+    avisoFlotante = { texto: 'Elige el insumo y cuánto se perdió' };
     return;
   }
   const incidente = registrarIncidente(evento.id, insumoId, cantidad, motivoIncidente);
   const insumo = stock[insumoId];
   registrarAgotamientos();  // si por el incidente se acabó algo, queda la hora
-  mensajeIncidente = `Anotado: ${escribirCantidad(incidente.cantidad)} ${escaparHtml(insumo.unidad)} de ${escaparHtml(insumo.nombre)} (${buscarMotivo(motivoIncidente).texto.toLowerCase()}).`;
+  mensajeIncidente = `Anotado: ${escribirCantidad(incidente.cantidad)} ${escaparHtml(insumo.unidad)} de ${escaparHtml(insumo.nombre)} (${textoMotivo(motivoIncidente).toLowerCase()}).`;
   motivoIncidente = 'se-cayo';
 }
 
-// Panel tipo "parte de accidente": qué insumo, cuánto y por qué.
+// Una pérdida grande durante el evento: qué insumo, cuánto y por qué. Se descuenta del camión.
 function dibujarPanelIncidente() {
   if (!panelIncidente) return '';
+  const cabecera = `
+      <div class="cabecera"><h2>Anotar incidente</h2>
+        <button type="button" class="boton-redondo" data-accion="cerrar-incidente" aria-label="Cerrar">${icono('cerrar')}</button></div>`;
   if (!hayCarga()) {
-    return `
-    <section class="caja-incidente">
-      <div class="caja-incidente-cabeza">
-        <h2>💥 ¿Pasó un accidente?</h2>
-        <button class="caja-incidente-cerrar" data-accion="cerrar-incidente" aria-label="Cerrar">✕</button>
-      </div>
-      <p>Para anotar pérdidas primero hay que confirmar la carga del camión en Inventario.</p>
-    </section>`;
+    return `<section class="tarjeta">${cabecera}<p class="texto-suave">Primero hay que confirmar la carga del camión en Inventario.</p></section>`;
   }
   const opciones = Object.entries(stock)
     .filter(([, insumo]) => insumo.cantidad > 0)
     .map(([id, insumo]) => `<option value="${escaparHtml(id)}">${escaparHtml(insumo.nombre)} · quedan ${escribirCantidad(insumo.cantidad)} ${escaparHtml(insumo.unidad)}</option>`)
     .join('');
-  const motivos = MOTIVOS_INCIDENTE.map(({ id, emoji, texto }) => `
-    <button class="caja-motivo ${motivoIncidente === id ? 'caja-motivo-activo' : ''}" data-accion="motivo-incidente"
-      data-id="${id}" aria-pressed="${motivoIncidente === id}"><span aria-hidden="true">${emoji}</span>${texto}</button>`).join('');
+  const motivos = Object.entries(MOTIVOS_INCIDENTE).map(([id, texto]) => `
+    <button type="button" class="caja-opcion caja-motivo" data-accion="motivo-incidente" data-id="${id}" aria-pressed="${motivoIncidente === id}">${texto}</button>`).join('');
   const anotados = incidentes.filter((i) => i.eventoId === evento.id).map((i) => `
-    <li><span aria-hidden="true">${buscarMotivo(i.motivo).emoji}</span> ${escribirCantidad(i.cantidad)} ${escaparHtml(buscarInsumo(i.insumoId).unidad)} de ${escaparHtml(buscarInsumo(i.insumoId).nombre)}
-      <small class="texto-suave">· ${horaCorta(i.hora)}</small></li>`).join('');
+    <li class="fila"><span class="fila-texto">${escaparHtml(buscarInsumo(i.insumoId).nombre)}<small>${escaparHtml(textoMotivo(i.motivo))} · ${horaCorta(i.hora)}</small></span>
+      <span class="fila-monto">${escribirCantidad(i.cantidad)} ${escaparHtml(buscarInsumo(i.insumoId).unidad)}</span></li>`).join('');
   return `
-    <section class="caja-incidente">
-      <div class="caja-incidente-cabeza">
-        <h2>💥 ¿Pasó un accidente?</h2>
-        <button class="caja-incidente-cerrar" data-accion="cerrar-incidente" aria-label="Cerrar">✕</button>
-      </div>
-      <p class="texto-suave">Solo para pérdidas grandes. Lo que anotes se descuenta del camión.</p>
-      ${mensajeIncidente ? `<p class="caja-incidente-ok" role="status">✅ ${mensajeIncidente}</p>` : ''}
-      <div class="caja-motivos">${motivos}</div>
+    <section class="tarjeta">
+      ${cabecera}
+      ${mensajeIncidente ? `<p class="mensaje" role="status">${mensajeIncidente}</p>` : ''}
       <div class="caja-incidente-campos">
-        <label>¿Qué se perdió?
+        <label class="campo">¿Qué se perdió?
           <select id="caja-incidente-insumo"><option value="">Elige un insumo…</option>${opciones}</select></label>
-        <label>¿Cuánto?
-          <span class="caja-incidente-cantidad">
-            <input id="caja-incidente-cantidad" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 500">
-            <span id="caja-incidente-unidad" class="caja-incidente-unidad"></span>
-          </span></label>
+        <label class="campo">¿Cuánto? <span id="caja-incidente-unidad" class="texto-suave"></span>
+          <input id="caja-incidente-cantidad" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej.: 500"></label>
       </div>
-      <button class="boton caja-incidente-anotar" data-accion="anotar-incidente">Anotar incidente</button>
-      ${anotados ? `<p class="caja-subtitulo">Anotados en este evento</p><ul class="caja-incidente-lista">${anotados}</ul>` : ''}
+      <div class="caja-opciones">${motivos}</div>
+      <button type="button" class="boton ancho" data-accion="anotar-incidente">Anotar</button>
+      ${anotados ? `<ul class="lista">${anotados}</ul>` : ''}
     </section>`;
 }
 
@@ -1115,13 +1073,13 @@ function dibujar() {
   firmaDibujada = firmaActual();
   listosDibujados = idsListos();
   medioDibujado = medioActual();
-  const avisoMensaje = mensaje ? `<p class="caja-mensaje" role="status">${mensaje}</p>` : '';
+  const avisoMensaje = (clase = '') => (mensaje ? `<div class="mensaje ${clase}" role="status">${mensaje}</div>` : '');
   if (cajaEvento.cerrado) {
     raiz.innerHTML = dibujarEventoCerrado();
     return;
   }
   if (!cajaEvento.iniciado) {
-    raiz.innerHTML = avisoMensaje + (evento.id ? dibujarInicio() : dibujarSinEventos());
+    raiz.innerHTML = avisoMensaje('caja-al-centro') + (evento.id ? dibujarInicio() : dibujarSinEventos());
     return;
   }
 
@@ -1132,34 +1090,35 @@ function dibujar() {
 
   const hayPedido = productosSinCobrar() > 0;
 
-  // El aviso ("Venta registrada") va dentro del pedido, que es donde está mirando el cajero.
+  // El aviso ("Pedido #12…") va donde está mirando el cajero: en celular, arriba de los productos;
+  // en computador, en el pedido.
   raiz.innerHTML = `
-    ${dibujarEncabezadoEvento()}
-    ${dibujarPanelIncidente()}
-    ${parteViva('por-pagar')}
-    ${parteViva('transferencias')}
-    ${parteViva('en-cocina')}
-    ${parteViva('alerta-stock')}
-    ${parteViva('productos')}
-    ${dibujarBarraTotal()}
-    <section class="tarjeta caja-pedido" id="caja-pedido">
-      <h2>🧾 Pedido actual</h2>
-      ${avisoMensaje}
-      ${hayPedido
-        ? parteViva('lineas')
-        : '<p class="texto-suave">Toca un producto para agregarlo.</p>'}
-      <p class="caja-total">Total: <strong>${formatoPesos(totalPedido())}</strong></p>
-      <p class="caja-subtitulo">¿Por dónde llegó?</p>
-      ${dibujarCanal()}
-      <p class="caja-subtitulo">Medio de pago</p>
-      <div class="caja-pagos">
-        ${mediosDisponibles().map(dibujarBotonPago).join('')}
+    <div class="caja-partes ${pedidoAbierto ? 'caja-viendo-pedido' : ''}">
+      <div class="caja-vender">
+        ${avisoMensaje('caja-solo-chico')}
+        ${dibujarEncabezadoEvento()}
+        ${dibujarPanelIncidente()}
+        <div class="caja-pendientes">${parteViva('por-pagar')}${parteViva('transferencias')}${parteViva('en-cocina')}</div>
+        ${parteViva('alerta-stock')}
+        ${parteViva('productos')}
+        ${parteViva('stock')}
+        ${dibujarBarraTotal()}
       </div>
-      ${dibujarVuelto(hayPedido)}
-      ${dibujarBotonCobrar(hayPedido)}
-      ${hayPedido ? '<button class="caja-vaciar" data-accion="vaciar">Vaciar pedido</button>' : ''}
-    </section>
-    ${parteViva('stock')}`;
+      <div class="caja-lado-pedido">
+        <button type="button" class="boton-texto caja-solo-chico" data-accion="ver-productos">${icono('vuelve')}Agregar más productos</button>
+        ${avisoMensaje()}
+        <section class="tarjeta" id="caja-pedido">
+          <div class="cabecera"><h2>Pedido ${cajaEvento.ultimoNumero + 1}</h2>
+            ${hayPedido ? '<button type="button" class="boton-texto" data-accion="vaciar">Vaciar</button>' : ''}</div>
+          ${hayPedido ? parteViva('lineas') : '<p class="texto-suave caja-vacio">Toca un producto para agregarlo</p>'}
+          <p class="caja-total">Total <strong>${formatoPesos(totalPedido())}</strong></p>
+          ${dibujarCanal()}
+          <div class="caja-opciones caja-medios">${mediosDisponibles().map(dibujarBotonPago).join('')}</div>
+          ${dibujarVuelto(hayPedido)}
+          <div class="caja-pie">${dibujarResultadoVuelto(hayPedido)}${dibujarBotonCobrar(hayPedido)}</div>
+        </section>
+      </div>
+    </div>`;
 }
 
 // ---------- Cambios que llegan de otro celular (Cocina en vivo, M4) ----------
@@ -1171,8 +1130,8 @@ const PARTES_VIVAS = {
   transferencias: dibujarTransferenciasPendientes,
   'en-cocina': dibujarEnCocina,
   'alerta-stock': dibujarAlertaStock,
-  productos: dibujarCategorias,
-  lineas: () => `<ul class="caja-lista">${Object.entries(pedido).map(dibujarLineaPedido).join('')}</ul>`,
+  productos: dibujarProductos,
+  lineas: () => `<ul class="lista caja-lista">${Object.entries(pedido).map(dibujarLineaPedido).join('')}</ul>`,
   stock: dibujarStock,
 };
 const ESPERA_TOQUE = 600;          // milisegundos: no se mueve nada debajo del dedo
@@ -1222,12 +1181,9 @@ function ponerAlDia() {
   const partes = raiz.querySelectorAll('[data-vivo]');
   if (cambioDePantalla() || partes.length === 0) {
     const seInicio = firmaDibujada === 'sin iniciar' && cajaEvento.iniciado;
-    if (seInicio) mensaje = '📲 Este evento ya se había iniciado en otro celular.';
+    if (seInicio) mensaje = 'Este evento ya se había iniciado en otro celular.';
     dibujar();
-    if (seInicio) {  // la misma persiana que al iniciarlo aquí
-      sonar('persiana');
-      subirPersiana();
-    }
+    if (seInicio) sonar('inicio');
     return;
   }
   // El medio más usado puede cambiar con las ventas del otro celular, pero no a mitad de un pedido.
@@ -1238,7 +1194,7 @@ function ponerAlDia() {
   listosDibujados = idsListos();
   if (anunciados) {
     sonar('listo');
-    animar(raiz.querySelector('.caja-en-cocina summary strong'), 'efecto-rebote');
+    animar(raiz.querySelector('[data-en-cocina]'), 'efecto-rebote');
   }
   mostrarAvisoFlotante();
 }
@@ -1262,20 +1218,18 @@ function anunciarLosDeCocina() {
   if (nuevos.length === 0) return false;
   const ultimo = nuevos.at(-1);
   anunciarListo(ultimo);
-  avisoFlotante = nuevos.length === 1
-    ? `✅ Listo en cocina: #${ultimo.numero} de ${ultimo.nombre}`
-    : `✅ ${nuevos.length} pedidos listos en cocina`;
+  const texto = nuevos.length === 1 ? `Listo en cocina: #${ultimo.numero} de ${ultimo.nombre}` : `${nuevos.length} pedidos listos en cocina`;
+  avisoFlotante = { texto, tono: 'bien' };
   return true;
 }
 
-// Si arriba aparece o desaparece un pedido, los productos y el pedido quedan donde los está mirando el cajero.
+// Si arriba aparece o desaparece un pendiente, los productos quedan donde los está mirando el cajero.
 function sinMoverLaPantalla(cambiar) {
-  const pedidoActual = raiz.querySelector('#caja-pedido');
-  const productosALaVista = raiz.querySelector('.caja-seccion')?.getBoundingClientRect().top < window.innerHeight / 2;
-  const antes = pedidoActual.getBoundingClientRect().top;
+  const productosEnPantalla = raiz.querySelector('.caja-productos');
+  const productosALaVista = productosEnPantalla.getBoundingClientRect().top < window.innerHeight / 2;
+  const antes = productosEnPantalla.getBoundingClientRect().top;
   cambiar();
-  // Lo que se desliza es <main>, no la ventana (ver css/estilos.css).
-  if (productosALaVista) raiz.closest('main').scrollTop += pedidoActual.getBoundingClientRect().top - antes;
+  if (productosALaVista) raiz.closest('main').scrollTop += raiz.querySelector('.caja-productos').getBoundingClientRect().top - antes;
 }
 
 export function mostrar(contenedor) {
@@ -1301,15 +1255,16 @@ export function mostrar(contenedor) {
       actualizarVuelto();
     }
   });
-  // Se recuerda si la lista "En cocina" quedó abierta, para que no se cierre al redibujar.
-  raiz.addEventListener('toggle', (evento) => {
-    if (evento.target.classList.contains('caja-en-cocina')) cocinaAbierta = evento.target.open;
+  // Se recuerda qué paneles quedaron abiertos, para que no se cierren al redibujar.
+  raiz.addEventListener('toggle', ({ target: panel }) => {
+    if (!panel.dataset.panel || !panel.isConnected) return;
+    if (panel.open) panelesAbiertos.add(panel.dataset.panel); else panelesAbiertos.delete(panel.dataset.panel);
   }, true);
   // Al elegir el insumo del incidente se muestra su unidad (g, unid., etc.).
   raiz.addEventListener('change', (evento) => {
     if (evento.target.id !== 'caja-incidente-insumo') return;
     const insumo = stock[evento.target.value];
-    raiz.querySelector('#caja-incidente-unidad').textContent = insumo ? insumo.unidad : '';
+    raiz.querySelector('#caja-incidente-unidad').textContent = insumo ? `(${insumo.unidad})` : '';
   });
   contenedor.appendChild(raiz);
   vigilarSalidaDeCaja();
@@ -1360,375 +1315,160 @@ setInterval(() => {
   if (PANTALLAS_DEL_EVENTO.includes(location.hash)) escucharCambios();
 }, 1000);
 
-// Estilos solo de Caja (para no tocar css/estilos.css, que es compartido).
+// Estilos solo de Caja. Lo que se repite en otras pantallas está en css/estilos.css.
 const ESTILOS = `
   .caja-viva { display: contents; }  /* solo marca qué se pone al día: no cambia el diseño */
-  /* Colores de cada categoría: fondo suave, borde y texto del título */
-  .caja-seccion[data-categoria="Comida"] { --cat-fondo: #fff1e6; --cat-borde: #f6c39b; --cat-texto: #9a3f0b; }
-  .caja-seccion[data-categoria="Empanadas"] { --cat-fondo: #f8ecdd; --cat-borde: #d9b48a; --cat-texto: #7a4a1d; }
-  .caja-seccion[data-categoria="Papas"] { --cat-fondo: #fff8d6; --cat-borde: #ecd06a; --cat-texto: #7a5a00; }
-  .caja-seccion[data-categoria="Bebidas"] { --cat-fondo: #e7f2ff; --cat-borde: #a9cbf2; --cat-texto: #1d4f8a; }
-  .caja-seccion[data-categoria="Jugos naturales"] { --cat-fondo: #ffecf1; --cat-borde: #f2b0c2; --cat-texto: #9b2348; }
-  .caja-seccion[data-categoria="Dulces"] { --cat-fondo: #f6ecff; --cat-borde: #d4b3f0; --cat-texto: #6a2c91; }
+  .caja-al-centro { width: 100%; max-width: 640px; margin-inline: auto; }
 
-  .caja-seccion { border-top: 4px solid var(--cat-borde); }
-  .tarjeta .caja-categoria { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--cat-texto); }
-  .caja-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+  /* Celular: se ven los productos o el pedido, no los dos */
+  .caja-lado-pedido, .caja-viendo-pedido .caja-vender { display: none; }
+  .caja-viendo-pedido .caja-lado-pedido { display: block; }
+  .caja-lado-pedido > .mensaje { display: none; }
+
+  /* Antes de vender */
+  .caja-portada { position: relative; background: var(--color-principal); color: #fff; }
+  .caja-portada h2 { margin-right: 116px; font-size: 1.35rem; overflow-wrap: anywhere; }
+  .caja-portada p { margin: 0 116px 0 0; }
+  .caja-portada .deco-boton-camion { position: absolute; right: 14px; top: calc(50% - 32px); width: 104px; }
+  .caja-sin-vender { display: grid; gap: 8px; padding: 24px 20px; text-align: center; }
+  .caja-sin-vender :is(h2, p) { margin: 0; }
+  .caja-sin-vender .deco-boton-camion { width: 150px; margin: 0 auto 8px; opacity: 0.85; }
+  .caja-marca { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 2px #c4c8ce; color: #fff; }
+  [aria-pressed="true"] > .caja-marca { background: var(--color-principal); box-shadow: none; }
+  .caja-marca .icono { width: 16px; height: 16px; stroke-width: 3; }
+
+  /* Botones para elegir: canal, medio de pago, motivo, sencillo */
+  .caja-opciones { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .caja-opciones > * { flex: 1 1 88px; }
+  .caja-medios > * { flex-basis: 76px; }
+  .caja-opcion {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: 48px; padding: 8px 4px;
+    border: 1px solid var(--color-borde); border-radius: var(--radio); background: var(--color-tarjeta); color: var(--color-texto);
+    font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+  }
+  .caja-opcion[aria-pressed="true"] { border-color: var(--color-principal); background: var(--color-principal-suave); color: var(--color-principal-oscuro); box-shadow: inset 0 0 0 1px var(--color-principal); }
+  .caja-opcion:active { background: var(--color-principal-suave); }
+
+  /* Evento en curso */
+  .caja-evento .cabecera { gap: 0; margin-bottom: 4px; }
+  .caja-evento h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .caja-evento h2 small { color: var(--color-bien); font-size: 0.85rem; font-weight: 600; }
+  .caja-sonido[aria-pressed="true"] { color: var(--color-principal); }
+  .caja-enlaces { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 14px; }
+  .caja-evento .caja-enlaces { margin-top: 4px; }
+  .caja-incidente-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 10px; }
+
+  /* Pendientes */
+  .caja-panel { padding-block: 4px; }
+  .caja-panel summary { list-style: none; cursor: pointer; }
+  .caja-panel summary::-webkit-details-marker { display: none; }
+  .caja-panel summary > .icono { transition: transform 0.16s; }
+  .caja-panel[open] summary > .icono { transform: rotate(90deg); }
+  .caja-panel[open] { padding-bottom: 12px; }
+  .caja-panel ul { padding: 0; }
+  .caja-pendiente { padding: 4px 0 6px; list-style: none; }
+  .caja-pendiente .caja-opciones { margin-bottom: 4px; }
+  .caja-panel .boton { min-height: 44px; }
+  .boton.caja-verde, .boton.caja-cobrar { background: var(--color-bien); }
+  .boton.caja-verde:active, .boton.caja-cobrar:active { background: #0f6a31; }
+  .boton.caja-rojo { background: var(--color-mal-suave); color: var(--color-mal); }
+  .tarjeta + .caja-stock-alerta, .caja-stock-alerta { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 0 0 10px; padding: 8px 12px; font-size: 0.9rem; font-weight: 500; }
+  .caja-sin-stock { font-size: 0.85rem; text-align: center; }
+
+  /* Productos */
+  .caja-chips { display: flex; gap: 8px; margin: 0 calc(var(--espacio) * -1) 12px; padding: 2px var(--espacio); overflow-x: auto; scrollbar-width: none; }
+  .caja-chips button {
+    flex: none; min-height: 42px; padding: 0 16px; border: 1px solid var(--color-borde); border-radius: 21px;
+    background: var(--color-tarjeta); color: inherit; font: inherit; font-size: 0.95rem; font-weight: 600; cursor: pointer;
+  }
+  .caja-chips [aria-pressed="true"] { border-color: var(--color-carbon); background: var(--color-carbon); color: #fff; }
+  .caja-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(134px, 1fr)); gap: 10px; margin-bottom: var(--espacio); }
   .caja-producto {
-    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-    min-height: 108px; padding: 8px 10px; border: 1px solid var(--cat-borde); border-radius: var(--radio);
-    background: var(--cat-fondo); color: var(--color-texto); font: inherit; text-align: left; cursor: pointer;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); transition: transform 0.08s;
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 126px; padding: 12px 8px;
+    border: 1px solid transparent; border-radius: var(--radio-tarjeta); background: var(--color-tarjeta); color: var(--color-texto);
+    box-shadow: var(--sombra); font: inherit; line-height: 1.25; text-align: center; cursor: pointer; touch-action: manipulation; transition: box-shadow 0.16s;
   }
-  .caja-producto:active { transform: scale(0.96); border-color: var(--color-principal); }
-  .caja-nombre, .caja-precio { font-size: 0.9rem; }
-  .caja-emoji { display: block; height: 60px; font-size: 1.75rem; line-height: 1.1; margin-bottom: 2px; }
-  .caja-emoji svg { display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.15)); }
-  .caja-nombre { font-weight: 600; line-height: 1.25; }
-  .caja-precio { margin-top: auto; color: var(--color-principal-oscuro); }
-  /* Canal: la ventanilla tiene toldo de food truck; WhatsApp es una burbuja de chat */
-  .caja-canal { display: flex; gap: 10px; margin-bottom: 10px; }
-  .caja-canal-boton {
-    position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px;
-    min-height: 56px; padding: 8px 10px; overflow: hidden;
-    border: 2px solid var(--color-borde); border-radius: var(--radio);
-    background: #fff; color: var(--color-texto); font: inherit; font-weight: 700; cursor: pointer;
-    opacity: 0.75;
-  }
-  .caja-canal-boton svg { flex: none; }
-  .caja-canal-activo { opacity: 1; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); }
-  /* Ventanilla: toldo a rayas arriba, como el de un food truck */
-  .caja-canal-ventanilla { padding-top: 14px; }
-  .caja-canal-ventanilla::before {
-    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 8px;
-    background: repeating-linear-gradient(90deg, #e03131 0 12px, #fff 12px 24px);
-  }
-  /* Sin elegir ya tienen color (suave); el elegido se ve más fuerte */
-  .caja-canal-ventanilla { border-color: #ffd8a8; background: #fff4e6; color: #a3440b; }
-  .caja-canal-ventanilla.caja-canal-activo { border-color: var(--color-principal); background: #ffe0c2; color: var(--color-principal-oscuro); }
-  .caja-canal-whatsapp, .caja-cliente-wsp {
-    --logo-wsp: url("data:image/svg+xml,${encodeURIComponent(ICONO_WHATSAPP.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'))}");
-  }
-  /* WhatsApp: de fondo, el mismo logo grande y muy claro (marca de agua) */
-  .caja-canal-whatsapp {
-    border-radius: 20px 20px 20px 4px; border-color: #b9e4c3; color: #14692b; background: #eaf7ee;
-  }
-  .caja-canal-whatsapp > * { position: relative; z-index: 1; }
-  .caja-canal-whatsapp::after, .caja-cliente-wsp::after {
-    content: ''; position: absolute; right: -10px; top: 50%; width: 90px; height: 90px;
-    transform: translateY(-50%) rotate(-12deg); opacity: 0.12; pointer-events: none;
-    background: var(--logo-wsp) center / contain no-repeat;
-  }
-  .caja-canal-whatsapp.caja-canal-activo { border-color: #25a244; background: #d3f5c0; }
-  .caja-canal-whatsapp.caja-canal-activo::after { opacity: 0.18; }
-  .caja-cliente {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;
-    margin-bottom: 10px; padding: 10px; border-radius: var(--radio); background: #fafafa;
-  }
-  /* Datos de WhatsApp: verde claro con el logo de marca de agua en la esquina */
-  .caja-cliente-wsp { position: relative; overflow: hidden; border: 1px solid #b9e4c3; background: #eef8ef; }
-  .caja-cliente-wsp > * { position: relative; z-index: 1; }
-  .caja-cliente-wsp::after { width: 140px; height: 140px; top: auto; bottom: -30px; transform: rotate(-12deg); opacity: 0.1; }
-  .caja-cliente label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; font-weight: 600; }
-  .caja-cliente input { min-height: 40px; padding: 8px; border: 1px solid var(--color-borde); border-radius: 8px; font: inherit; background: #fff; }
-  .caja-wsp::before {
-    content: ''; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%;
-    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 6.5c-.3-.6-.5-.6-.8-.6h-.6c-.2 0-.6.1-.9.4-.3.4-1.1 1.1-1.1 2.6s1.1 3.1 1.3 3.3c.2.2 2.2 3.5 5.4 4.7 2.7 1 3.2.8 3.8.8.6-.1 1.9-.8 2.1-1.5.3-.8.3-1.4.2-1.5l-.6-.4-2-1c-.3-.1-.5-.2-.7.2l-.9 1.1c-.2.2-.3.2-.6.1-.3-.2-1.4-.5-2.6-1.6-.9-.8-1.6-1.9-1.8-2.2-.2-.3 0-.5.1-.7l.5-.6.3-.5c.1-.2 0-.4 0-.6z' fill='%2325a244'/%3E%3C/svg%3E") center / 16px no-repeat;
-  }
-  .caja-wsp {
-    display: inline-flex; align-items: center; margin-top: 8px; padding: 0 14px;
-    border-radius: 18px 18px 18px 4px; background: #25a244; color: #fff; text-decoration: none;
-  }
-
-  /* Incidente: botón en el encabezado y panel tipo "parte de accidente" */
-  .caja-evento-botones { display: flex; gap: 8px; }
-  .caja-boton-sonido {
-    min-width: 44px; min-height: 40px; border: 2px solid #ced4da; border-radius: var(--radio);
-    background: #fff; font-size: 1.15rem; cursor: pointer;
-  }
-  .caja-boton-sonido[aria-pressed="false"] { background: #f1f3f5; opacity: 0.55; }
-  .caja-boton-incidente {
-    min-height: 40px; padding: 0 12px; border: 2px solid #f08c00; border-radius: var(--radio);
-    background: #fff4e6; color: #a34700; font: inherit; font-weight: 700; cursor: pointer;
-  }
-  .caja-boton-incidente[aria-expanded="true"] { background: #f08c00; color: #fff; }
-  .caja-incidente {
-    margin-bottom: var(--espacio); padding: 14px var(--espacio) var(--espacio); border-radius: var(--radio);
-    background: #fff9f0; border: 3px solid transparent;
-    /* borde a rayas naranjo y blanco, como una zona de peligro */
-    background-image: linear-gradient(#fff9f0, #fff9f0), repeating-linear-gradient(-45deg, #f08c00 0 10px, #fff 10px 20px);
-    background-origin: border-box; background-clip: padding-box, border-box;
-    box-shadow: 0 4px 14px rgb(240 140 0 / 0.2);
-  }
-  .caja-incidente-cabeza { display: flex; align-items: center; justify-content: space-between; }
-  .caja-incidente-cabeza h2 { margin: 0; color: #a34700; }
-  .caja-incidente-cerrar {
-    width: 40px; height: 40px; border: none; border-radius: 50%; background: #ffe8cc;
-    color: #a34700; font: inherit; font-weight: 700; cursor: pointer;
-  }
-  .caja-motivos { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin: 10px 0; }
-  .caja-motivo {
-    display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px;
-    border: 2px solid #ffd8a8; border-radius: 999px; background: #fff;
-    color: var(--color-texto); font: inherit; font-weight: 600; cursor: pointer;
-  }
-  .caja-motivo span { display: grid; place-items: center; min-width: 34px; font-size: 1.5rem; }
-  .caja-motivo-activo { border-color: #f08c00; background: #ffe8cc; color: #a34700; }
-  .caja-incidente-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
-  /* min-width: 0 evita que el selector (con nombres largos) se monte sobre el campo de al lado */
-  .caja-incidente-campos label { display: grid; gap: 4px; min-width: 0; font-size: 0.9rem; font-weight: 600; }
-  .caja-incidente-campos select {
-    width: 100%; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid #ffc078; border-radius: 8px;
-    background: #fff; font: inherit; text-overflow: ellipsis;
-  }
-  /* Cantidad y unidad en el mismo recuadro: [ 12        unid. ] */
-  .caja-incidente-cantidad {
-    display: flex; align-items: center; min-height: 44px; border: 1px solid #ffc078; border-radius: 8px; background: #fff;
-  }
-  .caja-incidente-cantidad input {
-    flex: 1; width: 100%; min-width: 0; height: 42px; padding: 0 10px; border: none; border-radius: 8px;
-    background: transparent; font: inherit;
-  }
-  .caja-incidente-unidad { padding-right: 12px; color: var(--color-texto-suave); font-weight: 600; }
-  .caja-incidente-anotar { width: 100%; margin-top: 12px; background: #e8590c; }
-  .caja-incidente-anotar:active { background: #c2410c; }
-  .caja-incidente-ok { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: #e8f5e9; color: #1b5e20; font-weight: 600; }
-  .tarjeta .caja-incidente-lista, .caja-incidente-lista { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-  .caja-incidente-lista li { padding: 6px 10px; border-radius: 8px; background: #fff; border-left: 4px solid #f08c00; }
-
-  /* Inicio del evento: toldo, cielo y el food truck */
-  .caja-inicio {
-    overflow: hidden; margin-bottom: var(--espacio); border-radius: var(--radio);
-    background: #fff; box-shadow: 0 4px 18px rgb(0 0 0 / 0.12);
-  }
-  .caja-inicio-toldo {
-    height: 26px;
-    background: repeating-linear-gradient(90deg, #e03131 0 28px, #fff 28px 56px);
-    -webkit-mask: radial-gradient(14px at 14px 12px, #000 98%, #0000) 0 0 / 28px 100% repeat-x,
-      linear-gradient(#000 0 0) 0 0 / 100% 12px no-repeat;
-            mask: radial-gradient(14px at 14px 12px, #000 98%, #0000) 0 0 / 28px 100% repeat-x,
-      linear-gradient(#000 0 0) 0 0 / 100% 12px no-repeat;
-  }
-  .caja-inicio-letrero {
-    padding: 18px var(--espacio); text-align: center; color: #fff; background-color: #7a2606;
-    /* fila de ampolletas arriba y abajo, como letrero de feria */
-    background-image: radial-gradient(circle, #ffe066 3px, rgb(255 224 102 / 0.3) 4px, transparent 6px),
-      radial-gradient(circle, #ffe066 3px, rgb(255 224 102 / 0.3) 4px, transparent 6px);
-    background-size: 20px 14px; background-repeat: repeat-x; background-position: 0 0, 10px 100%;
-  }
-  .caja-inicio-toldo { position: relative; z-index: 3; }
-  .caja-inicio .deco-escena { margin-top: -26px; }
-  .caja-inicio-vacio { text-align: center; }
-  .caja-inicio-vacio .boton { text-decoration: none; }
-  .caja-inicio-vacio .caja-olvidado-boton { width: 100%; margin-top: 10px; }
-  .caja-boton-sonido[data-accion="ambiente"][aria-pressed="true"] {
-    background: linear-gradient(120deg, #ffd6e8, #d0ebff, #fff3bf); background-size: 200% 100%;
-    animation: caja-bailar 0.54s ease-in-out infinite alternate;  /* al pulso de la música */
-  }
-  @keyframes caja-bailar { from { transform: rotate(-5deg); } to { transform: rotate(5deg) scale(1.08); background-position: 100% 0; } }
-  @media (prefers-reduced-motion: reduce) { .caja-boton-sonido { animation: none !important; } }
-  .caja-inicio-letrero h2 { margin: 6px 0 2px; font-size: 1.5rem; text-shadow: 0 2px 4px rgb(0 0 0 / 0.2); }
-  .caja-inicio-letrero p { margin: 0; opacity: 0.95; }
-  .caja-inicio-letrero p::first-letter { text-transform: uppercase; }
-  .caja-inicio-caja {
-    padding: var(--espacio); background-color: #fff8ef;
-    background-image: radial-gradient(circle at 10px 10px, rgb(232 89 12 / 0.08) 2px, transparent 3px);
-    background-size: 20px 20px;
-  }
-  .caja-inicio-aviso {
-    margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radio);
-    background: #fff3cd; color: #7a5a00; border-left: 5px solid #f2a600; font-weight: 600;
-  }
-  /* minmax(0, 1fr): la columna puede achicarse; si no, el ancho de fábrica del input la estira fuera de la tarjeta */
-  .caja-inicio-campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-weight: 700; }
-  .caja-inicio-campo .texto-suave { font-weight: 400; font-size: 0.85rem; }
-  .caja-inicio-campo input {
-    width: 100%; min-width: 0; min-height: 56px; margin-top: 4px; padding: 0 14px; border: 2px solid #ffc078; border-radius: var(--radio);
-    background: #fff; font: inherit; font-size: 1.4rem; font-weight: 700;
-  }
-  .caja-inicio-campo input:focus { outline: none; border-color: var(--color-principal); }
-  .caja-inicio-rapidos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
-  .caja-inicio-rapido {
-    min-height: 44px; border: none; border-radius: 6px; color: #fff; font: inherit; font-weight: 800; cursor: pointer;
-    background: #2f9e44; box-shadow: inset 0 0 0 3px rgb(255 255 255 / 0.35), 0 2px 3px rgb(0 0 0 / 0.2);
-  }
-  .caja-inicio-rapido:active { transform: translateY(2px); }
-  .caja-inicio-boton { width: 100%; min-height: 56px; font-size: 1.15rem; background: #2e7d32; }
-  .caja-inicio-boton:active { background: #1b5e20; }
-
-  /* Calculadora de vuelto: billetes de colores */
-  .caja-vuelto { margin-top: 12px; padding: 12px; border-radius: var(--radio); background: #f1f8f1; border: 1px dashed #8bc79a; }
-  .caja-billetes { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
-  .caja-billete {
-    position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 4px;
-    min-height: 44px; padding: 0 8px 0 26px; border: none; border-radius: 6px; font-size: 0.85rem;
-    background: var(--billete); color: #fff; font: inherit; font-weight: 800; cursor: pointer;
-    box-shadow: inset 0 0 0 3px rgb(255 255 255 / 0.35), 0 2px 3px rgb(0 0 0 / 0.2);
-  }
-  .caja-billete:active { transform: translateY(2px); }
-  .caja-billete-sello {
-    position: absolute; left: 6px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%);
-    border-radius: 50%; border: 2px solid rgb(255 255 255 / 0.6); background: rgb(255 255 255 / 0.2);
-  }
-  .caja-vuelto-fila { display: flex; gap: 6px; margin-top: 8px; }
-  .caja-vuelto-fila input {
-    flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde);
-    border-radius: 8px; font: inherit; font-size: 1.05rem;
-  }
-  .caja-vuelto-fila .boton { padding: 0 12px; white-space: nowrap; }
-  .caja-vuelto-resultado {
-    margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; background: #fff;
-    color: var(--color-texto-suave); font-weight: 600; text-align: center;
-  }
-  .caja-vuelto-ok { background: #2e7d32; color: #fff; font-size: 1.3rem; }
-  .caja-vuelto-falta { background: #ffebee; color: #b71c1c; font-size: 1.1rem; }
-  .caja-mensaje-vuelto { display: inline-block; margin-top: 6px; font-size: 1.2rem; }
-
-  /* Pedidos por pagar: comandas de papel con borde picado */
-  .caja-por-pagar {
-    border-top: 0; background-color: #fffaf0;
-    background-image: repeating-linear-gradient(-45deg, #f2a600 0 10px, #fffaf0 10px 20px);
-    background-size: 100% 6px; background-repeat: no-repeat;
-  }
-  .tarjeta .caja-comandas { display: grid; gap: 10px; padding: 0; list-style: none; }
-  .caja-comanda {
-    position: relative; padding: 12px 12px 14px; border-radius: 4px; background: #fff;
-    box-shadow: 0 2px 6px rgb(0 0 0 / 0.12);
-    /* borde de abajo picado, como papel cortado */
-    -webkit-mask: radial-gradient(circle 5px at 50% 100%, transparent 98%, #000) 0 0 / 14px 100% repeat-x;
-            mask: radial-gradient(circle 5px at 50% 100%, transparent 98%, #000) 0 0 / 14px 100% repeat-x;
-  }
-  .caja-comanda-cabeza { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-  .caja-comanda-numero {
-    display: grid; place-items: center; min-width: 44px; height: 44px; border-radius: 50%;
-    background: #f2a600; color: #fff; font-weight: 800; font-size: 1.05rem;
-  }
-  .caja-comanda-cliente { display: grid; flex: 1; line-height: 1.25; }
-  .caja-comanda-cliente small { color: var(--color-texto-suave); }
-  .caja-comanda-total { font-size: 1.1rem; }
-  .caja-por-pagar-botones { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 2px dashed #eee; }
-  .caja-por-pagar-botones .boton { flex: 1; min-height: 40px; margin: 0; padding: 0 10px; text-decoration: none; }
-
-  /* Agotado: gris con sello rojo, pero se puede tocar (anota el pedido no atendido) */
-  .caja-agotado { background: #f1f1f1; border-color: var(--color-borde); overflow: hidden; }
-  .caja-agotado .caja-emoji, .caja-agotado .caja-nombre { filter: grayscale(1); opacity: 0.45; }
-  .caja-agotado .caja-precio { color: var(--color-texto-suave); }
-  .caja-sello-agotado {
-    position: absolute; top: 26px; left: 50%; transform: translateX(-50%) rotate(-14deg);
-    padding: 2px 8px; border: 3px double #c62828; border-radius: 6px;
-    background: rgb(255 255 255 / 0.85); color: #c62828; font-weight: 900; font-size: 0.8rem; letter-spacing: 1px;
-  }
-  .caja-quedan {
-    display: grid; gap: 3px; align-self: stretch; margin-top: 4px; padding: 3px 6px; border-radius: 6px;
-    background: #fff3cd; color: #7a5a00; font-size: 0.75rem; font-weight: 700; text-align: center;
-  }
-  .caja-medidor { display: block; height: 5px; border-radius: 3px; background: #f3dfa0; overflow: hidden; }
-  .caja-medidor span { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #e53935, #f2a600); }
-  .caja-quedan-agotado { background: #ffebee; color: #b71c1c; }
-
-  /* Alerta de stock: con cinta de precaución arriba */
-  .caja-stock-alerta {
-    margin-bottom: var(--espacio); padding: 16px 14px 10px; border-radius: var(--radio);
-    background-color: #fff8e1; font-size: 0.9rem;
-    background-image: repeating-linear-gradient(-45deg, #2b2b2b 0 10px, #f2c200 10px 20px);
-    background-size: 100% 7px; background-repeat: no-repeat;
-  }
-  .caja-stock-alerta p { margin: 2px 0; }
-  .caja-flotante {
-    position: fixed; left: 50%; bottom: 90px; z-index: 5; transform: translateX(-50%);
-    width: max-content; max-width: 90vw; margin: 0; padding: 10px 16px; border-radius: 999px;
-    background: var(--color-texto); color: #fff; font-weight: 600; text-align: center;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
-    animation: caja-flotante-sube 0.3s ease-out;
-  }
-  .caja-flotante-listo { background: #2b8a3e; }
-  .caja-flotante-cuidado { background: #b34700; border-radius: 18px; }
-  @keyframes caja-flotante-sube { from { opacity: 0; transform: translate(-50%, 24px) scale(0.9); } 70% { transform: translate(-50%, -4px) scale(1.03); } }
-  @media (prefers-reduced-motion: reduce) { .caja-flotante { animation: none; } }
-  .caja-pagos .boton:disabled, .caja-mini:disabled { opacity: 0.5; cursor: not-allowed; }
+  .caja-producto:active { border-color: var(--color-principal); }
+  .caja-imagen { display: grid; place-items: center; height: 58px; color: var(--color-texto-suave); }
+  .caja-imagen svg:not(.icono) { display: block; }
+  .caja-nombre { flex: 1; display: grid; place-items: center; font-size: 0.92rem; font-weight: 600; overflow-wrap: anywhere; }
+  .caja-precio { color: var(--color-texto-suave); font-size: 0.85rem; }
+  .caja-pocos { color: var(--color-ojo); font-weight: 650; }
+  .caja-precio.mal { color: var(--color-mal); font-weight: 650; }
+  .caja-agotado .caja-imagen { filter: grayscale(1); opacity: 0.45; }
   .caja-contador {
-    position: absolute; top: 8px; right: 8px; min-width: 28px; height: 28px; padding: 0 6px;
-    display: grid; place-items: center; border-radius: 999px;
-    background: var(--color-principal); color: #fff; font-weight: 700; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+    position: absolute; top: 8px; right: 8px; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px;
+    border-radius: 14px; background: var(--color-principal); color: #fff; font-weight: 700;
   }
+  .caja-barra { position: sticky; bottom: -26px; z-index: 2; justify-content: space-between; width: 100%; min-height: 56px; box-shadow: 0 8px 20px rgb(20 24 31 / 0.25); }
 
-  /* Barra fija abajo con el total */
-  .caja-barra {
-    position: sticky; bottom: 0; z-index: 1;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-bottom: var(--espacio); padding: 10px 10px 10px var(--espacio); border-radius: var(--radio);
-    background: var(--color-texto); color: #fff; box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+  /* Pedido */
+  .caja-vacio { padding: 14px 0; text-align: center; }
+  .caja-linea .cantidad strong { min-width: 30px; text-align: center; }
+  .cantidad button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .tarjeta .caja-total { display: flex; align-items: baseline; justify-content: space-between; margin: 4px 0 14px; padding-top: 12px; border-top: 1px solid var(--color-borde); font-weight: 600; }
+  .caja-total strong { font-size: 1.6rem; letter-spacing: -0.02em; }
+  .caja-cliente { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 10px; }
+  .caja-cliente .campo:first-child { grid-column: 1 / -1; }
+  .caja-cliente small { font-weight: 400; }
+  .caja-vuelto .campo { margin-bottom: 6px; }
+  .caja-billetes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+  .caja-billete {
+    min-height: 44px; padding: 0 4px; border: 1px solid var(--color-borde); border-left: 6px solid var(--billete, var(--color-carbon)); border-radius: 8px;
+    background: var(--color-tarjeta); color: var(--color-texto); font: inherit; font-size: 0.9rem; font-weight: 650; cursor: pointer;
   }
-  .caja-barra-texto { display: grid; line-height: 1.2; }
-  .caja-barra-texto small { opacity: 0.8; }
-  .caja-barra strong { font-size: 1.2rem; }
+  .caja-billete:active { background: var(--color-gris); }
+  .caja-vuelto .caja-vuelto-fila { display: flex; gap: 4px; }
+  .caja-pie { position: sticky; bottom: -36px; margin: 0 calc(var(--espacio) * -1) calc(var(--espacio) * -1); padding: 10px var(--espacio) var(--espacio); border-radius: var(--radio-tarjeta); background: var(--color-tarjeta); }
+  .tarjeta .caja-vuelto-resultado { margin: 0 0 8px; font-size: 1.3rem; font-weight: 700; text-align: center; }
+  .caja-vuelto-resultado:empty { display: none; }
+  .caja-cobrar { min-height: 56px; font-size: 1.1rem; }
+  .caja-mensaje-vuelto { display: block; margin-top: 4px; font-size: 1.4rem; }
 
-  .caja-pedido { border-top: 4px solid var(--color-principal); }
-  .caja-alerta { border-top: 4px solid #1d4f8a; background: #f3f8ff; }
-  .caja-alerta .caja-linea span:first-child { flex: 1 1 100%; }
-  .caja-alerta .caja-linea .boton { flex: 1; padding: 0 10px; }
-  .caja-llego { background: #1d4f8a; color: #fff; }
-  .caja-llego:active { background: #143a66; }
-  .caja-no-llego { background: #ffebee; color: #b71c1c; }
-  .caja-no-llego:active { background: #ffcdd2; }
-  .caja-evento {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-    margin-bottom: var(--espacio); padding: 10px 14px; border-radius: var(--radio);
-    background: #e8f5e9; color: #1b5e20; font-weight: 600; font-size: 0.9rem;
+  .caja-flotante {
+    position: fixed; left: 50%; bottom: calc(var(--alto-barra-pestanas) + var(--margen-seguro-abajo) + 94px); z-index: 9; pointer-events: none; transform: translateX(-50%);
+    width: max-content; max-width: 90vw; margin: 0; padding: 11px 18px; border-radius: 22px; background: var(--color-carbon); color: #fff;
+    font-weight: 600; text-align: center; box-shadow: var(--sombra-alta); animation: caja-flotante-sube 0.2s ease-out;
   }
-  .caja-boton-rojo {
-    display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: var(--radio);
-    background: #c62828; color: #fff; font-weight: 700; text-decoration: none;
-  }
-  .caja-boton-rojo:active { background: #8e1b1b; }
-  .caja-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  .caja-campo { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
-  .caja-campo input {
-    min-height: 48px; padding: 0 12px; border: 1px solid var(--color-borde); border-radius: var(--radio);
-    font: inherit; font-size: 1.2rem;
-  }
-  .tarjeta .caja-lista { list-style: none; padding: 0; }
-  .caja-linea {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
-    padding: 8px 0; border-bottom: 1px solid var(--color-borde);
-  }
-  .caja-linea span:first-child { flex: 1 1 100%; font-weight: 600; } /* nombre arriba, botones abajo */
-  .caja-mini { min-width: 44px; min-height: 44px; padding: 0; }
-  .caja-subtotal { margin-left: auto; }
-  .caja-total {
-    display: flex; justify-content: space-between; margin: 12px 0; padding: 10px 12px;
-    border-radius: var(--radio); background: var(--color-principal-suave); font-size: 1.25rem;
-  }
-  .caja-pagos { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
-  .caja-pagos .boton { padding: 0 8px; }
-  .caja-subtitulo { margin: 0 0 6px; font-weight: 600; color: var(--color-texto-suave); }
-  .caja-cobrar {
-    width: 100%; min-height: 56px; margin-top: 12px; font-size: 1.1rem;
-    background: #2e7d32; box-shadow: 0 2px 6px rgb(0 0 0 / 0.15);
-  }
-  .caja-cobrar:active { background: #1b5e20; }
-  .caja-cobrar:disabled { opacity: 0.5; cursor: not-allowed; }
-  .caja-vaciar {
-    margin-top: 10px; padding: 8px 0; border: none; background: none;
-    color: var(--color-texto-suave); font: inherit; text-decoration: underline; cursor: pointer;
-  }
-  /* Aviso de venta: como una boleta con el borde de abajo cortado en zigzag */
-  .caja-mensaje {
-    margin: 0 0 var(--espacio); padding: 12px var(--espacio) 18px; border-radius: var(--radio) var(--radio) 0 0;
-    background: #e8f5e9; color: #1b5e20; font-weight: 600;
-    -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
-            mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
-  }
-  /* Transferencias: fondo azul de banco con líneas finas */
-  .caja-alerta {
-    background-image: repeating-linear-gradient(0deg, rgb(29 79 138 / 0.04) 0 1px, transparent 1px 8px);
-  }
-  details.tarjeta summary { cursor: pointer; font-weight: 600; }
-  details.tarjeta ul { margin-top: 8px; }
+  .caja-flotante.bien { background: var(--color-bien); }
+  .caja-flotante.ojo { background: var(--color-mal); }
+  @keyframes caja-flotante-sube { from { opacity: 0; transform: translate(-50%, 14px); } }
+  @media (hover: hover) { .caja-producto:hover { box-shadow: var(--sombra-alta); } }
 
-  /* En cocina: pedidos por preparar, para marcarlos listos desde la caja */
-  .caja-en-cocina { border-left: 6px solid #2f9e44; }
-  .caja-cocina-linea { flex-wrap: wrap; }
-  .caja-cocina-mensaje { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; background: #e8f5e9; color: #1b5e20; font-weight: 600; }
-  .caja-mensaje-espera { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #fff4e6; color: #9a3f0b; font-weight: 700; }
+  .caja-pendientes { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 0 8px; align-items: start; }
+  .caja-panel[open] { grid-column: 1 / -1; }
+  /* Celular: los pendientes en una sola fila, para que los productos queden cerca */
+  @media (max-width: 639px) {
+    .caja-sencillo-inicial { display: none; }
+    .caja-evento { margin-bottom: 10px; padding-block: 6px; }
+    .caja-evento :is(.cabecera, .caja-enlaces) { margin-block: 0; }
+    .caja-pendientes .caja-panel { margin-bottom: 10px; }
+    .caja-pendientes:has(.caja-viva:not(:empty) ~ .caja-viva:not(:empty)) .caja-panel:not([open]) { padding: 10px 4px; }
+    .caja-pendientes:has(.caja-viva:not(:empty) ~ .caja-viva:not(:empty)) .caja-panel:not([open]) .fila { flex-direction: column; gap: 4px; min-height: 0; padding: 0; text-align: center; }
+    .caja-pendientes:has(.caja-viva:not(:empty) ~ .caja-viva:not(:empty)) .caja-panel:not([open]) .cuadro { width: 32px; height: 32px; }
+    .caja-pendientes:has(.caja-viva:not(:empty) ~ .caja-viva:not(:empty)) .caja-panel:not([open]) .fila > .icono { display: none; }
+    .caja-pendientes:has(.caja-viva:not(:empty) ~ .caja-viva:not(:empty)) .caja-panel:not([open]) strong { font-size: 0.85rem; }
+  }
+  @media (max-width: 379px) { .caja-medios .caja-opcion { padding-inline: 2px; font-size: 0.75rem; } }
+  @media (min-width: 640px) {
+    .caja-pendientes { grid-template-columns: repeat(auto-fit, minmax(212px, 1fr)); gap: 0 var(--espacio); }
+    .caja-pendientes .caja-panel { padding-inline: 12px; }
+    .caja-pendientes summary { gap: 9px; }
+    .caja-pendientes summary strong { white-space: nowrap; }
+    .caja-productos { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  }
+  /* Computador: el pedido siempre a la vista, al lado de los productos */
+  @media (min-width: 1000px) {
+    .caja-partes { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 20px; align-items: start; }
+    .caja-lado-pedido, .caja-viendo-pedido .caja-vender { display: block; }
+    /* Si no cabe entero se desliza por dentro, con el botón de cobrar siempre a la vista */
+    .caja-lado-pedido { position: sticky; top: 0; max-height: calc(100vh - 82px); margin: 0 -8px; padding: 0 8px 4px; overflow-y: auto; scrollbar-width: thin; }
+    .caja-lado-pedido .tarjeta { margin-bottom: 0; }
+    .caja-pie { bottom: -4px; }
+    #caja-pedido .caja-opciones { margin-bottom: 10px; }
+    #caja-pedido .caja-opciones:not(.caja-medios) .caja-opcion { flex-direction: row; min-height: 44px; }
+    .caja-lado-pedido > .mensaje { display: block; }
+    .caja-solo-chico, .caja-barra { display: none; }
+    .caja-chips { margin-inline: 0; padding-inline: 0; }
+  }
 `;

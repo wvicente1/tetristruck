@@ -57,7 +57,7 @@ export function agruparPorCategoria(productosDelEvento, buscarProducto, ordenCon
     .map(([nombre, productos]) => ({ nombre, productos }));
 }
 
-// ---------- Datos para la decoración (qué escena y qué colores tocan) ----------
+// ---------- El tiempo del evento ----------
 
 function duracionComoTexto(milisegundos) {
   const minutos = Math.max(1, Math.round(milisegundos / 60000));
@@ -74,46 +74,4 @@ export function tiempoDelEvento(evento, ahora = new Date()) {
   if (ahora < inicio) return { avance: 0, texto: `Empieza en ${duracionComoTexto(inicio - ahora)}` };
   if (ahora >= fin) return { avance: 1, texto: 'Ya es hora de cerrar' };
   return { avance: (ahora - inicio) / (fin - inicio), texto: `Termina en ${duracionComoTexto(fin - ahora)}` };
-}
-
-// "22:00" → "noche". Decide el color del cielo.
-export function momentoDelDia(hora) {
-  const h = Number(hora.split(':')[0]);
-  if (h >= 7 && h < 17) return 'dia';
-  return h >= 17 && h < 20 ? 'tarde' : 'noche';
-}
-
-function sinTildes(texto) {
-  return (texto ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-}
-
-// El dueño escribe sus tipos de evento: la escena se elige por palabras.
-export function ambienteDelTipo(tipo) {
-  const nombre = sinTildes(tipo);
-  if (/concierto|festival|music|recital|tocata/.test(nombre)) return 'concierto';
-  if (/privado|matrimonio|cumple|fiesta|boda|aniversario|graduacion/.test(nombre)) return 'fiesta';
-  if (/feria|mercado|expo|fonda|costumbrista/.test(nombre)) return 'feria';
-  return 'paseo';
-}
-
-// Emoji y colores para una categoría que inventó el dueño. La misma categoría sale siempre igual.
-const EMOJIS_POR_PALABRA = [
-  [/pizza/, '🍕'], [/ensalada|vegan|vegetar/, '🥗'], [/cafe/, '☕'], [/helado/, '🍦'], [/sushi/, '🍣'],
-  [/postre|torta|pastel/, '🍰'], [/sandwich|sanguch/, '🥪'], [/taco|burrito|mexican/, '🌮'], [/pollo|alita/, '🍗'],
-  [/sopa|ramen/, '🍜'], [/cerveza|trago|coctel/, '🍹'], [/desayuno|pan/, '🥐'], [/burger|hamburguesa/, '🍔'],
-];
-const PALETAS = [
-  { fondo: '#eef6f4', borde: '#a9d6cb', texto: '#1f6b5a' },
-  { fondo: '#ffeceb', borde: '#f3b0ab', texto: '#9c2a22' },
-  { fondo: '#eefae6', borde: '#b3dc97', texto: '#3c6b1c' },
-  { fondo: '#fdeafb', borde: '#e8b0e2', texto: '#86307d' },
-  { fondo: '#e9edff', borde: '#b3c0f5', texto: '#34479c' },
-];
-export function estiloDeCategoria(nombre) {
-  const limpio = sinTildes(nombre);
-  const suma = [...limpio].reduce((total, letra) => total + letra.charCodeAt(0), 0);
-  return {
-    emoji: EMOJIS_POR_PALABRA.find(([palabra]) => palabra.test(limpio))?.[1] ?? '✨',
-    ...PALETAS[suma % PALETAS.length],
-  };
 }

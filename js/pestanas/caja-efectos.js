@@ -45,10 +45,6 @@ const SONIDOS = {
   racha: [[880, 0, 0.06, 'square'], [988, 0.06, 0.06, 'square'], [1109, 0.12, 0.06, 'square'], [1319, 0.18, 0.06, 'square'],
     [1480, 0.24, 0.06, 'square'], [1760, 0.3, 0.3, 'square']],                          // subida rápida: ¡racha!
   rapido: [[1319, 0, 0.05, 'sine'], [1760, 0.05, 0.05, 'sine'], [2637, 0.1, 0.12, 'sine']],  // "¡zing!" pedido rapidísimo
-  fuegos: [[200, 0, 0.25, 'sawtooth'], [1568, 0.3, 0.08, 'sine'], [2093, 0.36, 0.08, 'sine'], [1760, 0.44, 0.08, 'sine'],
-    [2349, 0.5, 0.25, 'sine']],                                                         // cohete que sube y explota
-  comida: [[392, 0, 0.12, 'triangle'], [523, 0.14, 0.12, 'triangle'], [392, 0.28, 0.12, 'triangle'], [659, 0.42, 0.12, 'triangle'],
-    [784, 0.56, 0.35, 'triangle']],                                                     // musiquita alegre: lluvia de comida
   tic: [[1480, 0, 0.04, 'sine']],                                           // marcar un producto en la comanda
   destic: [[740, 0, 0.05, 'sine']],                                          // desmarcarlo
   atraso: [[523, 0, 0.18, 'triangle'], [440, 0.2, 0.3, 'triangle']],         // aviso suave: un pedido se atrasó
@@ -56,17 +52,6 @@ const SONIDOS = {
   inicio: [[523, 0, 0.1, 'triangle'], [659, 0.1, 0.1, 'triangle'], [784, 0.2, 0.1, 'triangle'], [1047, 0.3, 0.25, 'triangle']],
   // Decoración (caja-decoracion.js)
   bocina: [[370, 0, 0.13, 'square'], [466, 0, 0.13, 'square'], [370, 0.18, 0.3, 'square'], [466, 0.18, 0.3, 'square']],  // ¡tut-tuuut!
-  persiana: [[90, 0, 0.09, 'sawtooth'], [105, 0.12, 0.09, 'sawtooth'], [120, 0.24, 0.09, 'sawtooth'], [140, 0.36, 0.09, 'sawtooth'],
-    [165, 0.48, 0.09, 'sawtooth'], [523, 0.75, 0.1, 'triangle'], [784, 0.85, 0.1, 'triangle'], [1047, 0.95, 0.3, 'triangle']],  // rrrrr… ¡ta-dá!
-  globo: [[180, 0, 0.05, 'sawtooth'], [90, 0.02, 0.08, 'square']],           // ¡pop!
-  latas: [[2093, 0, 0.05, 'triangle'], [1661, 0.07, 0.05, 'triangle'], [2349, 0.15, 0.05, 'triangle'], [1865, 0.24, 0.1, 'triangle']],  // clin-clin
-  tiza: [[1900, 0, 0.03, 'triangle'], [2300, 0.06, 0.03, 'triangle']],       // golpecito en la pizarra
-  magia: [[1047, 0, 0.1, 'sine'], [1319, 0.07, 0.1, 'sine'], [1568, 0.14, 0.1, 'sine'], [2093, 0.21, 0.35, 'sine']],
-  feria: [[784, 0, 0.12, 'triangle'], [659, 0.14, 0.1, 'triangle'], [659, 0.26, 0.1, 'triangle'], [784, 0.4, 0.12, 'triangle'],
-    [659, 0.54, 0.1, 'triangle'], [659, 0.66, 0.1, 'triangle'], [1047, 0.8, 0.3, 'triangle']],  // carrusel
-  concierto: [[165, 0, 0.18, 'sawtooth'], [247, 0, 0.18, 'sawtooth'], [196, 0.22, 0.18, 'sawtooth'], [294, 0.22, 0.18, 'sawtooth'],
-    [220, 0.44, 0.45, 'sawtooth'], [330, 0.44, 0.45, 'sawtooth']],           // acordes de guitarra
-  fiesta: [[784, 0, 0.08, 'square'], [784, 0.1, 0.08, 'square'], [1047, 0.2, 0.12, 'square'], [1319, 0.34, 0.25, 'square']],
   fanfarria: [[523, 0, 0.12, 'square'], [523, 0.13, 0.08, 'square'], [784, 0.22, 0.12, 'square'], [1047, 0.36, 0.4, 'square']],
 };
 
@@ -303,13 +288,18 @@ export function animar(elemento, clase) {
   elemento.addEventListener('animationend', () => elemento.classList.remove(clase), { once: true });
 }
 
+// Los avisos y el confeti van dentro de la pantalla: si se cambia de pestaña, se van con ella.
+export function capaDeAvisos() {
+  return document.getElementById('contenido');
+}
+
 // Destello grande en el centro: "✓ $4.900" al cobrar.
 export function destello(texto, tipo = 'ok') {
   const aviso = document.createElement('div');
   aviso.className = `efecto-destello efecto-destello-${tipo}`;
   aviso.setAttribute('aria-hidden', 'true');
   aviso.innerHTML = `<span>${tipo === 'ok' ? '✓' : '✕'}</span><strong>${texto}</strong>`;
-  document.body.appendChild(aviso);
+  capaDeAvisos().appendChild(aviso);
   setTimeout(() => aviso.remove(), sinMovimiento() ? 900 : 1300);
 }
 
@@ -330,7 +320,7 @@ export function confeti(cantidad = 70) {
     papel.style.setProperty('--deriva', `${Math.random() * 80 - 40}px`);
     capa.appendChild(papel);
   }
-  document.body.appendChild(capa);
+  capaDeAvisos().appendChild(capa);
   setTimeout(() => capa.remove(), 3500);
 }
 

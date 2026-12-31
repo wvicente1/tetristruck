@@ -33,8 +33,8 @@ import { abrirAyuda, prepararAyuda } from './ayuda.js';
 const PESTANAS = [
   { id: 'inicio', nombre: 'Inicio', icono: 'casa', modulo: inicio, ancho: true },
   { id: 'calendario', nombre: 'Eventos', icono: 'calendario', modulo: calendario, ancho: true },
-  { id: 'caja', nombre: 'Caja', icono: 'tienda', modulo: caja },
-  { id: 'cocina', nombre: 'Cocina', icono: 'cocina', modulo: cocina },
+  { id: 'caja', nombre: 'Caja', icono: 'tienda', modulo: caja, ancho: true },
+  { id: 'cocina', nombre: 'Cocina', icono: 'cocina', modulo: cocina, ancho: true },
   { id: 'menu', nombre: 'Menú', icono: 'menu', modulo: menu },
   { id: 'inventario', nombre: 'Inventario', icono: 'inventario', modulo: inventario },
   { id: 'contabilidad', nombre: 'Contabilidad', icono: 'dinero', modulo: contabilidad },
@@ -44,7 +44,7 @@ const PESTANAS = [
 
 // Pantallas sin botón propio: se llega a ellas desde otra (ej: href="#cierre"). "desde": a cuál pertenecen.
 const PANTALLAS_EXTRA = [
-  { id: 'cierre', nombre: 'Cierre', modulo: cierre, desde: 'caja' },
+  { id: 'cierre', nombre: 'Cierre', modulo: cierre, desde: 'caja', ancho: true },
 ];
 
 // Los grupos de la barra de abajo. Al tocar uno se abre su primer apartado. Ajustes no está en ninguno:
