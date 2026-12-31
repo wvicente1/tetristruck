@@ -66,6 +66,13 @@ export async function agregarStock(insumoId, cantidad) {
   return almacenBodega.guardar({ ...bodega, [insumoId]: (bodega[insumoId] ?? 0) + cantidad }, bodega);
 }
 
+// Lo mismo que agregarStock con varios insumos de una vez: lista = [{ insumoId, cantidad }]. Se guarda una
+// sola vez: entra todo o no entra nada, y con mala señal no hay que esperar por cada insumo.
+export async function agregarVarios(lista) {
+  const bodega = await almacenBodega.leer({ conocido: true });
+  return almacenBodega.guardar(sumarABodega(bodega, lista), bodega);
+}
+
 // ---------- Devolver el sobrante de un evento ----------
 
 // Vuelve a la bodega lo que sobró al cerrar: lista = [{ insumoId, cantidad }].

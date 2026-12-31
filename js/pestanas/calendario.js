@@ -424,6 +424,8 @@ function dibujarBorrados() {
     </div>`;
 }
 
+const todosElegidos = () => productos.every(({ id }) => id in borrador.precios);
+
 function dibujarProductos() {
   if (productos.length === 0) return '<p>Tu Menú está vacío. <a href="#menu">Agrega productos en el Menú →</a></p>';
   return dibujarBorrados() + agruparPorCategoria(productos).map(({ categoria, productos: deLaCategoria }) => `
@@ -468,7 +470,9 @@ function dibujarFormulario() {
         </fieldset>
       </section>
       <section class="tarjeta">
-        <div class="cabecera"><h2>Productos y precios</h2><span class="etiqueta">${elegidos} ${elegidos === 1 ? 'elegido' : 'elegidos'}</span></div>
+        <div class="cabecera"><h2>Productos y precios</h2>
+          ${productos.length > 0 ? `<button type="button" class="boton-texto" data-accion="todos-productos">${todosElegidos() ? 'Quitar todo' : 'Marcar todo'}</button>` : ''}</div>
+        <p class="texto-suave">${elegidos} ${elegidos === 1 ? 'elegido' : 'elegidos'}</p>
         ${cargaConfirmada(borrador)
           ? '<p class="cal-nota">El camión ya está cargado. Si agregas productos, sus insumos no van en la carga.</p>' : ''}
         ${dibujarProductos()}
@@ -523,6 +527,16 @@ async function hacer({ accion, id }) {
   }
   if (accion === 'quitar-producto') {
     delete borrador.precios[id];
+    await dibujar();
+    return;
+  }
+  if (accion === 'todos-productos') {
+    const quitar = todosElegidos();
+    productosTocados = true;
+    for (const producto of productos) {
+      if (quitar) delete borrador.precios[producto.id];
+      else borrador.precios[producto.id] ??= producto.precioBase;   // los que ya estaban conservan su precio
+    }
     await dibujar();
     return;
   }

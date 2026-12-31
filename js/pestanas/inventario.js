@@ -12,7 +12,7 @@
 
 import { leerMenu, guardarMenu } from './menu-datos.js';
 import { tarjetaSinDatos } from './sin-datos.js';
-import { leerBodega, agregarStock } from '../logica/stock.js';
+import { leerBodega, agregarStock, agregarVarios } from '../logica/stock.js';
 import { leerEventos, leerEvento, guardarEvento } from '../datos.js';
 import { idDesdeNombre, DESTINOS } from '../logica/menu.js';
 import { textoHorario, fechaComoTexto } from '../logica/eventos.js';
@@ -517,7 +517,8 @@ function vistaChecklist() {
   const subidos = checklist.filter((item) => item.subido && item.cantidad > 0).length;
   return `
     <section class="tarjeta">
-      <h2>Lo que sube al camión</h2>
+      <div class="cabecera"><h2>Lo que sube al camión</h2>
+        <button type="button" class="boton-texto" data-accion="marcar-todo">${textoMarcarTodo()}</button></div>
       <p class="texto-suave">Parte de lo elegido en el Calendario. Marca cada insumo al subirlo y corrige
         la cantidad si llevas otra. Si no llevas algo, déjalo en 0.</p>
       <ul class="inv-checklist">${checklist.map(filaChecklist).join('')}</ul>
@@ -525,6 +526,9 @@ function vistaChecklist() {
     </section>
     <div class="inv-acciones" data-revision>${zonaConfirmar()}</div>`;
 }
+
+const todoSubido = () => checklist.every((item) => item.subido);
+const textoMarcarTodo = () => (todoSubido() ? 'Quitar todo' : 'Marcar todo');
 
 function filaChecklist(item, indice) {
   const nombre = nombreDe(item.insumoId);
@@ -577,7 +581,9 @@ function actualizarRevision() {
   checklist.forEach((item, indice) => {
     raiz.querySelector(`[data-aviso-fila="${indice}"]`).innerHTML = avisoDeFila(item, indice);
     raiz.querySelector(`[data-fila="${indice}"]`).classList.toggle('inv-subido', item.subido);
+    raiz.querySelector(`[data-subido="${indice}"]`).checked = item.subido;
   });
+  raiz.querySelector('[data-accion="marcar-todo"]').textContent = textoMarcarTodo();
   const subidos = checklist.filter((item) => item.subido && item.cantidad > 0).length;
   raiz.querySelector('[data-subidos]').textContent = `${subidos} de ${checklist.length} marcados`;
   raiz.querySelector('[data-revision]').innerHTML = zonaConfirmar();
@@ -597,9 +603,7 @@ async function confirmarCarga() {
   const stockInicial = stockInicialDesdeChecklist(checklist);
   // Primero se marca el evento como cargado (así no se puede confirmar dos veces) y después se descuenta.
   await guardarEvento(conCargaConfirmada(evento, stockInicial));
-  for (const { insumoId, cantidad } of movimientosAlConfirmar(stockInicial)) {
-    bodega = await agregarStock(insumoId, cantidad);
-  }
+  bodega = await agregarVarios(movimientosAlConfirmar(stockInicial));
   mensaje = '✓ Carga confirmada. Se descontó de la bodega.';
   await recargarEventos();
 }
@@ -612,9 +616,7 @@ async function deshacerCarga() {
     return;
   }
   await guardarEvento(sinCargaConfirmada(evento));
-  for (const { insumoId, cantidad } of movimientosAlDeshacer(evento.stockInicial)) {
-    bodega = await agregarStock(insumoId, cantidad);
-  }
+  bodega = await agregarVarios(movimientosAlDeshacer(evento.stockInicial));
   mensaje = '✓ Carga deshecha. Lo cargado volvió a la bodega.';
   await recargarEventos();
 }
@@ -658,6 +660,11 @@ async function alHacerClic(evento) {
     const indice = Number(boton.dataset.indice);
     checklist[indice].cantidad = bodega[checklist[indice].insumoId] ?? 0;
     raiz.querySelector(`[data-cargar="${indice}"]`).value = numeroATexto(checklist[indice].cantidad);
+    actualizarRevision();
+  }
+  else if (accion === 'marcar-todo') {
+    const marcar = !todoSubido();
+    for (const item of checklist) item.subido = marcar;
     actualizarRevision();
   }
   else if (accion === 'confirmar-carga') { mensaje = ''; aviso = ''; await confirmarCarga(); }

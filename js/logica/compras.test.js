@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  listaDeCompras, actualizarCompras, revisarPrecio, marcarComprado, desmarcarComprado, resumenCompras,
+  listaDeCompras, actualizarCompras, revisarPrecio, marcarComprado, marcarComprados, desmarcarComprado, resumenCompras,
   revisarDeshacer, esLaMismaCompra, conFormaDeCompra,
 } from './compras.js';
 import { insumos } from '../../datos-simulados/catalogo.js';
@@ -46,6 +46,14 @@ test('marcar y desmarcar comprado no cambia la lista original', () => {
   assert.equal(compras[0].comprado, false);
   assert.equal(marcada[1].comprado, false);
   assert.deepEqual(desmarcarComprado(marcada, 0), compras);
+});
+
+test('marcar varias a la vez: cada una con su precio, sin tocar las demás', () => {
+  const compras = [...listaDeCompras(elegida, insumos, bodega), { insumoId: 'otro', comprado: false, precio: null, fecha: null }];
+  const marcadas = marcarComprados(compras, { 0: 9800, 1: 6500 }, '2027-01-08');
+  assert.deepEqual(marcadas.map(({ comprado, precio }) => [comprado, precio]), [[true, 9800], [true, 6500], [false, null]]);
+  assert.ok(compras.every(({ comprado }) => !comprado));
+  assert.deepEqual(marcarComprados(compras, {}, '2027-01-08'), compras);
 });
 
 test('al volver a guardar la carga, lo comprado se conserva y lo pendiente se reemplaza', () => {

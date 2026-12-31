@@ -1,15 +1,15 @@
 // Lista de compras de un evento. Es una tarjeta de la pantalla del evento (calendario.js).
 // Responsable: Vicente (Persona 2).
 //
-// Al tocar un insumo se abre su fila, para anotar cuánto se pagó o deshacer la compra.
 // Muestra qué comprar para el evento (sale de lo elegido en la sugerencia de carga, menos lo que
-// hay en bodega). Al marcar un insumo como comprado se anota cuánto se pagó y lo comprado entra
-// a la bodega con agregarStock (js/logica/stock.js, de Simon). Los cálculos están en
-// js/logica/compras.js.
+// hay en bodega). La casilla marca comprado con un toque, con el precio estimado, y "Marcar todo" marca
+// lo que falta. Al tocar el nombre se abre la fila, para anotar o corregir cuánto se pagó.
+// Lo comprado entra a la bodega con agregarVarios (js/logica/stock.js, de Simon). Los cálculos están
+// en js/logica/compras.js.
 
-import { leerEvento, leerEventos, guardarEvento, leerMenu, leerBodega, agregarStock } from '../datos.js';
+import { leerEvento, leerEventos, guardarEvento, leerMenu, leerBodega, agregarVarios } from '../datos.js';
 import {
-  listaDeCompras, revisarPrecio, marcarComprado, desmarcarComprado, resumenCompras,
+  listaDeCompras, revisarPrecio, marcarComprados, desmarcarComprado, resumenCompras,
   revisarDeshacer, esLaMismaCompra, conFormaDeCompra,
 } from '../logica/compras.js';
 import { fechaComoTexto } from '../logica/eventos.js';
@@ -28,12 +28,13 @@ let preciosEscritos = {};  // { número de fila: texto escrito en "Pagaste" }
 let problema = null;       // { indice, texto } si un precio está mal escrito
 let mensaje = null;        // { texto, tono }: tono "" (bien) o "mal"
 let abierta = null;        // número de la fila abierta
+let orden = [];            // en qué orden se ven las filas. No cambia al marcar: así no se mueven bajo el dedo
 let alCambiar = () => {};
 let ocupado = false;       // mientras se guarda, un segundo toque no hace nada (sumaría dos veces a la bodega)
 
-// 42000 → "42.000" (para mostrar en el campo "Pagaste")
+// 42000 → "42.000" (para el campo "¿Cuánto pagaste?"). Vacío si el insumo no tiene costo.
 function comoTexto(monto) {
-  return monto.toLocaleString('es-CL');
+  return monto > 0 ? monto.toLocaleString('es-CL') : '';
 }
 
 // Si el insumo se borró de Inventario después de armar la lista, la compra igual se puede ver.
@@ -45,51 +46,94 @@ function buscarInsumo(insumoId) {
 // ---------- Acciones ----------
 
 // Lee el evento de nuevo antes de cambiarlo, por si se modificó en otra ventana. Devuelve false
-// (y muestra la lista al día) si esa compra ya no está como se ve en la pantalla.
-async function ponerAlDia(indice) {
-  const vista = evento.compras[indice];
+// (y muestra la lista al día) si alguna de esas compras ya no está como se ve en la pantalla.
+async function ponerAlDia(indices) {
+  const vista = evento.compras;
   const actual = await leerEvento(evento.id);
   if (!actual) {
     mensaje = { texto: 'Este evento ya no existe: se eliminó en otra ventana.', tono: 'mal' };
     return false;
   }
   evento = await conListaDeCompras(actual);
-  if (esLaMismaCompra(vista, evento.compras[indice])) return true;
-  preciosEscritos = preciosEstimados();
+  if (evento.compras.length === vista.length
+    && indices.every((indice) => esLaMismaCompra(vista[indice], evento.compras[indice]))) return true;
+  prepararLista();
   mensaje = { texto: 'La lista cambió en otra ventana. Ya está al día: revisa y vuelve a intentarlo.', tono: 'mal' };
   return false;
 }
 
-// Guarda la lista de compras y mueve la bodega. Si la bodega falla, la lista vuelve a como estaba:
-// así nunca queda "comprado" algo que no entró.
-async function guardarConBodega(compras, insumoId, cantidad) {
+// Guarda la lista de compras y mueve la bodega (movimientos: [{ insumoId, cantidad }]). Si la bodega falla,
+// la lista vuelve a como estaba: así nunca queda "comprado" algo que no entró.
+async function guardarConBodega(compras, movimientos) {
   const antes = evento.compras;
   evento = await guardarEvento({ ...evento, compras });
   try {
-    await agregarStock(insumoId, cantidad);
+    await agregarVarios(movimientos);
   } catch (error) {
     evento = await guardarEvento({ ...evento, compras: antes });
     throw error;
   }
 }
 
-async function comprar(indice) {
+// Revisa el precio escrito en una fila. Si falta (ej.: el insumo no tiene costo), abre la fila para escribirlo.
+function precioDe(indice) {
   const precio = leerNumero(preciosEscritos[indice]);
   const texto = revisarPrecio(precio);
-  if (texto) {
-    problema = { indice, texto };
-    return;
-  }
-  if (!(await ponerAlDia(indice))) return;
-  const compra = evento.compras[indice];
-  await guardarConBodega(marcarComprado(evento.compras, indice, precio, fechaComoTexto()), compra.insumoId, compra.cantidad);
-  const insumo = buscarInsumo(compra.insumoId);
+  if (!texto) return precio;
+  problema = { indice, texto };
+  abierta = indice;
+  return null;
+}
+
+// Marca como compradas las filas de "precios" ({ número de fila: lo que se pagó }). Devuelve si se pudo.
+async function marcarLasDe(precios) {
+  const indices = Object.keys(precios).map(Number);
+  if (!(await ponerAlDia(indices))) return false;
+  const movimientos = indices.map((indice) => {
+    const { insumoId, cantidad } = evento.compras[indice];
+    return { insumoId, cantidad };
+  });
+  await guardarConBodega(marcarComprados(evento.compras, precios, fechaComoTexto()), movimientos);
   abierta = null;
+  return true;
+}
+
+async function comprar(indice) {
+  const precio = precioDe(indice);
+  if (precio === null || !(await marcarLasDe({ [indice]: precio }))) return;
+  const compra = evento.compras[indice];
+  const insumo = buscarInsumo(compra.insumoId);
   mensaje = { texto: `${insumo.nombre}: ${formatoCantidad(compra.cantidad, insumo.unidad)} entraron a la bodega.` };
 }
 
+// Marca todo lo que falta, con el precio estimado o el que se haya escrito.
+async function comprarTodo() {
+  const pendientes = orden.filter((indice) => !evento.compras[indice].comprado);
+  const conPrecio = pendientes.filter((indice) => !revisarPrecio(leerNumero(preciosEscritos[indice])));
+  const sinPrecio = pendientes.filter((indice) => !conPrecio.includes(indice));
+  if (conPrecio.length > 0) {
+    const precios = Object.fromEntries(conPrecio.map((indice) => [indice, leerNumero(preciosEscritos[indice])]));
+    const total = formatoPesos(Object.values(precios).reduce((suma, precio) => suma + precio, 0));
+    const cuantos = conPrecio.length === 1 ? '1 producto' : `${conPrecio.length} productos`;
+    if (!confirm(`¿Marcar ${cuantos} como comprados por ${total}? Entran a tu bodega. Si pagaste otra cosa, después corriges cada precio.`)) return;
+    if (!(await marcarLasDe(precios))) return;
+    mensaje = { texto: `${cuantos} por ${total}: ${conPrecio.length === 1 ? 'entró' : 'entraron'} a la bodega.` };
+  }
+  if (sinPrecio.length > 0) precioDe(sinPrecio[0]);
+}
+
+// Cambia lo que se pagó por algo ya comprado. La bodega no se mueve.
+async function corregirPrecio(indice) {
+  const precio = precioDe(indice);
+  if (precio === null || !(await ponerAlDia([indice]))) return;
+  const { fecha, insumoId } = evento.compras[indice];
+  evento = await guardarEvento({ ...evento, compras: marcarComprados(evento.compras, { [indice]: precio }, fecha) });
+  abierta = null;
+  mensaje = { texto: `${buscarInsumo(insumoId).nombre}: pagaste ${formatoPesos(precio)}.` };
+}
+
 async function deshacer(indice) {
-  if (!(await ponerAlDia(indice))) return;
+  if (!(await ponerAlDia([indice]))) return;
   const compra = evento.compras[indice];
   const insumo = buscarInsumo(compra.insumoId);
   const motivo = revisarDeshacer(compra, (await leerBodega())[compra.insumoId]);
@@ -98,7 +142,7 @@ async function deshacer(indice) {
     return;
   }
   if (!confirm(`¿Deshacer la compra de ${insumo.nombre}? Se saca de la bodega lo que se había sumado.`)) return;
-  await guardarConBodega(desmarcarComprado(evento.compras, indice), compra.insumoId, -compra.cantidad);
+  await guardarConBodega(desmarcarComprado(evento.compras, indice), [{ insumoId: compra.insumoId, cantidad: -compra.cantidad }]);
   preciosEscritos[indice] = comoTexto(compra.precio);
   abierta = null;
   mensaje = { texto: `${insumo.nombre} vuelve a estar pendiente.` };
@@ -112,14 +156,16 @@ function textoCuanto(compra, insumo) {
   return escaparHtml(nombre === 'kg' ? `${compra.unidadesDeCompra} kg` : `${compra.unidadesDeCompra} × ${nombre}`);
 }
 
-// Lo que se ve al tocar una fila: anotar el precio o deshacer la compra.
+// Lo que se ve al tocar el nombre: anotar o corregir el precio, y deshacer la compra.
 function dibujarAbierta(compra, indice, insumo) {
   const cantidad = escaparHtml(formatoCantidad(compra.cantidad, insumo.unidad));
+  let botones = `<button type="button" class="boton" data-compras="comprar" data-indice="${indice}">Comprado</button>`;
+  let nota = `<small class="texto-suave">Entran ${cantidad} a tu bodega.</small>`;
   if (compra.comprado) {
     const { dia, mes } = partesDeFecha(compra.fecha);
-    return `
-      <div class="compras-abierta"><small class="texto-suave">El ${dia} ${mes} entraron ${cantidad} a tu bodega.</small>
-        <button type="button" class="boton boton-secundario" data-compras="deshacer" data-indice="${indice}">Deshacer</button></div>`;
+    botones = `<button type="button" class="boton" data-compras="corregir" data-indice="${indice}">Guardar</button>`;
+    nota = `<small class="texto-suave">El ${dia} ${mes} entraron ${cantidad} a tu bodega.</small>
+      <button type="button" class="boton-texto" data-compras="deshacer" data-indice="${indice}">Deshacer</button>`;
   }
   const conProblema = problema?.indice === indice;
   return `
@@ -127,21 +173,27 @@ function dibujarAbierta(compra, indice, insumo) {
       <label class="campo">¿Cuánto pagaste?
         <input type="text" inputmode="numeric" data-precio-compra="${indice}" value="${escaparHtml(preciosEscritos[indice])}"
           ${conProblema ? 'aria-invalid="true"' : ''}></label>
-      <button type="button" class="boton" data-compras="comprar" data-indice="${indice}">Comprado</button>
+      ${botones}
       ${conProblema ? `<p class="mal" role="alert">${problema.texto}</p>` : ''}
-      <small class="texto-suave">Entran ${cantidad} a tu bodega.</small>
+      ${nota}
     </div>`;
 }
 
-function dibujarFila([compra, indice]) {
+function dibujarFila(indice) {
+  const compra = evento.compras[indice];
   const insumo = buscarInsumo(compra.insumoId);
+  const nombre = escaparHtml(insumo.nombre);
+  const monto = compra.precio ?? compra.costoEstimado;
   return `
     <li>
-      <button type="button" class="fila ${compra.comprado ? 'compras-lista' : ''}" data-compras="abrir" data-indice="${indice}" aria-expanded="${abierta === indice}">
-        <i class="compras-casilla">${compra.comprado ? icono('listo') : ''}</i>
-        <span class="fila-texto"><strong>${escaparHtml(insumo.nombre)}</strong><small>${textoCuanto(compra, insumo)}</small></span>
-        <span class="fila-monto">${formatoPesos(compra.comprado ? compra.precio : compra.costoEstimado)}</span>
-      </button>
+      <div class="compras-fila ${compra.comprado ? 'compras-lista' : ''}">
+        <button type="button" class="compras-marcar" data-compras="${compra.comprado ? 'deshacer' : 'comprar'}" data-indice="${indice}"
+          role="checkbox" aria-checked="${compra.comprado}" aria-label="${nombre}: comprado"><i class="compras-casilla">${compra.comprado ? icono('listo') : ''}</i></button>
+        <button type="button" class="fila" data-compras="abrir" data-indice="${indice}" aria-expanded="${abierta === indice}">
+          <span class="fila-texto"><strong>${nombre}</strong><small>${textoCuanto(compra, insumo)}</small></span>
+          <span class="fila-monto">${monto > 0 ? formatoPesos(monto) : '<small>Sin precio</small>'}</span>${icono('editar')}
+        </button>
+      </div>
       ${abierta === indice ? dibujarAbierta(compra, indice, insumo) : ''}
     </li>`;
 }
@@ -154,10 +206,10 @@ function textoPagado({ comprados, pagado, estimadoComprado }) {
   return `<p class="compras-pagado">Pagaste <strong>${formatoPesos(pagado)}</strong>${comparacion}</p>`;
 }
 
-function textoResumen({ total, comprados, estimadoPendiente }) {
+function arribaDeLaLista({ total, comprados }) {
   if (total === 0) return '';
   if (comprados === total) return '<span class="etiqueta bien">Todo comprado</span>';
-  return `<span class="texto-suave">Faltan ${total - comprados} · ${formatoPesos(estimadoPendiente)}</span>`;
+  return '<button type="button" class="boton-texto" data-compras="todo">Marcar todo</button>';
 }
 
 function dibujar() {
@@ -166,14 +218,14 @@ function dibujar() {
     return;
   }
   const resumen = resumenCompras(evento.compras);
-  // Primero lo que falta. Cada fila recuerda su lugar en la lista guardada.
-  const filas = evento.compras.map((compra, indice) => [compra, indice]).sort(([a], [b]) => a.comprado - b.comprado);
+  const faltan = resumen.total - resumen.comprados;
   zona.innerHTML = `
     <section class="tarjeta">
-      <div class="cabecera"><h2>Compras</h2>${textoResumen(resumen)}</div>
+      <div class="cabecera"><h2>Compras</h2>${arribaDeLaLista(resumen)}</div>
+      ${faltan > 0 ? `<p class="texto-suave">Falta${faltan === 1 ? '' : 'n'} ${faltan}${resumen.estimadoPendiente > 0 ? ` · ${formatoPesos(resumen.estimadoPendiente)} estimado` : ''}</p>` : ''}
       ${mensaje ? `<p class="mensaje ${mensaje.tono ?? ''}" role="status">${escaparHtml(mensaje.texto)}</p>` : ''}
       ${resumen.total === 0 ? '<p class="texto-suave">No hay que comprar nada: alcanza con tu bodega.</p>'
-        : `<ul class="lista">${filas.map(dibujarFila).join('')}</ul>`}
+        : `<ul class="lista">${orden.map(dibujarFila).join('')}</ul>`}
       ${textoPagado(resumen)}
     </section>`;
 }
@@ -196,6 +248,8 @@ async function alHacerClic(clic) {
   const antes = evento;
   try {
     if (accion === 'comprar') await comprar(indice);
+    if (accion === 'todo') await comprarTodo();
+    if (accion === 'corregir') await corregirPrecio(indice);
     if (accion === 'deshacer') await deshacer(indice);
   } catch (error) {
     console.error('No se pudo guardar la compra:', error);
@@ -231,9 +285,11 @@ async function conListaDeCompras(eventoPlanificado) {
   return guardarEvento({ ...eventoPlanificado, compras });
 }
 
-// "Pagaste" parte con lo estimado; el dueño lo cambia si pagó otra cosa.
-function preciosEstimados() {
-  return Object.fromEntries(evento.compras.map((compra, i) => [i, comoTexto(compra.costoEstimado)]));
+// Al abrir la lista: primero lo que falta, y "¿Cuánto pagaste?" parte con lo pagado o lo estimado.
+function prepararLista() {
+  const compras = evento.compras ?? [];
+  preciosEscritos = Object.fromEntries(compras.map((compra, i) => [i, comoTexto(compra.precio ?? compra.costoEstimado)]));
+  orden = compras.map((compra, i) => i).sort((a, b) => compras[a].comprado - compras[b].comprado);
 }
 
 // Dibuja la tarjeta dentro de "contenedor". "alCambiar(evento)" se llama al marcar o deshacer una compra.
@@ -244,7 +300,7 @@ export async function mostrarCompras(contenedor, eventoPlanificado, { alCambiar:
   mensaje = null;
   problema = null;
   abierta = null;
-  preciosEscritos = evento.compras ? preciosEstimados() : {};
+  prepararLista();
 
   contenedor.innerHTML = '';
   zona = document.createElement('div');
@@ -261,10 +317,13 @@ export const ESTILOS_COMPRAS = `
   .compras-casilla .icono { width: 17px; height: 17px; stroke-width: 3; }
   .compras-lista .compras-casilla { background: var(--color-bien); box-shadow: none; }
   .compras-lista strong { color: var(--color-texto-suave); text-decoration: line-through; }
-  .compras-abierta { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 2px 0 14px 38px; }
+  .compras-fila { display: flex; align-items: center; }
+  .compras-marcar { flex: none; display: grid; place-items: center; width: 46px; min-height: 60px; margin-left: -10px; padding: 0; border: none; background: none; cursor: pointer; }
+  .compras-fila .fila { min-width: 0; gap: 10px; }
+  .compras-fila .fila > .icono { flex: none; width: 16px; height: 16px; }
+  .compras-abierta { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 2px 0 14px 36px; }
   .compras-abierta .campo { flex: 1 1 110px; margin: 0; }
-  .compras-abierta small { flex: 1 1 100%; }
-  .compras-abierta .boton-secundario { min-height: 42px; }
+  .compras-abierta small { flex: 1 1 150px; align-self: center; }
   .tarjeta .compras-abierta p { flex: 1 1 100%; margin: 0; font-size: 0.85rem; font-weight: 600; }
   .campo input[aria-invalid="true"] { border-color: var(--color-mal); background: var(--color-mal-suave); }
   .tarjeta .compras-pagado { margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--color-borde); }

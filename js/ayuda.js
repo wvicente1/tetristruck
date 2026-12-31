@@ -16,16 +16,24 @@ export const AYUDA = {
   calendario: [
     { pregunta: '¿Cómo sabe la app cuánto llevar?', respuesta: 'Mira tus eventos parecidos: qué se vendió, qué se agotó y cuánto pierdes si sobra.' },
     { pregunta: '¿Tengo que seguir la sugerencia?', respuesta: 'No. Puedes cambiar las cantidades. La app guarda lo sugerido y lo que elegiste.' },
+    { pregunta: '¿Y si pagué otro precio?', respuesta: 'Al marcar una compra se anota el precio estimado. Toca su nombre para corregirlo.' },
   ],
   caja: [
     { pregunta: '¿Y si algo se agotó?', respuesta: 'Tócalo igual: queda anotado como pedido no atendido y mejora la próxima carga.' },
+    { pregunta: '¿Qué es un incidente?', respuesta: 'Una pérdida grande, como una bandeja que se cayó. Se descuenta del stock y aparece en el cierre.' },
+    { pregunta: '¿Y si la transferencia no llegó?', respuesta: 'Toca «No llegó»: la venta se anula y no se suma al cierre.' },
     { pregunta: '¿Cómo le dejo la Caja al equipo?', respuesta: 'Con el botón Atender: solo se ven Caja y Cocina.' },
   ],
   cocina: [
     { pregunta: '¿En qué orden se prepara?', respuesta: 'Por orden de llegada, venga de la ventanilla o de WhatsApp.' },
+    { pregunta: '¿Qué significa «Espera 6 min»?', respuesta: 'Cuánto lleva esperando ese pedido. Se pone amarillo a los 5 minutos y rojo a los 10.' },
+    { pregunta: '¿Qué son los programados?', respuesta: 'Pedidos de WhatsApp con hora de retiro. Entran solos a la cola unos minutos antes.' },
+    { pregunta: '¿Para qué es el megáfono?', respuesta: 'El celular canta en voz alta los pedidos nuevos y los que están listos.' },
   ],
   cierre: [
     { pregunta: '¿Para qué cuento lo que sobró?', respuesta: 'Para saber qué se perdió y sugerirte mejor cuánto llevar la próxima vez.' },
+    { pregunta: '¿Tengo que contar todo?', respuesta: 'No, solo lo perecible o caro. Ya viene escrito lo que debería quedar: cambia lo que sea distinto.' },
+    { pregunta: '¿Cómo reviso los pagos con tarjeta?', respuesta: 'Compara el total de tarjeta con el cierre de tu terminal, como Redcompra o SumUp.' },
   ],
   inventario: [
     { pregunta: '¿Qué es cargar el camión?', respuesta: 'Confirmar lo que sube. Con eso la app sabe cuándo se agota algo y cuánto se perdió.' },
