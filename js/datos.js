@@ -12,7 +12,7 @@
 
 export { leerMenu, guardarMenu } from './pestanas/menu-datos.js';
 export { leerNegocio, guardarNegocio } from './pestanas/ajustes-datos.js';
-export { leerBodega, agregarStock } from './logica/stock.js';
+export { leerBodega, agregarStock, agregarVarios } from './logica/stock.js';
 export {
   leerEventos, leerEvento, guardarEvento, eliminarEvento, escucharEvento, escucharEnCurso,
 } from './eventos-datos.js';

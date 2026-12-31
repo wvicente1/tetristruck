@@ -703,7 +703,9 @@ function vistaTipo() {
     </section>
 
     <section class="tarjeta">
-      <div class="cabecera"><h2>Productos habituales</h2><span class="etiqueta" data-cuantos>${textoCuenta()}</span></div>
+      <div class="cabecera"><h2>Productos habituales</h2>
+        ${menu.productos.length > 0 ? `<button type="button" class="boton-texto" data-accion="todos-productos">${textoMarcarTodo()}</button>` : ''}</div>
+      <p class="texto-suave" data-cuantos>${textoCuenta()}</p>
       ${b.borrados > 0 ? `<p class="aju-aviso">${plural(b.borrados, 'producto ya no está', 'productos ya no están')}
         en el Menú: al guardar se quita${b.borrados === 1 ? '' : 'n'} de esta lista.</p>` : ''}
       ${agruparPorCategoria(menu.productos).map(grupoProductos).join('')}
@@ -738,6 +740,9 @@ function textoPesos(monto) {
 function textoCuenta() {
   return plural(borrador.productos.length, 'elegido', 'elegidos');
 }
+
+const todosElegidos = () => menu.productos.every(({ id }) => borrador.productos.includes(id));
+const textoMarcarTodo = () => (todosElegidos() ? 'Quitar todo' : 'Marcar todo');
 
 function grupoProductos({ categoria, productos }) {
   return `
@@ -1009,6 +1014,7 @@ const ACCIONES = {
   'editar-tipo': (boton) => abrirTipo(Number(boton.dataset.indice)),
   'guardar-tipo': () => guardarTipo(),
   'confirmar-renombrar': () => guardarTipo(true),
+  'todos-productos': marcarTodos,
   'pedir-eliminar': () => pedirConfirmacion('eliminar'),
   'confirmar-eliminar': eliminarTipo,
   'cancelar-confirmacion': () => { confirmar = null; dibujar(); },
@@ -1067,7 +1073,19 @@ function alCambiar(evento) {
   if (!producto) return;
   if (evento.target.checked) borrador.productos.push(producto);
   else borrador.productos = borrador.productos.filter((id) => id !== producto);
+  alCambiarProductos();
+}
+
+function marcarTodos() {
+  const todos = menu.productos.map(({ id }) => id);
+  borrador.productos = todosElegidos() ? [] : todos;
+  for (const casilla of raiz.querySelectorAll('[data-producto]')) casilla.checked = borrador.productos.length > 0;
+  alCambiarProductos();
+}
+
+function alCambiarProductos() {
   raiz.querySelector('[data-cuantos]').textContent = textoCuenta();
+  raiz.querySelector('[data-accion="todos-productos"]').textContent = textoMarcarTodo();
   raiz.querySelector('[data-rangos]').innerHTML = filasRangos();
 }
 

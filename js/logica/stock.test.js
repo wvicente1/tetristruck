@@ -11,7 +11,7 @@ globalThis.localStorage = {
   setItem: (clave, valor) => guardado.set(clave, String(valor)),
 };
 
-const { descontarPorReceta, devolverPorReceta, leerBodega, agregarStock } = await import('./stock.js');
+const { descontarPorReceta, devolverPorReceta, leerBodega, agregarStock, agregarVarios } = await import('./stock.js');
 
 // Un completo italiano de prueba y un camión chico.
 const completo = {
@@ -111,6 +111,15 @@ test('agregarStock con cantidad negativa resta sin bajar de 0', async () => {
 test('agregarStock devuelve la bodega actualizada', async () => {
   const bodega = await agregarStock('papas', 100);
   assert.equal(bodega.papas, bodegaInicial.papas + 100);
+});
+
+test('agregarVarios suma y resta todo de una vez, sin bajar de 0', async () => {
+  const devuelta = await agregarVarios([{ insumoId: 'papas', cantidad: 5000 }, { insumoId: 'panCompleto', cantidad: 70 }, { insumoId: 'vaso', cantidad: -100000 }]);
+  const bodega = await leerBodega();
+  assert.deepEqual(devuelta, bodega);
+  assert.equal(bodega.papas, bodegaInicial.papas + 5000);
+  assert.equal(bodega.panCompleto, 70);
+  assert.equal(bodega.vaso, 0);
 });
 
 test('usa la misma clave que la bodega de prueba de Vicente', async () => {

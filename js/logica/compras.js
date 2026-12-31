@@ -62,6 +62,11 @@ export function marcarComprado(compras, indice, precio, fecha) {
   return compras.map((compra, i) => (i === indice ? { ...compra, comprado: true, precio, fecha } : compra));
 }
 
+// Lo mismo con varias a la vez. precios: { número de la compra: lo que se pagó }.
+export function marcarComprados(compras, precios, fecha) {
+  return Object.entries(precios).reduce((lista, [indice, precio]) => marcarComprado(lista, Number(indice), precio, fecha), compras);
+}
+
 // Devuelve una lista nueva con la compra número "indice" otra vez pendiente.
 export function desmarcarComprado(compras, indice) {
   return compras.map((compra, i) => (i === indice ? { ...compra, comprado: false, precio: null, fecha: null } : compra));

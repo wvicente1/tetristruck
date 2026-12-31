@@ -16,6 +16,7 @@ export const AYUDA = {
   calendario: [
     { pregunta: '¿Cómo sabe la app cuánto llevar?', respuesta: 'Mira tus eventos parecidos: qué se vendió, qué se agotó y cuánto pierdes si sobra.' },
     { pregunta: '¿Tengo que seguir la sugerencia?', respuesta: 'No. Puedes cambiar las cantidades. La app guarda lo sugerido y lo que elegiste.' },
+    { pregunta: '¿Y si pagué otro precio?', respuesta: 'Al marcar una compra se anota el precio estimado. Toca su nombre para corregirlo.' },
   ],
   caja: [
     { pregunta: '¿Y si algo se agotó?', respuesta: 'Tócalo igual: queda anotado como pedido no atendido y mejora la próxima carga.' },
