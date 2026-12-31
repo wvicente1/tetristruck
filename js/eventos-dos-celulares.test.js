@@ -16,6 +16,10 @@ const partida = ahoraReal();
 Date.now = () => partida + (ahoraReal() - partida) * RAPIDEZ;
 globalThis.setTimeout = (funcion, ms, ...datos) => esperarReal(funcion, ms / RAPIDEZ, ...datos);
 const dormir = (ms) => new Promise((seguir) => { setTimeout(seguir, ms); });
+// Espera hasta que algo pase, con un límite. Es mejor que un tiempo fijo: con el computador ocupado, demora más.
+const esperarQue = async (pase, limite = 60000) => {
+  for (const fin = Date.now() + limite; !pase() && Date.now() < fin;) await dormir(100);
+};
 const NUNCA = new Promise(() => {});
 globalThis.fetch = async () => ({ ok: true });
 
@@ -1358,9 +1362,9 @@ test('en vivo: al cerrar sesión se deja de escuchar en el momento, y al volver 
 test('en vivo: si se corta por un error, vuelve a escuchar solo', opciones, async () => {
   await enVivo();
   A.cortarEscuchas('unavailable');
-  await marcarListo(B, 1);
   assert.equal(A.escuchas.size, 0);
-  await dormir(3500);
+  await marcarListo(B, 1);
+  await esperarQue(() => verMemoria(A)[0] === '#1 caja1 LISTO');   // reintenta a los 3 segundos
   assert.equal(A.escuchas.size, 1);
   assert.equal(verMemoria(A)[0], '#1 caja1 LISTO');
   A.cortarEscuchas('unavailable');
