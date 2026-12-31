@@ -138,7 +138,7 @@ const VISTAS = {
 // Vuelve a dibujar la vista, dejando abiertas las secciones que ya lo estaban.
 function dibujar() {
   const abiertas = [...raiz.querySelectorAll('details[data-seccion][open]')].map((d) => d.dataset.seccion);
-  raiz.innerHTML = conLista() ? conListaAlLado(VISTAS[vista]()) : VISTAS[vista]();
+  raiz.innerHTML = conLista() ? conListaAlLado(VISTAS[vista]()) : `<div class="aju-al-centro">${VISTAS[vista]()}</div>`;
   for (const seccion of raiz.querySelectorAll('details[data-seccion]')) {
     if (abiertas.includes(seccion.dataset.seccion)) seccion.open = true;
   }
@@ -891,7 +891,7 @@ function vistaAsistente() {
   const cuerpos = [pasoNegocio, pasoTipos, pasoMenu, pasoBodega, pasoContrasena];
   return `
     ${cajaMensaje()}
-    <p class="aju-progreso">Paso ${paso + 1} de ${PASOS.length}</p>
+    <div class="cabecera aju-progreso"><h2>Configura tu negocio</h2><span>Paso ${paso + 1} de ${PASOS.length}</span></div>
     <progress class="aju-barra" value="${paso + 1}" max="${PASOS.length}" aria-label="Avance del asistente"></progress>
     <section class="tarjeta">
       <h2>${PASOS[paso]}</h2>
@@ -902,8 +902,7 @@ function vistaAsistente() {
       ${paso > 0 ? '<button type="button" class="boton boton-secundario" data-accion="paso-atras">Atrás</button>' : ''}
       <button type="button" class="boton" data-accion="${ultimo ? 'terminar' : 'paso-siguiente'}">${ultimo ? 'Terminar' : 'Siguiente'}</button>
     </div>
-    <button type="button" class="aju-saltar" data-accion="saltar">Saltar el asistente</button>
-    <p class="texto-suave aju-nota">Todo se puede cambiar después en Ajustes.</p>
+    <button type="button" class="aju-saltar" data-accion="saltar">Saltar y configurar después</button>
     ${usandoCuenta() ? tarjetaCuenta() : ''}`;
 }
 
@@ -1127,13 +1126,14 @@ const ESTILOS = `
   .tarjeta .aju-pregunta p { margin: 0 0 12px; color: var(--color-texto-suave); }
 
   /* Asistente */
-  .aju-progreso { margin: 0 0 4px; font-weight: 600; }
+  .aju-progreso { margin: 0 0 6px; }
+  .aju-progreso h2 { margin: 0; font-size: 1.25rem; }
+  .aju-progreso span { color: var(--color-texto-suave); font-size: 0.9rem; font-weight: 600; }
   .aju-barra { display: block; width: 100%; height: 8px; margin-bottom: var(--espacio); accent-color: var(--color-principal); }
   .aju-saltar {
     display: block; width: 100%; min-height: 44px; border: none; background: none;
     font: inherit; font-weight: 600; color: var(--color-principal-oscuro); cursor: pointer;
   }
-  .aju-nota { margin: 0; font-size: 0.85rem; text-align: center; }
 
   /* Errores y confirmaciones */
   .aju-con-errores { border-color: var(--aju-rojo-borde); background: var(--aju-rojo-fondo); }
@@ -1152,6 +1152,6 @@ const ESTILOS = `
     .aju-solo-chico { display: none; }
     .aju-opciones .fila[aria-current] strong { color: var(--color-principal-oscuro); }
     .aju .tarjeta { padding: 18px 20px; }
-    .aju > :is(.tarjeta, .aju-botones, .aju-barra) { max-width: 760px; }
+    .aju-al-centro { max-width: 640px; margin: 0 auto; }
   }
 `;
