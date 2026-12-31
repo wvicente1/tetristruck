@@ -76,7 +76,8 @@ function buscarInsumo(insumoId) {
 
 function textoMargen(producto) {
   const queda = margenPorUnidad(producto, menu.insumos);
-  const porcentaje = producto.precioBase > 0 ? ` (${Math.round((queda / producto.precioBase) * 100)} %)` : '';
+  // &nbsp; es un espacio que no se corta: en un celular chico baja "(69 %)" completo, no solo el "%)".
+  const porcentaje = producto.precioBase > 0 ? ` (${Math.round((queda / producto.precioBase) * 100)}&nbsp;%)` : '';
   return { queda, texto: `${formatoPesos(queda)}${porcentaje}` };
 }
 
@@ -143,7 +144,7 @@ function filaProducto(producto) {
       <button type="button" class="fila menu-producto" data-accion="editar" data-id="${escaparHtml(producto.id)}">
         <span class="menu-dibujo" aria-hidden="true">${dibujoProducto(producto) ?? icono('menu')}</span>
         <span class="fila-texto"><strong>${escaparHtml(producto.nombre)}</strong>
-          <small class="${queda < 0 ? 'menu-negativo' : ''}">Ganancia por unidad: ${texto}</small></span>
+          <small class="${queda < 0 ? 'menu-negativo' : ''}">Ganancia: ${texto}</small></span>
         <span class="fila-monto">${formatoPesos(producto.precioBase)}</span>
       </button>
     </li>`;
