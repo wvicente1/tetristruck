@@ -103,6 +103,9 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
 - **El Calendario se llama "Eventos"** en la pantalla. El archivo y la dirección siguen siendo `calendario.js` y `#calendario`.
 - **Íconos** con `icono('nombre')` de `js/iconos.js`, no emojis. En `app.js`, `ancho: true` deja que una pantalla use todo el ancho del computador.
 - **Inicio:** si el dueño ya cerró algún evento, las cifras son solo de los suyos: nunca se suma plata de los eventos de ejemplo.
+- **Eventos** (paso 2): al tocar un evento se abre una sola pantalla con sus pasos, "Cuánto llevar" (`calendario-carga.js`) y "Compras" (`calendario-compras.js`), que se ponen al día entre ellas. El porqué de cada sugerencia y la lista de insumos se abren en un cuadro (`abrirCuadro` de `js/ayuda.js`).
+- **Ajustes** (paso 2): lista corta de opciones y cada una abre su vista; en computador, lista a la izquierda y vista a la derecha. "Preguntas frecuentes" junta todas las explicaciones de `js/ayuda.js`. El modo operación se prende solo con el botón "Atender" del encabezado.
+- **Piezas comunes** en `css/estilos.css`: `.fila` y `.lista`, `.etiqueta`, `.mensaje`, `.campo`, `.cantidad` (− número +), `.boton-texto`, `.acciones-fijas` (botones de un formulario largo) y `.cuadro` (ícono de color). Usarlas antes de crear estilos nuevos.
 - **Caja y Cocina:** se simplifican, pero conservan el camión y los dibujos de productos de Matias.
 
 *Ideas de Vicente que dieron origen al rediseño (21-12-2026 en adelante):* **rediseño general** (colores, fondo, animaciones y diseño en general) **cuando la mayoría de las funcionalidades estén listas**. No hacerlo antes: toca archivos de los tres y generaría conflictos en Git mientras se programa en paralelo. Ideas a considerar entonces:
