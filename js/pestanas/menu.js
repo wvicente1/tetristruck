@@ -143,7 +143,7 @@ function filaProducto(producto) {
       <button type="button" class="fila menu-producto" data-accion="editar" data-id="${escaparHtml(producto.id)}">
         <span class="menu-dibujo" aria-hidden="true">${dibujoProducto(producto) ?? icono('menu')}</span>
         <span class="fila-texto"><strong>${escaparHtml(producto.nombre)}</strong>
-          <small class="${queda < 0 ? 'menu-negativo' : ''}">Queda ${texto}</small></span>
+          <small class="${queda < 0 ? 'menu-negativo' : ''}">Ganancia por unidad: ${texto}</small></span>
         <span class="fila-monto">${formatoPesos(producto.precioBase)}</span>
       </button>
     </li>`;
@@ -261,7 +261,7 @@ function textoTotales() {
   const dato = (nombre, monto, clase = '') => `<span>${nombre}<strong class="${clase}">${formatoPesos(monto)}</strong></span>`;
   if (!Number.isFinite(borrador.precioBase)) return dato('Costo', costo);
   const queda = borrador.precioBase - costo;
-  return dato('Costo', costo) + dato('Precio', borrador.precioBase) + dato('Queda', queda, queda < 0 ? 'mal' : 'bien');
+  return dato('Costo', costo) + dato('Precio', borrador.precioBase) + dato('Ganancia', queda, queda < 0 ? 'mal' : 'bien');
 }
 
 // Actualiza solo los costos, sin volver a dibujar el formulario (así no se pierde el cursor).
