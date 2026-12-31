@@ -26,9 +26,12 @@ Un archivo por pestaña, para que las 3 personas que programan trabajen en archi
 index.html              página única de la app
 manifest.json, sw.js    instalación como PWA y modo sin internet (js/registrar-sw.js lo activa)
 iconos/                 íconos de la app (dibujo original en logo.svg)
-css/estilos.css         estilos comunes
+css/estilos.css         estilos comunes: colores, letra y piezas que se repiten
+fuentes/                letra Inter y las licencias de la letra y los íconos
 js/app.js               arranque y navegación entre pestañas
 js/modo.js              botón para cambiar entre modo dueño y operación
+js/iconos.js            íconos de la app y dibujo del camión
+js/ayuda.js             explicaciones de cada pantalla (botón "?")
 js/firebase.js          conexión a Firestore (persistencia sin conexión) y Authentication
 js/datos.js             un solo lugar para pedir los datos: entrega las funciones de cada dueño
 js/eventos-datos.js     leer, guardar y escuchar los eventos en la cuenta (Simon)
@@ -48,7 +51,7 @@ datos-simulados/        eventos y ventas de ejemplo para pruebas y la feria
 | Persona 2 (Vicente) | pestañas `inicio.js`, `calendario.js`, `reportes.js`, `js/logica/newsvendor.js`, `datos-simulados/` y los **archivos compartidos** |
 | Persona 3 (Matias) | pestañas `caja.js`, `cocina.js`, `cierre.js`, `js/logica/mermas.js` |
 
-Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/modo.js`, `js/datos.js`) los cambia **Vicente (Persona 2)**. **Si una tarea necesita tocar un archivo de otra persona o uno compartido, avisarle al usuario antes** para que lo coordine con el equipo, y hacerlo en un Pull Request chico y aparte.
+Los archivos compartidos (`index.html`, `css/estilos.css`, `js/app.js`, `js/modo.js`, `js/iconos.js`, `js/ayuda.js`, `js/datos.js`) los cambia **Vicente (Persona 2)**. **Si una tarea necesita tocar un archivo de otra persona o uno compartido, avisarle al usuario antes** para que lo coordine con el equipo, y hacerlo en un Pull Request chico y aparte.
 
 *Decisión del 14-12-2026:* **cambio de reparto.** Vicente pasa de Persona 1 a Persona 2 y conserva los archivos compartidos; Simon toma Persona 1 y Matias Persona 3. Los roles y sus archivos no cambiaron, solo quién los tiene.
 
@@ -93,13 +96,21 @@ Cada funcionalidad tiene **un solo dueño**. Si una tarea no está en la lista d
 
 No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el equipo lo pida.
 
-*Plan de Vicente (21-12-2026), **para después**:* **rediseño general** (colores, fondo, animaciones y diseño en general) **cuando la mayoría de las funcionalidades estén listas**. No hacerlo antes: toca archivos de los tres y generaría conflictos en Git mientras se programa en paralelo. Ideas a considerar entonces:
+**Rediseño, en curso** (*Vicente, 31-12-2026; la feria es el **6 de enero de 2027***). Lo hace Vicente en los archivos de los tres, con un PR por paso: 1) base, navegación e Inicio; 2) Eventos y Ajustes; 3) Caja y Cocina; 4) Menú, Inventario, Contabilidad y Reportes. El 5 de enero solo se prueba, y el 6 no se une nada a `main`. **No se quita ninguna función**, solo cambia cómo se ve. Para volver atrás: la última versión antes del rediseño es el commit `7a42adb` de `main`. Reglas del diseño nuevo, para los tres:
+- **Fondo gris casi blanco, tarjetas blancas y naranjo** como color principal. **Verde = bien, rojo = mal, amarillo = ojo**; no usarlos de adorno. Usar siempre las variables de `css/estilos.css` (`--color-…`), nunca colores escritos en cada pantalla.
+- **Poco texto:** las explicaciones van en `js/ayuda.js` (se abren con el "?" del título), con respuestas de una o dos frases. No poner párrafos explicativos en las pantallas ni desplegables dentro de otros.
+- **Celular y tablet:** 5 grupos en la barra de abajo: Inicio · Eventos · **Vender** (Caja y Cocina) · **Productos** (Menú e Inventario) · **Dinero** (Contabilidad y Reportes). Arriba se cambia entre los dos apartados del grupo. Ajustes se abre con el engranaje. **Computador (1000 px o más):** menú al costado con todos los apartados. Reemplaza al botón "Más" del 14-12-2026.
+- **El Calendario se llama "Eventos"** en la pantalla. El archivo y la dirección siguen siendo `calendario.js` y `#calendario`.
+- **Íconos** con `icono('nombre')` de `js/iconos.js`, no emojis. En `app.js`, `ancho: true` deja que una pantalla use todo el ancho del computador.
+- **Inicio:** si el dueño ya cerró algún evento, las cifras son solo de los suyos: nunca se suma plata de los eventos de ejemplo.
+- **Caja y Cocina:** se simplifican, pero conservan el camión y los dibujos de productos de Matias.
+
+*Ideas de Vicente que dieron origen al rediseño (21-12-2026 en adelante):* **rediseño general** (colores, fondo, animaciones y diseño en general) **cuando la mayoría de las funcionalidades estén listas**. No hacerlo antes: toca archivos de los tres y generaría conflictos en Git mientras se programa en paralelo. Ideas a considerar entonces:
 - **Diseño distinto en PC y en celular** con el mismo HTML, solo con CSS según el ancho de pantalla. Hoy el contenido mide como máximo 640 px y queda centrado en el PC (`--ancho-maximo` en `css/estilos.css`). Ejemplos: lista de eventos y sugerencia de carga lado a lado en el Calendario, o una barra de pestañas al costado **solo en PC** (en celular sigue abajo, según la decisión del 14-12-2026). Acordarlo entre los tres y probar también en un ancho de PC.
 - **Colores en variables:** antes de cambiar colores, pasar a variables de `estilos.css` los que hoy están escritos directo en cada pestaña (ej.: el verde de "✓" y el rojo de los errores).
 - **Menos texto y más intuitiva** (*Vicente, 28-12-2026, después de probar la app publicada en su celular; es lo más importante del rediseño*): las funcionalidades andan bien, pero la app **agobia por la cantidad de información**. Hay que organizarla mejor y dejar el **mínimo de texto explicativo**: que se entienda usándola, y explicar solo lo que de verdad hace falta.
   - **Ajustes es la pantalla más abrumadora:** cada bloque tiene un párrafo de 3 líneas o más, y hay cosas que se entienden por sí solas, como "Tipos de evento". Partir por ahí.
   - **Reportes también tiene muchas líneas de texto**, por ejemplo en el Historial: cada evento ocupa varias líneas antes de abrir su detalle.
-- **Inspiración:** Vicente va a traer ejemplos de tipografías, colores y organización. **Pedírselos antes de proponer un diseño.**
 - **Encabezado en iPhone:** con la app instalada, la barra de la hora se ve clara y difumina la parte de arriba del encabezado naranjo. Revisarlo en un iPhone real.
 - **Pantalla fija** (*Vicente, 28-12-2026*): en el iPhone, al arrastrar el dedo hacia un lado la app entera se mueve y se ve el fondo. Debe quedar quieta, o casi. No pasa siempre: al rato dejó de ocurrirle, lo que calza con la primera causa (el tamaño vuelve a lo normal al reabrir la app). Dos causas probables:
   - **Campos con letra de menos de 16 px:** el iPhone agranda la pantalla al tocarlos y queda agrandada, y ahí se puede arrastrar. Medidos el 28-12-2026: Menú, Inventario y Contabilidad (14,4 px; Simon) y la venta en Caja (13,6 px; Matias). **Regla para todos: ningún campo para escribir con letra menor a 16 px.**
@@ -148,7 +159,7 @@ No avanzar en un nivel inferior si falta algo del nivel superior, salvo que el e
   - **El modo queda guardado en el dispositivo:** al recargar la página sigue en el mismo modo.
 
 **Pestañas:** Inicio · Calendario · Caja · Cocina · Inventario · Menú · Reportes · Contabilidad · Ajustes.
-- *Decisión del 14-12-2026:* **la barra de pestañas va abajo.** En modo dueño muestra **Inicio · Calendario · Caja · Cocina · Más**; "Más" abre un panel con **Inventario, Menú, Reportes, Contabilidad y Ajustes** (las que se usan menos). En modo operación muestra **solo Caja y Cocina**; Cierre se abre desde Caja (`#cierre`). Reemplaza a la barra lateral izquierda, que dejaba poco ancho en celular.
+- *Cambió con el rediseño del 31-12-2026 (sección 3): ya no hay botón "Más", y los apartados se juntan en 5 grupos.* Decisión anterior, del 14-12-2026: **la barra de pestañas va abajo.** En modo dueño muestra **Inicio · Calendario · Caja · Cocina · Más**; "Más" abre un panel con **Inventario, Menú, Reportes, Contabilidad y Ajustes** (las que se usan menos). En modo operación muestra **solo Caja y Cocina**; Cierre se abre desde Caja (`#cierre`). Reemplaza a la barra lateral izquierda, que dejaba poco ancho en celular.
 
 **Configuración inicial (~10–15 min):** negocio (nombre, comuna, tipos de evento, horario), menú con **recetas precargadas chilenas** editables (completo italiano, dinámico, churrasco, papas fritas, empanadas, sopaipillas, hamburguesa, bebidas) y precio base, insumos generados desde las recetas (unidad de compra y equivalencia, costo, qué pasa si sobra: se bota / sirve para el próximo evento / dura X días), stock en bodega (opcional), ventas mín. y máx. por tipo de evento, equipo (opcional).
 
