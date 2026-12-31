@@ -1,9 +1,9 @@
-// Sugerencia de carga de un evento (se abre desde el Calendario).
+// "Cuánto llevar": la sugerencia de carga de un evento. Es una tarjeta de la pantalla del evento (calendario.js).
 // Responsable: Vicente (Persona 2).
 //
-// Muestra cuánto llevar de cada producto según el modelo newsvendor (js/logica/newsvendor.js),
-// explica de dónde sale cada número, deja que el dueño elija otra cantidad y arma la lista de
-// insumos "necesitas / tienes / comprar". Al guardar, el evento recibe:
+// Muestra cuánto llevar de cada producto según el modelo newsvendor (js/logica/newsvendor.js) y deja que el
+// dueño elija otra cantidad. Al tocar "Sugerido" se explica de dónde sale el número, y en "Ver insumos" está
+// la lista "necesitas / tienes / comprar". Al guardar, el evento recibe:
 //   carga: {
 //     productos: [{ productoId, sugerido, elegido }],
 //     sugerida:  [{ insumoId, cantidad }],   // insumos para lo sugerido
@@ -22,14 +22,17 @@ import {
   sugerirCarga, eventosParecidos, insumosNecesarios, listaDeCarga, revisarElegido, MINIMO_EVENTOS_PARECIDOS,
 } from '../logica/newsvendor.js';
 import { listaDeCompras, actualizarCompras, conFormaDeCompra } from '../logica/compras.js';
-import { reservado, disponible, otrosEventos, porQueRevisarCarga } from '../logica/reservas.js';
+import { reservado, disponible, otrosEventos } from '../logica/reservas.js';
 import { historialParaAprender, contarOrigen } from '../logica/historial.js';
-import { duracionEnHoras, textoHorario, separarPorMenu, fechaComoTexto } from '../logica/eventos.js';
+import { duracionEnHoras, separarPorMenu, fechaComoTexto } from '../logica/eventos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { cargaConfirmada } from '../logica/inventario.js';
+import { abrirCuadro } from '../ayuda.js';
+import { icono } from '../iconos.js';
+import { dibujoProducto } from './caja-dibujos.js';
 import { textoNoSeGuardo } from './aviso-error.js';
 import {
-  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, partesDeFecha, limpiarEntero, TEXTO_REVISAR,
+  formatoPesos, formatoCantidad, formatoPorcentaje, escaparHtml, limpiarEntero, TEXTO_REVISAR,
 } from './calendario-ayudantes.js';
 
 let zona = null;        // donde se dibuja esta pantalla
@@ -43,9 +46,9 @@ let reservas = {};      // { insumoId: cantidad } que hay en bodega, pero es par
 let guardando = false;  // mientras se guarda, un segundo toque no hace nada
 let historial = [];     // eventos cerrados y simulados, para comparar
 let borrados = [];      // productos del evento que ya no están en el Menú
-let mensaje = '';
-let volver = () => {};
-let irACompras = () => {};
+let porRevisar = '';    // por qué hay que revisar la carga guardada (ver porQueRevisarCarga)
+let mensaje = null;     // { texto, tono }: tono "" (bien), "mal" u "ojo"
+let alGuardar = () => {};
 
 function buscar(lista, id) {
   return lista.find((elemento) => elemento.id === id);
@@ -71,9 +74,16 @@ function unidadesElegidas() {
 // Lo que impide guardar: cantidades mal escritas o no llevar nada.
 function problemasAlGuardar() {
   const conProblema = sugerencia.productos.filter(({ productoId }) => revision(productoId).problema);
-  if (conProblema.length > 0) return '⚠️ Revisa las cantidades marcadas en rojo antes de guardar.';
-  if (unidadesElegidas().every(({ unidades }) => unidades === 0)) return '⚠️ Elige llevar al menos un producto.';
+  if (conProblema.length > 0) return 'Revisa las cantidades marcadas en rojo antes de guardar.';
+  if (unidadesElegidas().every(({ unidades }) => unidades === 0)) return 'Elige llevar al menos un producto.';
   return '';
+}
+
+// ¿Hay algo que guardar? No, si la carga guardada es igual a lo que se ve.
+function faltaGuardar() {
+  if (!evento.carga || porRevisar) return true;
+  const guardados = elegidosAlPartir();
+  return Object.keys(guardados).some((id) => guardados[id] !== elegidos[id]);
 }
 
 function listaElegida() {
@@ -91,22 +101,24 @@ function repartirBodega(enBodega, eventos) {
   bodega = disponible(enBodega, reservas);
 }
 
+// Devuelve si se guardó.
 async function guardarCarga() {
-  mensaje = problemasAlGuardar();
-  if (mensaje) return;
+  const problemas = problemasAlGuardar();
+  mensaje = problemas ? { texto: problemas, tono: 'mal' } : null;
+  if (problemas) return false;
   // Se lee de nuevo justo antes de guardar: el evento o la bodega pueden haber cambiado en otra
   // ventana, y guardar la copia de esta pantalla borraría esos cambios (ej.: el stock inicial).
   const actual = await leerEvento(evento.id);
   if (!actual) {
-    mensaje = '⚠️ Este evento ya no existe: se eliminó en otra ventana.';
-    return;
+    mensaje = { texto: 'Este evento ya no existe: se eliminó en otra ventana.', tono: 'mal' };
+    return false;
   }
   evento = actual;
   repartirBodega(await leerBodega(), await leerEventos());
   if (cargaConfirmada(evento)) {
     elegidos = elegidosAlPartir();
-    mensaje = '⚠️ No se guardó: la carga de este evento ya se confirmó en Inventario.';
-    return;
+    mensaje = { texto: 'No se guardó: la carga de este evento ya se confirmó en Inventario.', tono: 'mal' };
+    return false;
   }
   const productosCarga = sugerencia.productos.map(({ productoId, unidades }, i) => ({
     productoId, sugerido: unidades, elegido: unidadesElegidas()[i].unidades,
@@ -119,7 +131,8 @@ async function guardarCarga() {
   // Lo que ya se compró se conserva; lo pendiente se vuelve a calcular con lo elegido ahora.
   const compras = actualizarCompras(evento.compras, listaDeCompras(carga.elegida, insumos, bodega));
   evento = await guardarEvento({ ...evento, carga, compras });
-  mensaje = '✓ Carga guardada. La lista de compras quedó lista.';
+  porRevisar = '';
+  return true;
 }
 
 // ---------- Explicación de cada número ----------
@@ -199,48 +212,48 @@ function explicacionLarga(s) {
 
 // ---------- Pantalla ----------
 
-// Aviso bajo un producto: en rojo si impide guardar, en naranjo si solo pide revisar.
+// Aviso bajo un producto: en rojo si impide guardar, en amarillo si solo pide revisar.
 function textoRevision(productoId) {
   const { problema, aviso } = revision(productoId);
-  if (problema) return `<p class="carga-problema">${problema}</p>`;
+  if (problema) return `<p class="mal">${problema}</p>`;
   if (aviso) return `<p class="carga-aviso">${aviso}</p>`;
   return '';
 }
 
 function dibujarProducto(s) {
-  const confirmada = cargaConfirmada(evento);
   const producto = buscar(productos, s.productoId);
-  const conProblema = Boolean(revision(s.productoId).problema);
+  const id = escaparHtml(s.productoId);
+  const nombre = escaparHtml(producto.nombre);
+  const cantidad = cargaConfirmada(evento) ? `<strong class="carga-fija">${escaparHtml(elegidos[s.productoId])}</strong>` : `
+        <div class="cantidad">
+          <button type="button" data-carga="menos" data-id="${id}" aria-label="Llevar uno menos de ${nombre}">${icono('menos')}</button>
+          <input type="text" inputmode="numeric" maxlength="6" data-elegido="${id}" value="${escaparHtml(elegidos[s.productoId])}"
+            aria-label="Unidades de ${nombre} que vas a llevar" aria-invalid="${Boolean(revision(s.productoId).problema)}">
+          <button type="button" data-carga="mas" data-id="${id}" aria-label="Llevar uno más de ${nombre}">${icono('mas')}</button>
+        </div>`;
   return `
-    <li class="carga-producto">
-      <div class="carga-producto-fila">
-        <div class="carga-producto-nombre">
-          <strong>${escaparHtml(producto.nombre)}</strong>
-          <small class="texto-suave">${explicacionCorta(s)}</small>
-        </div>
-        <div class="carga-numero">
-          <small>Sugerido</small>
-          <strong>${s.unidades}</strong>
-        </div>
-        <label class="carga-numero carga-elegido">
-          <small>Llevar</small>
-          <input type="text" inputmode="numeric" maxlength="6"
-            data-elegido="${escaparHtml(s.productoId)}" value="${escaparHtml(elegidos[s.productoId])}"
-            aria-label="Unidades de ${escaparHtml(producto.nombre)} que vas a llevar" aria-invalid="${conProblema}" ${confirmada ? 'disabled' : ''}>
-        </label>
+    <li>
+      <div class="fila">
+        <span class="carga-dibujo" aria-hidden="true">${dibujoProducto(producto) ?? icono('menu')}</span>
+        <div class="fila-texto"><strong>${nombre}</strong>
+          <button type="button" class="boton-texto carga-porque" data-carga="porque" data-id="${id}">${s.metodo === 'sin datos' ? 'Sin sugerencia' : `Sugerido: ${s.unidades}`}${icono('ayuda')}</button></div>
+        ${cantidad}
       </div>
-      <div data-revision="${escaparHtml(s.productoId)}">${textoRevision(s.productoId)}</div>
-      <details class="carga-porque">
-        <summary>¿Por qué ${s.unidades}?</summary>
-        ${explicacionLarga(s)}
-      </details>
+      <div class="carga-revision" data-revision="${id}">${textoRevision(s.productoId)}</div>
     </li>`;
 }
 
+// Cuadro que explica de dónde sale el número sugerido de un producto.
+function explicar(productoId) {
+  const s = sugerencia.productos.find((otro) => otro.productoId === productoId);
+  abrirCuadro(s.metodo === 'sin datos' ? 'Sin sugerencia' : `¿Por qué ${s.unidades}?`, `
+    <p class="texto-suave">${escaparHtml(buscar(productos, productoId).nombre)} · ${explicacionCorta(s)}</p>
+    <div class="carga-explicacion">${explicacionLarga(s)}</div>`);
+}
+
 function textoComprar(fila) {
-  const insumo = buscar(insumos, fila.insumoId);
-  if (fila.comprar === 0) return '<span class="carga-alcanza">✓ Alcanza con la bodega</span>';
-  return `<span class="carga-comprar">Comprar ${fila.unidadesDeCompra} × ${escaparHtml(insumo.compra.nombre)}</span>`;
+  if (fila.comprar === 0) return '<span class="bien">Alcanza</span>';
+  return `Comprar ${fila.unidadesDeCompra} × ${escaparHtml(buscar(insumos, fila.insumoId).compra.nombre)}`;
 }
 
 // "tienes 0 g (5.000 g son para otros eventos)"
@@ -250,100 +263,72 @@ function textoTienes(fila, insumo) {
   return `tienes ${formatoCantidad(fila.tienes, insumo.unidad)}${nota}`;
 }
 
-function dibujarInsumos() {
-  const lista = listaElegida();
-  if (lista.length === 0) return '<p class="texto-suave">No hay nada que llevar todavía.</p>';
-  const costoCompra = lista.reduce((suma, fila) => suma + fila.comprar * buscar(insumos, fila.insumoId).costo, 0);
-  const filas = lista.map((fila) => {
+// Cuadro con los insumos de lo que se va a llevar: cuánto se necesita, cuánto hay y cuánto comprar.
+function verInsumos() {
+  const filas = listaElegida().map((fila) => {
     const insumo = buscar(insumos, fila.insumoId);
     return `
-      <li class="carga-insumo">
-        <strong>${escaparHtml(insumo.nombre)}</strong>
-        <span class="texto-suave">Necesitas ${escaparHtml(formatoCantidad(fila.necesitas, insumo.unidad))} · ${escaparHtml(textoTienes(fila, insumo))}</span>
-        ${textoComprar(fila)}
+      <li class="fila">
+        <span class="fila-texto"><strong>${escaparHtml(insumo.nombre)}</strong>
+          <small>Necesitas ${escaparHtml(formatoCantidad(fila.necesitas, insumo.unidad))} · ${escaparHtml(textoTienes(fila, insumo))}</small></span>
+        <span class="carga-comprar">${textoComprar(fila)}</span>
       </li>`;
-  }).join('');
-  return `
-    <p class="carga-total">Compra estimada: <strong>${formatoPesos(costoCompra)}</strong></p>
-    <ul class="carga-lista">${filas}</ul>`;
+  });
+  abrirCuadro('Insumos', filas.length > 0 ? `<ul class="lista carga-insumos">${filas.join('')}</ul>` : '<p class="texto-suave">No hay nada que llevar todavía.</p>');
 }
 
-// Con la carga confirmada se muestra lo que subió de verdad al camión, no lo que falta comprar.
-function dibujarLoQueSubio() {
-  const filas = Object.entries(evento.stockInicial ?? {}).filter(([, cantidad]) => cantidad > 0);
-  return `
-    <section class="tarjeta">
-      <h2>Lo que subió al camión</h2>
-      <ul class="carga-lista">${filas.map(([insumoId, cantidad]) => {
-        const insumo = buscar(insumos, insumoId);
-        return `
-          <li class="carga-insumo carga-subio">
-            <strong>${escaparHtml(insumo?.nombre ?? insumoId)}</strong>
-            <span>${formatoCantidad(cantidad, escaparHtml(insumo?.unidad ?? ''))}</span>
-          </li>`;
-      }).join('')}</ul>
-    </section>`;
+// Con la carga confirmada: lo que subió de verdad al camión.
+function verLoQueSubio() {
+  const filas = Object.entries(evento.stockInicial ?? {}).filter(([, cantidad]) => cantidad > 0).map(([insumoId, cantidad]) => {
+    const insumo = buscar(insumos, insumoId);
+    return `<li class="fila"><span class="fila-texto"><strong>${escaparHtml(insumo?.nombre ?? insumoId)}</strong></span>
+      <span class="fila-monto">${escaparHtml(formatoCantidad(cantidad, insumo?.unidad ?? ''))}</span></li>`;
+  });
+  abrirCuadro('Lo que subió al camión', `<ul class="lista carga-insumos">${filas.join('')}</ul>`);
 }
 
 function dibujarAvisoBorrados() {
   if (borrados.length === 0) return '';
   const uno = borrados.length === 1;
-  return `
-    <div class="cal-mensaje cal-mensaje-error" role="status">
-      <p>⚠️ ${uno ? 'Un producto' : `${borrados.length} productos`} de este evento ya no ${uno ? 'está' : 'están'} en el Menú
-        y no ${uno ? 'entra' : 'entran'} en la sugerencia: ${escaparHtml(borrados.map(({ productoId }) => productoId).join(', '))}.
-        Puedes ${uno ? 'quitarlo' : 'quitarlos'} con "Editar" en el evento.</p>
-    </div>`;
-}
-
-function dibujarAvisoConfirmada() {
-  return `
-    <section class="tarjeta carga-confirmada">
-      <h2>🚚 Carga confirmada</h2>
-      <p>Los insumos ya salieron de la bodega, por eso aquí no se puede cambiar. Para corregirla,
-        primero deshazla en Inventario → Cargar camión.</p>
-      <a class="boton boton-secundario carga-ir-inventario" href="#inventario">Ir a Inventario</a>
-    </section>`;
+  return `<p class="mensaje ojo" role="status">${uno ? 'Un producto ya no está' : `${borrados.length} productos ya no están`} en el Menú y no
+    ${uno ? 'entra' : 'entran'} en la carga: ${escaparHtml(borrados.map(({ productoId }) => productoId).join(', '))}. Quítalo${uno ? '' : 's'} al editar el evento.</p>`;
 }
 
 function dibujarMensaje() {
-  if (!mensaje) return '';
-  const botonCompras = evento.carga && mensaje.startsWith('✓')
-    ? '<button class="boton carga-ir-compras" data-carga="compras">🛒 Ver lista de compras</button>'
-    : '';
-  const error = mensaje.startsWith('⚠️') ? 'cal-mensaje-error' : '';
-  return `<div class="cal-mensaje ${error}" role="status"><p>${mensaje}</p>${botonCompras}</div>`;
+  return mensaje ? `<p class="mensaje ${mensaje.tono ?? ''}" role="status">${escaparHtml(mensaje.texto)}</p>` : '';
+}
+
+// Abajo de los productos: cuánto cuesta lo que falta comprar y los botones. Cambia al escribir una cantidad.
+function dibujarPie() {
+  if (cargaConfirmada(evento)) {
+    return `
+      <p class="texto-suave">Para cambiarla, deshazla en Inventario → Cargar camión.</p>
+      <div class="carga-botones"><button type="button" class="boton boton-secundario" data-carga="subio">Ver lo que subió</button>
+        <a class="boton boton-secundario" href="#inventario">Ir a Inventario</a></div>`;
+  }
+  const compra = listaElegida().reduce((suma, fila) => suma + fila.comprar * buscar(insumos, fila.insumoId).costo, 0);
+  const cambiado = sugerencia.productos.some(({ productoId, unidades }) => elegidos[productoId] !== String(unidades));
+  return `
+    <div class="cabecera carga-costo"><span>${compra > 0 ? `Falta comprar unos <strong>${formatoPesos(compra)}</strong>` : 'Alcanza con tu bodega'}</span>
+      <button type="button" class="boton-texto" data-carga="insumos">Ver insumos</button></div>
+    ${faltaGuardar() ? '<button type="button" class="boton ancho carga-guardar" data-carga="guardar">Guardar carga</button>' : ''}
+    ${cambiado ? '<button type="button" class="boton-texto" data-carga="restaurar">Volver a lo sugerido</button>' : ''}`;
+}
+
+function etiquetaDeEstado() {
+  if (cargaConfirmada(evento)) return '<span class="etiqueta bien">Camión cargado</span>';
+  return evento.carga && !faltaGuardar() ? '<span class="etiqueta bien">Guardada</span>' : '';
 }
 
 function dibujar() {
-  const { dia, mes, semana } = partesDeFecha(evento.fecha);
-  const confirmada = cargaConfirmada(evento);
   zona.innerHTML = `
-    ${dibujarMensaje()}
-    ${dibujarAvisoBorrados()}
     <section class="tarjeta">
-      <button class="boton boton-secundario carga-volver" data-carga="volver">← Volver a eventos</button>
-      <h2>Sugerencia de carga</h2>
-      <p><strong>${escaparHtml(evento.tipo)}</strong> · ${semana} ${dia} ${mes} · ${escaparHtml(textoHorario(evento))}
-        · asistencia ${escaparHtml(evento.asistencia)}</p>
-      <p class="texto-suave">Cuánto llevar de cada producto para no quedarte corto ni botar de más.
-        ${confirmada ? '' : 'Puedes cambiar la cantidad en "Llevar".'}</p>
-    </section>
-    ${confirmada ? dibujarAvisoConfirmada() : ''}
-    <section class="tarjeta">
-      <h2>Productos</h2>
-      <ul class="carga-lista">${sugerencia.productos.map(dibujarProducto).join('')}</ul>
-      ${confirmada ? '' : '<button class="boton boton-secundario carga-restaurar" data-carga="restaurar">Volver a lo sugerido</button>'}
-    </section>
-    ${confirmada ? dibujarLoQueSubio() : `
-    <section class="tarjeta">
-      <h2>Insumos</h2>
-      <p class="texto-suave">Según lo que vas a llevar. Se resta lo que hay en bodega y se redondea a como se compra.</p>
-      <div id="carga-insumos">${dibujarInsumos()}</div>
-    </section>
-    <div class="cal-botones">
-      <button class="boton" data-carga="guardar">Guardar carga</button>
-    </div>`}`;
+      <div class="cabecera"><h2>Cuánto llevar</h2><span data-estado>${etiquetaDeEstado()}</span></div>
+      ${dibujarMensaje()}
+      ${dibujarAvisoBorrados()}
+      <ul class="lista">${sugerencia.productos.map(dibujarProducto).join('')}</ul>
+      <div class="carga-pie" data-pie>${dibujarPie()}</div>
+    </section>`;
 }
 
 // ---------- Escuchar ----------
@@ -351,37 +336,47 @@ function dibujar() {
 async function alHacerClic(clic) {
   const boton = clic.target.closest('button[data-carga]');
   if (!boton) return;
-  const accion = boton.dataset.carga;
-  if (accion === 'volver') {
-    volver();
-    return;
-  }
-  if (accion === 'compras') {
-    irACompras(evento);
-    return;
-  }
+  const { carga: accion, id } = boton.dataset;
+  if (accion === 'porque') explicar(id);
+  if (accion === 'insumos') verInsumos();
+  if (accion === 'subio') verLoQueSubio();
+  if (accion === 'mas' || accion === 'menos') sumar(id, accion === 'mas' ? 1 : -1);
   if (accion === 'restaurar') {
     elegidos = Object.fromEntries(sugerencia.productos.map(({ productoId, unidades }) => [productoId, String(unidades)]));
-    mensaje = '';
+    mensaje = null;
+    dibujar();
   }
-  if (accion === 'guardar') {
-    if (guardando) return;
-    guardando = true;
-    try {
-      await guardarCarga();
-    } catch (error) {
-      console.error('No se pudo guardar la carga:', error);
-      mensaje = `⚠️ ${escaparHtml(textoNoSeGuardo(error))}`;
-    } finally {
-      guardando = false;
-    }
+  if (accion === 'guardar') await tocarGuardar();
+}
+
+async function tocarGuardar() {
+  if (guardando) return;
+  guardando = true;
+  let listo = false;
+  try {
+    listo = await guardarCarga();
+  } catch (error) {
+    console.error('No se pudo guardar la carga:', error);
+    mensaje = { texto: textoNoSeGuardo(error), tono: 'mal' };
+  } finally {
+    guardando = false;
   }
   dibujar();
-  if (accion !== 'guardar') return;
-  // Si algo quedó mal escrito, se lleva el cursor al primer campo en rojo.
+  if (listo) {
+    await alGuardar(evento);
+    return;
+  }
+  // Si algo quedó mal escrito, se lleva el cursor al primer campo en rojo; si no, al aviso.
   const primeroConProblema = zona.querySelector('input[aria-invalid="true"]');
   if (primeroConProblema) primeroConProblema.focus();
-  else document.getElementById('contenido')?.scrollTo(0, 0);
+  else zona.querySelector('.mensaje')?.scrollIntoView({ block: 'center' });
+}
+
+function sumar(id, cuanto) {
+  const { unidades } = revision(id);
+  const campo = zona.querySelector(`[data-elegido="${CSS.escape(id)}"]`);
+  campo.value = String(Math.max(0, (Number.isFinite(unidades) ? unidades : 0) + cuanto));
+  alCambiarCantidad(campo);
 }
 
 // Al escribir en "Llevar" quedan solo números enteros: sin "-", letras ni ceros al inicio.
@@ -390,15 +385,24 @@ function dejarSoloEntero(campo) {
   if (limpio !== campo.value) campo.value = limpio;
 }
 
-// Al cambiar una cantidad, solo se recalcula la lista de insumos (para no perder el cursor).
-function alEscribir(evento) {
-  const id = evento.target.dataset.elegido;
-  if (!id) return;
-  dejarSoloEntero(evento.target);
-  elegidos[id] = evento.target.value;
-  evento.target.setAttribute('aria-invalid', String(Boolean(revision(id).problema)));
+// Al cambiar una cantidad se actualiza solo lo que depende de ella (para no perder el cursor).
+function alCambiarCantidad(campo) {
+  const id = campo.dataset.elegido;
+  elegidos[id] = campo.value;
+  campo.setAttribute('aria-invalid', String(Boolean(revision(id).problema)));
   zona.querySelector(`[data-revision="${CSS.escape(id)}"]`).innerHTML = textoRevision(id);
-  zona.querySelector('#carga-insumos').innerHTML = dibujarInsumos();
+  dibujarLoQueCambia();
+}
+
+function dibujarLoQueCambia() {
+  zona.querySelector('[data-pie]').innerHTML = dibujarPie();
+  zona.querySelector('[data-estado]').innerHTML = etiquetaDeEstado();
+}
+
+function alEscribir({ target: campo }) {
+  if (!campo.dataset.elegido) return;
+  dejarSoloEntero(campo);
+  alCambiarCantidad(campo);
 }
 
 // Si ya se había guardado una carga, se parte de lo elegido esa vez; si no, de lo sugerido.
@@ -408,14 +412,21 @@ function elegidosAlPartir() {
     [productoId, String(guardados[productoId] ?? unidades)]));
 }
 
-// Muestra la sugerencia de carga de un evento dentro de "contenedor".
-// "alVolver" se llama cuando el dueño toca "Volver a eventos" y "alIrACompras(evento)" cuando toca
-// "Ver lista de compras" después de guardar.
-export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIrACompras) {
+// Después de una compra la bodega cambió: se vuelve a calcular lo que falta comprar, sin perder lo escrito.
+export async function ponerAlDiaLaBodega() {
+  const [enBodega, eventos, actual] = await Promise.all([leerBodega(), leerEventos(), leerEvento(evento.id)]);
+  evento = actual ?? evento;
+  repartirBodega(enBodega, eventos);
+  dibujarLoQueCambia();
+}
+
+// Dibuja la tarjeta dentro de "contenedor". "revisar": por qué hay que revisar la carga guardada, o "".
+// "alGuardar(evento)" se llama cuando la carga ya se guardó.
+export async function mostrarCarga(contenedor, eventoPlanificado, { revisar = '', alGuardar: avisar = () => {} } = {}) {
   evento = eventoPlanificado;
-  volver = alVolver;
-  irACompras = alIrACompras;
-  mensaje = '';
+  alGuardar = avisar;
+  porRevisar = revisar;
+  mensaje = revisar ? { texto: `${TEXTO_REVISAR[revisar]}. Revisa las cantidades y guarda la carga otra vez.`, tono: 'ojo' } : null;
   const [menu, negocio, enBodega, eventos] = await Promise.all([
     leerMenu(), leerNegocio(), leerBodega(), leerEventos(),
   ]);
@@ -423,10 +434,6 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   productos = menu.productos;
   insumos = conFormaDeCompra(menu.insumos);
   repartirBodega(enBodega, eventos);
-  const revisar = porQueRevisarCarga(evento, {
-    eventos, bodega: enBodega, hoy: fechaComoTexto(), idsDelMenu: new Set(productos.map((producto) => producto.id)),
-  });
-  if (revisar) mensaje = `⚠️ ${TEXTO_REVISAR[revisar]}. Revisa las cantidades y guarda la carga otra vez.`;
   // Un producto borrado del Menú ya no tiene receta ni costo: queda fuera de la sugerencia.
   const separados = separarPorMenu(evento.productos, productos);
   borrados = separados.borrados;
@@ -435,6 +442,7 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   });
   elegidos = elegidosAlPartir();
 
+  contenedor.innerHTML = '';
   zona = document.createElement('div');
   zona.className = 'carga';
   zona.addEventListener('click', alHacerClic);
@@ -443,42 +451,24 @@ export async function mostrarCarga(contenedor, eventoPlanificado, alVolver, alIr
   dibujar();
 }
 
-// Estilos de esta pantalla (los usa calendario.js dentro de su <style>).
+// Estilos de esta tarjeta (los usa calendario.js dentro de su <style>).
 export const ESTILOS_CARGA = `
-  .carga-volver { min-height: 40px; margin-bottom: 12px; padding: 0 14px; }
-  .cal-mensaje p { margin: 0; }
-  .cal-mensaje.cal-mensaje-error { background: #fff5f5; color: #8a1c1c; border: 1px solid #f1aeb5; }
-  .carga-elegido input[aria-invalid="true"] { border-color: #b71c1c; background: #fff5f5; }
-  .carga-problema, .carga-aviso { margin: 4px 0 0; font-size: 0.85rem; font-weight: 600; text-align: right; }
-  .carga-problema { color: #b71c1c; }
-  .carga-aviso { color: var(--color-principal-oscuro); }
-  .carga-ir-compras { width: 100%; margin-top: 10px; }
-  .tarjeta .carga-lista { list-style: none; margin: 0; padding: 0; }
-  .carga-producto { padding: 10px 0; border-top: 1px solid var(--color-borde); }
-  .carga-producto-fila {
-    display: grid; grid-template-columns: minmax(0, 1fr) 58px 76px; gap: 8px; align-items: center;
-  }
-  .carga-producto-nombre { display: grid; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
-  .carga-producto-nombre small { font-size: 0.8rem; }
-  .carga-numero { display: grid; justify-items: center; line-height: 1.2; }
-  .carga-numero small { font-size: 0.75rem; color: var(--color-texto-suave); }
-  .carga-numero strong { font-size: 1.3rem; }
-  .carga-elegido input {
-    width: 100%; min-width: 0; min-height: 44px; padding: 0 6px; text-align: center;
-    border: 2px solid var(--color-principal); border-radius: var(--radio); font: inherit; font-size: 1.1rem; font-weight: 700;
-  }
-  .carga-porque { margin-top: 6px; font-size: 0.9rem; }
-  .carga-porque summary { color: var(--color-principal-oscuro); font-weight: 600; cursor: pointer; min-height: 32px; }
-  .carga-porque ul { margin: 6px 0 0; padding-left: 1.2rem; }
-  .carga-porque li { margin-bottom: 4px; }
-  .carga-restaurar { width: 100%; margin-top: 12px; }
-  .carga-elegido input:disabled { border-color: var(--color-borde); background: var(--color-fondo); color: var(--color-texto); opacity: 1; }
-  .carga-confirmada { background: #e6f4ea; }
-  .carga-ir-inventario { display: grid; place-items: center; width: 100%; }
-  .carga-subio { grid-template-columns: minmax(0, 1fr) auto; }
-  .carga-total { margin: 8px 0; font-size: 1.05rem; }
-  .carga-insumo { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--color-borde); overflow-wrap: anywhere; }
-  .carga-insumo .texto-suave { font-size: 0.9rem; }
-  .carga-comprar { color: var(--color-principal-oscuro); font-weight: 700; }
-  .carga-alcanza { color: #1e5631; font-weight: 600; }
+  .carga-dibujo { flex: none; display: grid; place-items: center; width: 44px; color: var(--color-texto-suave); }
+  .carga-dibujo svg:not(.icono) { width: 44px; height: 36px; }
+  .carga .fila { gap: 10px; }
+  .carga .carga-porque { min-height: 32px; color: var(--color-texto-suave); font-size: 0.85rem; font-weight: 500; }
+  .carga-porque .icono { width: 15px; height: 15px; }
+  .carga-fija { font-size: 1.15rem; }
+  .tarjeta .carga-revision p { margin: 0 0 8px; font-size: 0.85rem; font-weight: 600; text-align: right; }
+  .carga-aviso { color: var(--color-ojo); }
+  .carga-pie { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--color-borde); }
+  .carga .carga-costo { margin: 0; }
+  .carga-botones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .carga-botones .boton { flex: 1 1 140px; padding: 0 12px; }
+  .carga-guardar { margin: 6px 0 4px; }
+  .carga-explicacion ul { margin: 10px 0 0; padding-left: 1.1rem; }
+  .carga-explicacion li { margin-bottom: 8px; }
+  .carga-insumos { margin: 0; padding: 0; list-style: none; }
+  .carga-comprar { flex: none; max-width: 42%; font-size: 0.9rem; font-weight: 600; text-align: right; }
+  @media (max-width: 379px) { .carga-dibujo { display: none; } }
 `;
