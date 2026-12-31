@@ -387,4 +387,10 @@ const ESTILOS = `
     .ini-proximo .boton { order: 3; }
     .inicio .ini-grafico { height: 220px; }
   }
+  /* Monitor grande: el gráfico y el camión crecen con la pantalla */
+  @media (min-width: 1600px) {
+    .ini-grafico i { max-width: 84px; }
+    .inicio .ini-grafico { height: 250px; }
+    .ini-proximo .dibujo-camion { width: min(280px, 62%); }
+  }
 `;

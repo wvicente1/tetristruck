@@ -582,6 +582,8 @@ a {
   :root {
     --alto-barra-pestanas: 0px;       /* no hay barra abajo */
     --ancho-maximo: 760px;
+    /* Margen a los lados: el contenido usa toda la pantalla. Solo en monitores gigantes queda al centro */
+    --margen-lado: max(28px, (100% - 2000px) / 2);
   }
 
   body {
@@ -662,21 +664,21 @@ a {
 
   .barra-superior {
     margin: 0;
-    padding: 18px 28px 12px;
+    padding: 18px var(--margen-lado) 12px;
   }
 
   .barra-superior h1 {
     font-size: 1.75rem;
   }
 
-  /* Una columna a la izquierda, o todo el ancho hasta 1.320 px */
+  /* Una columna a la izquierda, o todo el ancho */
   #contenido {
     padding: 4px max(28px, 100% - var(--ancho-maximo) - 28px) 28px 28px;
   }
 
   #contenido.ancho {
     margin: 0;
-    padding-inline: 28px max(28px, 100% - 1348px);
+    padding-inline: var(--margen-lado);
   }
 }
 
