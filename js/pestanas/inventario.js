@@ -8,11 +8,11 @@
 // - carga:   checklist de lo que sube al camión para un evento (paso D del ciclo).
 // Los cálculos están en js/logica/inventario.js. Los insumos se leen y guardan con menu-datos.js
 // y la bodega con js/logica/stock.js (aquí nunca se escribe en localStorage directo).
-// Las compras van en el Calendario (Vicente).
+// Las compras van en Eventos (Vicente).
 
 import { leerMenu, guardarMenu } from './menu-datos.js';
 import { tarjetaSinDatos } from './sin-datos.js';
-import { leerBodega, agregarStock, agregarVarios } from '../logica/stock.js';
+import { leerBodega, agregarVarios } from '../logica/stock.js';
 import { leerEventos, leerEvento, guardarEvento } from '../datos.js';
 import { idDesdeNombre, DESTINOS } from '../logica/menu.js';
 import { textoHorario, fechaComoTexto } from '../logica/eventos.js';
@@ -24,6 +24,8 @@ import {
 } from '../logica/inventario.js';
 import { formatoPesos, escaparHtml, partesDeFecha } from './calendario-ayudantes.js';
 import { textoANumero, numeroATexto } from './numeros.js';
+import { reservado } from '../logica/reservas.js';
+import { icono } from '../iconos.js';
 
 const NOMBRE_DESTINO = { bota: 'Se bota', proximo: 'Sirve para el próximo evento' };
 const UNIDADES_SUGERIDAS = ['g', 'ml', 'unid.', 'lámina'];
@@ -50,6 +52,25 @@ let conteoBodega = {};      // { insumoId: texto escrito } en la vista Bodega
 let eventos = [];           // eventos con carga elegida
 let eventoId = null;        // evento elegido en "Cargar camión"
 let checklist = [];         // [{ insumoId, cantidad, subido }]
+let comprometido = {};      // { insumoId: cantidad } que van a sacar de la bodega los próximos eventos
+let pedido = null;          // { vista, id }: qué abrir al mostrarse (ver pedirVista)
+
+// Para abrir Inventario en una parte desde otra pantalla. Los enlaces con data-inventario lo usan
+// (ver app.js): "carga" con el id del evento, "bodega", o "insumo" con el id del insumo.
+export function pedirVista(vistaPedida, id = null) {
+  pedido = { vista: vistaPedida, id };
+}
+
+async function atenderPedido() {
+  const { vista: vistaPedida, id } = pedido;
+  pedido = null;
+  if (vistaPedida === 'carga') {
+    eventoId = id ?? eventoId;
+    await abrirCarga();
+  } else if (vistaPedida === 'bodega') await abrirBodega();
+  else if (buscarInsumo(id)) abrirEditor(buscarInsumo(id));
+  else dibujar();
+}
 
 export async function mostrar(elemento) {
   contenedor = elemento;
@@ -71,7 +92,8 @@ export async function mostrar(elemento) {
     raiz.innerHTML = tarjetaSinDatos(error);
     return;
   }
-  dibujar();
+  if (pedido) await atenderPedido();
+  else dibujar();
 }
 
 function irA(nuevaVista) {
@@ -129,17 +151,17 @@ function insumosFiltrados() {
 
 function cajaMensajes() {
   return `
-    ${mensaje ? `<p class="inv-mensaje" role="status">${escaparHtml(mensaje)}</p>` : ''}
-    ${aviso ? `<p class="inv-aviso" role="alert">${escaparHtml(aviso)}</p>` : ''}`;
+    ${mensaje ? `<p class="mensaje" role="status">${escaparHtml(mensaje)}</p>` : ''}
+    ${aviso ? `<p class="mensaje mal" role="alert">${escaparHtml(aviso)}</p>` : ''}`;
 }
 
 // Cuadro para confirmar dentro de la pantalla (sin alert ni confirm).
 function cajaConfirmar(texto, accionSi, textoSi) {
   return `
-    <div class="inv-confirmar" role="alertdialog" aria-label="Confirmar">
+    <div class="confirmar" role="alertdialog" aria-label="Confirmar">
       <p>${texto}</p>
-      <div class="inv-botones">
-        <button type="button" class="boton inv-peligro" data-accion="${accionSi}">${textoSi}</button>
+      <div class="botones">
+        <button type="button" class="boton peligro" data-accion="${accionSi}">${textoSi}</button>
         <button type="button" class="boton boton-secundario" data-accion="cancelar-confirmacion">No, volver</button>
       </div>
     </div>`;
@@ -147,18 +169,16 @@ function cajaConfirmar(texto, accionSi, textoSi) {
 
 function selectorVista() {
   return `
-    <nav class="inv-vistas" aria-label="Partes de Inventario">
+    <nav class="chips" aria-label="Partes de Inventario">
       ${VISTAS_PRINCIPALES.map(({ id, nombre }) => `
-        <button type="button" data-accion="ir-a" data-vista="${id}"
-          class="${id === vista ? 'inv-vista-activa' : ''}" ${id === vista ? 'aria-current="page"' : ''}>${nombre}</button>`).join('')}
+        <button type="button" data-accion="ir-a" data-vista="${id}" aria-pressed="${id === vista}">${nombre}</button>`).join('')}
     </nav>`;
 }
 
 function campoBusqueda() {
   return `
-    <label class="inv-campo inv-buscar">Buscar insumo
-      <input type="search" data-buscar value="${escaparHtml(busqueda)}" autocomplete="off" placeholder="Ej.: palta">
-    </label>`;
+    <label class="campo"><input type="search" data-buscar value="${escaparHtml(busqueda)}" autocomplete="off"
+      placeholder="Buscar un insumo" aria-label="Buscar un insumo"></label>`;
 }
 
 // ---------- Vista: lista de insumos ----------
@@ -167,14 +187,10 @@ function vistaInsumos() {
   return `
     ${cajaMensajes()}
     <section class="tarjeta">
-      <h2>Insumos</h2>
-      <p class="texto-suave">${menu.insumos.length} insumos. Son los mismos que usan las recetas del Menú.
-        Toca uno para cambiar su costo, cómo se compra o qué pasa si sobra.</p>
-      <button type="button" class="boton inv-ancho" data-accion="nuevo">+ Agregar insumo</button>
-    </section>
-    <section class="tarjeta">
+      <div class="cabecera"><h2>${menu.insumos.length} insumos</h2>
+        <button type="button" class="boton-texto" data-accion="nuevo">Agregar</button></div>
       ${campoBusqueda()}
-      <ul class="inv-lista" data-lista>${listaInsumos()}</ul>
+      <ul class="lista inv-lista" data-lista>${listaInsumos()}</ul>
     </section>`;
 }
 
@@ -185,14 +201,13 @@ function listaInsumos() {
 }
 
 function filaInsumo(insumo) {
-  const extra = insumo.factorRendimiento > 1 ? ` · +${Math.round((insumo.factorRendimiento - 1) * 100)} %` : '';
+  const extra = insumo.factorRendimiento > 1 ? ` · lleva ${Math.round((insumo.factorRendimiento - 1) * 100)} % más` : '';
   return `
     <li>
-      <button type="button" class="inv-fila-boton" data-accion="editar" data-id="${escaparHtml(insumo.id)}">
-        <span class="inv-nombre">${escaparHtml(insumo.nombre)}${insumo.clave ? ' <span class="inv-etiqueta">Clave</span>' : ''}</span>
-        <span class="inv-costo">${formatoCosto(insumo.costo)} / ${escaparHtml(insumo.unidad)}</span>
-        <span class="inv-detalle">Se compra: ${escaparHtml(insumo.compra?.nombre ?? '—')}
-          · Si sobra: ${insumo.destino === 'bota' ? 'se bota' : 'se guarda'}${extra}</span>
+      <button type="button" class="fila" data-accion="editar" data-id="${escaparHtml(insumo.id)}">
+        <span class="fila-texto"><strong>${escaparHtml(insumo.nombre)}${insumo.clave ? ' <span class="etiqueta">Clave</span>' : ''}</strong>
+          <small>${escaparHtml(insumo.compra?.nombre ?? 'Sin forma de compra')} · si sobra ${insumo.destino === 'bota' ? 'se bota' : 'se guarda'}${extra}</small></span>
+        <span class="fila-monto">${formatoCosto(insumo.costo)}<small class="texto-suave">por ${escaparHtml(insumo.unidad)}</small></span>
       </button>
     </li>`;
 }
@@ -217,81 +232,74 @@ function abrirEditor(insumo) {
 function vistaEditar() {
   const b = borrador;
   return `
-    <section class="tarjeta">
-      <h2>${b.esNuevo ? 'Nuevo insumo' : 'Editar insumo'}</h2>
-      <label class="inv-campo">Nombre
-        <input type="text" data-campo="nombre" value="${escaparHtml(b.nombre)}" maxlength="60" autocomplete="off">
-      </label>
-      <div class="inv-dos-campos">
-        <label class="inv-campo">Unidad
-          <input type="text" data-campo="unidad" value="${escaparHtml(b.unidad)}" list="inv-unidades" maxlength="15" autocomplete="off">
+    <div class="inv-partes">
+      <section class="tarjeta">
+        <h2>${b.esNuevo ? 'Nuevo insumo' : 'Editar insumo'}</h2>
+        <label class="campo">Nombre
+          <input type="text" data-campo="nombre" value="${escaparHtml(b.nombre)}" maxlength="60" autocomplete="off">
         </label>
-        <label class="inv-campo">Costo por unidad ($)
-          <input type="text" inputmode="decimal" data-campo="costo" value="${numeroATexto(b.costo)}">
-        </label>
-      </div>
-      <datalist id="inv-unidades">${UNIDADES_SUGERIDAS.map((u) => `<option value="${u}"></option>`).join('')}</datalist>
-      <p class="texto-suave inv-ayuda">Ej.: si el kilo de palta cuesta $6.000 y la unidad es "g", el costo es 6.</p>
-    </section>
+        <div class="dos-campos">
+          <label class="campo">Se mide en
+            <input type="text" data-campo="unidad" value="${escaparHtml(b.unidad)}" list="inv-unidades" maxlength="15" autocomplete="off">
+          </label>
+          <label class="campo">Costo por unidad ($)
+            <input type="text" inputmode="decimal" data-campo="costo" value="${numeroATexto(b.costo)}">
+          </label>
+        </div>
+        <datalist id="inv-unidades">${UNIDADES_SUGERIDAS.map((u) => `<option value="${u}"></option>`).join('')}</datalist>
+        <div class="dos-campos">
+          <label class="campo">Se compra por
+            <input type="text" data-campo="compraNombre" value="${escaparHtml(b.compra.nombre)}" maxlength="40"
+              autocomplete="off" placeholder="bolsa de 10">
+          </label>
+          <label class="campo"><span>Trae (en <span data-unidad-compra>${escaparHtml(b.unidad || 'unidad')}</span>)</span>
+            <input type="text" inputmode="decimal" data-campo="compraCantidad" value="${numeroATexto(b.compra.cantidad)}">
+          </label>
+        </div>
+      </section>
 
-    <section class="tarjeta">
-      <h2>Cómo se compra</h2>
-      <div class="inv-dos-campos">
-        <label class="inv-campo">Se compra por
-          <input type="text" data-campo="compraNombre" value="${escaparHtml(b.compra.nombre)}" maxlength="40"
-            autocomplete="off" placeholder="bolsa de 10">
+      <section class="tarjeta">
+        <h2>En los eventos</h2>
+        <label class="campo">Si sobra
+          <select data-campo="destino">
+            ${DESTINOS.map((d) => `<option value="${d}" ${d === b.destino ? 'selected' : ''}>${NOMBRE_DESTINO[d]}</option>`).join('')}
+          </select>
         </label>
-        <label class="inv-campo"><span>Trae (en <span data-unidad-compra>${escaparHtml(b.unidad || 'unidad')}</span>)</span>
-          <input type="text" inputmode="decimal" data-campo="compraCantidad" value="${numeroATexto(b.compra.cantidad)}">
+        ${b.destino === 'proximo' ? `
+          <label class="campo">Cuántos días dura (opcional)
+            <input type="text" inputmode="numeric" data-campo="duraDias" value="${escaparHtml(b.duraDias ?? '')}">
+          </label>` : ''}
+        <label class="campo">Factor de rendimiento
+          <input type="text" inputmode="decimal" data-campo="factorRendimiento" value="${numeroATexto(b.factorRendimiento)}">
+          <small class="texto-suave">1 = no se pierde nada. 1,10 = lleva 10 % más</small>
         </label>
-      </div>
-      <label class="inv-campo">Factor de rendimiento
-        <input type="text" inputmode="decimal" data-campo="factorRendimiento" value="${numeroATexto(b.factorRendimiento)}">
-      </label>
-      <p class="texto-suave inv-ayuda">1 = no se pierde nada. 1,10 = se lleva un 10 % extra (ej.: la palta al pelarla).</p>
-    </section>
-
-    <section class="tarjeta">
-      <h2>Al cierre del evento</h2>
-      <label class="inv-check">
-        <input type="checkbox" data-campo="clave" ${b.clave ? 'checked' : ''}>
-        <span>Insumo clave (perecible o caro): se cuenta al cerrar el evento.</span>
-      </label>
-      <label class="inv-campo">Si sobra
-        <select data-campo="destino">
-          ${DESTINOS.map((d) => `<option value="${d}" ${d === b.destino ? 'selected' : ''}>${NOMBRE_DESTINO[d]}</option>`).join('')}
-        </select>
-      </label>
-      ${b.destino === 'proximo' ? `
-        <label class="inv-campo">Cuántos días dura (opcional)
-          <input type="text" inputmode="numeric" data-campo="duraDias" value="${escaparHtml(b.duraDias ?? '')}">
-        </label>` : ''}
-    </section>
+        <label class="inv-check">
+          <input type="checkbox" data-campo="clave" ${b.clave ? 'checked' : ''}>
+          <span>Contarlo al cerrar el evento (insumo clave)</span>
+        </label>
+      </section>
+    </div>
 
     ${errores.length > 0 ? `
-      <section class="tarjeta inv-con-errores">
-        <h2>Falta corregir</h2>
-        <ul class="inv-errores">${errores.map((e) => `<li>${escaparHtml(e)}</li>`).join('')}</ul>
-      </section>` : ''}
-
-    <div class="inv-botones inv-acciones">
+      <div class="mensaje mal inv-errores" role="alert"><strong>Falta corregir</strong>
+        <ul>${errores.map((e) => `<li>${escaparHtml(e)}</li>`).join('')}</ul></div>` : ''}
+    ${b.esNuevo ? '' : zonaEliminar()}
+    <div class="acciones-fijas">
       <button type="button" class="boton" data-accion="guardar">Guardar</button>
       <button type="button" class="boton boton-secundario" data-accion="volver">Cancelar</button>
-    </div>
-    ${b.esNuevo ? '' : `<section class="tarjeta">${zonaEliminar()}</section>`}`;
+    </div>`;
 }
 
 function zonaEliminar() {
-  const usan = productosQueUsan(borrador.id, menu.productos);
   if (confirmar !== 'eliminar') {
-    return '<button type="button" class="boton inv-boton-borrar" data-accion="pedir-eliminar">Eliminar insumo</button>';
+    return `<button type="button" class="boton-texto mal" data-accion="pedir-eliminar">${icono('borrar')}Eliminar insumo</button>`;
   }
+  const usan = productosQueUsan(borrador.id, menu.productos);
   if (usan.length > 0) {
     return `
-      <div class="inv-confirmar" role="alert">
-        <p>No se puede eliminar "${escaparHtml(borrador.nombre)}": lo usa${usan.length === 1 ? '' : 'n'}
-          ${usan.map((p) => escaparHtml(p.nombre)).join(', ')}. Quítalo primero de esa${usan.length === 1 ? '' : 's'} receta${usan.length === 1 ? '' : 's'} en el Menú.</p>
-        <button type="button" class="boton boton-secundario inv-ancho" data-accion="cancelar-confirmacion">Entendido</button>
+      <div class="confirmar" role="alert">
+        <p>No se puede eliminar: está en la receta de ${usan.map((p) => escaparHtml(p.nombre)).join(', ')}. Quítalo primero en el Menú.</p>
+        <button type="button" class="boton boton-secundario ancho" data-accion="cancelar-confirmacion">Entendido</button>
       </div>`;
   }
   return cajaConfirmar(`¿Eliminar "${escaparHtml(borrador.nombre)}"? No se puede deshacer.`, 'confirmar-eliminar', 'Sí, eliminar');
@@ -316,7 +324,7 @@ async function guardarInsumo() {
   errores = revisarInsumo(insumo, menu.insumos);
   if (errores.length > 0) {
     dibujar();
-    raiz.querySelector('.inv-con-errores')?.scrollIntoView({ block: 'center' });
+    raiz.querySelector('.inv-errores')?.scrollIntoView({ block: 'center' });
     return;
   }
   if (borrador.esNuevo) {
@@ -326,7 +334,7 @@ async function guardarInsumo() {
     menu.insumos = menu.insumos.map((i) => (i.id === insumo.id ? insumo : i));
   }
   await guardarMenu(menu);
-  mensaje = `✓ Guardado: ${insumo.nombre}`;
+  mensaje = `Guardado: ${insumo.nombre}`;
   irA('insumos');
 }
 
@@ -336,13 +344,14 @@ async function eliminarInsumo() {
   if (productosQueUsan(borrador.id, menu.productos).length > 0) { dibujar(); return; }
   menu.insumos = menu.insumos.filter((i) => i.id !== borrador.id);
   await guardarMenu(menu);
-  mensaje = `✓ Eliminado: ${borrador.nombre}`;
+  mensaje = `Eliminado: ${borrador.nombre}`;
   irA('insumos');
 }
 
 // ---------- Vista: bodega ----------
 
-function abrirBodega() {
+async function abrirBodega() {
+  comprometido = reservado(await leerEventos(), fechaComoTexto());
   conteoBodega = {};
   irA('bodega');
 }
@@ -363,16 +372,11 @@ function vistaBodega() {
   return `
     ${cajaMensajes()}
     <section class="tarjeta">
-      <h2>Bodega</h2>
-      <p class="texto-suave">Cuánto hay guardado de cada insumo. Sube al marcar comprado en el Calendario
-        y baja al cargar el camión. Si contaste otra cantidad, escríbela y guarda.</p>
+      <h2>Lo que hay guardado</h2>
       ${campoBusqueda()}
-      <ul class="inv-lista" data-lista>${listaBodega()}</ul>
+      <ul class="lista inv-lista" data-lista>${listaBodega()}</ul>
     </section>
-    <div class="inv-acciones">
-      <p class="texto-suave inv-resumen" data-resumen-bodega>${textoResumenBodega()}</p>
-      <button type="button" class="boton inv-ancho" data-accion="guardar-bodega">Guardar cambios de bodega</button>
-    </div>`;
+    <div class="acciones-fijas inv-guardar" data-resumen-bodega>${guardarOResumen()}</div>`;
 }
 
 function listaBodega() {
@@ -381,12 +385,16 @@ function listaBodega() {
   return lista.map(filaBodega).join('');
 }
 
+// Si los próximos eventos necesitan más de lo que hay, se avisa cuánto falta.
 function filaBodega(insumo) {
-  const texto = conteoBodega[insumo.id] ?? numeroATexto(bodega[insumo.id] ?? 0);
+  const hay = bodega[insumo.id] ?? 0;
+  const texto = conteoBodega[insumo.id] ?? numeroATexto(hay);
+  const falta = (comprometido[insumo.id] ?? 0) - hay;
   return `
-    <li class="inv-fila-cantidad">
-      <span class="inv-nombre">${escaparHtml(insumo.nombre)}
-        <span class="inv-detalle">Se compra: ${escaparHtml(insumo.compra?.nombre ?? '—')}</span></span>
+    <li class="fila">
+      <span class="fila-texto"><strong>${escaparHtml(insumo.nombre)}</strong>
+        ${falta > 0 ? `<small class="mal">Faltan ${cantidadConUnidad(falta, insumo.id)} para tus eventos</small>`
+    : `<small>${escaparHtml(insumo.compra?.nombre ?? '')}</small>`}</span>
       <label class="inv-cantidad">
         <input type="text" inputmode="decimal" data-bodega="${escaparHtml(insumo.id)}" value="${escaparHtml(texto)}"
           aria-label="Cantidad en bodega de ${escaparHtml(insumo.nombre)}">
@@ -395,25 +403,25 @@ function filaBodega(insumo) {
     </li>`;
 }
 
-function textoResumenBodega() {
+// El botón aparece solo cuando hay algo que guardar.
+function guardarOResumen() {
   const { cambios, malEscritos } = cambiosDeBodega();
   if (malEscritos.length > 0) {
-    return `<span class="inv-rojo">Revisa: ${malEscritos.map((id) => escaparHtml(nombreDe(id))).join(', ')}
-      (debe ser un número, 0 o más).</span>`;
+    return `<p class="mal">Revisa ${malEscritos.map((id) => escaparHtml(nombreDe(id))).join(', ')}: debe ser un número, 0 o más.</p>`;
   }
-  if (cambios.length === 0) return 'Sin cambios por guardar.';
-  return `${cambios.length} insumo${cambios.length === 1 ? '' : 's'} con cambios por guardar.`;
+  if (cambios.length === 0) return '';
+  return `<button type="button" class="boton" data-accion="guardar-bodega">Guardar ${cambios.length} ${cambios.length === 1 ? 'cambio' : 'cambios'}</button>`;
 }
 
 async function guardarBodega() {
   const { cambios, malEscritos } = cambiosDeBodega();
   if (malEscritos.length > 0 || cambios.length === 0) return;
   bodega = await leerBodega();
-  for (const { insumoId, nueva } of cambios) {
-    bodega = await agregarStock(insumoId, diferenciaDeBodega(bodega[insumoId], nueva));
-  }
+  bodega = await agregarVarios(cambios.map(({ insumoId, nueva }) => ({
+    insumoId, cantidad: diferenciaDeBodega(bodega[insumoId], nueva),
+  })));
   conteoBodega = {};
-  mensaje = `✓ Bodega actualizada (${cambios.length} insumo${cambios.length === 1 ? '' : 's'})`;
+  mensaje = `Bodega actualizada (${cambios.length} insumo${cambios.length === 1 ? '' : 's'})`;
   dibujar();
 }
 
@@ -439,7 +447,7 @@ function elegirEvento(id) {
 function textoEvento(evento) {
   const { dia, mes, semana } = partesDeFecha(evento.fecha);
   const lugar = evento.lugar ? ` · ${evento.lugar}` : '';
-  return `${semana} ${dia} ${mes} · ${evento.tipo}${lugar}${cargaConfirmada(evento) ? ' ✓' : ''}`;
+  return `${semana} ${dia} ${mes} · ${evento.tipo}${lugar}${cargaConfirmada(evento) ? ' (cargado)' : ''}`;
 }
 
 // "2026-12-24T22:01:02Z" → "jue 24 dic a las 19:01" (en la hora del celular)
@@ -455,42 +463,37 @@ function vistaCarga() {
     return `
       ${cajaMensajes()}
       <section class="tarjeta">
-        <h2>Cargar el camión</h2>
-        <p class="texto-suave">Todavía no hay eventos con carga guardada. Primero crea el evento y
-          guarda su sugerencia de carga en el Calendario.</p>
-        <a class="boton inv-ancho" href="#calendario">Ir al Calendario</a>
+        <h2>Todavía no hay nada que cargar</h2>
+        <p class="texto-suave">Primero elige cuánto llevar a un evento.</p>
+        <a class="boton ancho" href="#calendario">Ir a Eventos</a>
       </section>`;
   }
   const evento = eventoElegido();
   return `
     ${cajaMensajes()}
-    <section class="tarjeta">
-      <h2>Cargar el camión</h2>
-      <label class="inv-campo">Evento
-        <select data-evento>
-          ${eventos.map((e) => `<option value="${escaparHtml(e.id)}" ${e.id === eventoId ? 'selected' : ''}>${escaparHtml(textoEvento(e))}</option>`).join('')}
-        </select>
-      </label>
-      <p class="texto-suave">${escaparHtml(textoHorario(evento))}</p>
-    </section>
-    ${cargaConfirmada(evento) ? vistaCargaConfirmada(evento) : vistaChecklist()}`;
+    <div class="inv-partes inv-carga">
+      <section class="tarjeta">
+        <label class="campo">Evento
+          <select data-evento>
+            ${eventos.map((e) => `<option value="${escaparHtml(e.id)}" ${e.id === eventoId ? 'selected' : ''}>${escaparHtml(textoEvento(e))}</option>`).join('')}
+          </select>
+        </label>
+        <p class="texto-suave">${escaparHtml(textoHorario(evento))}</p>
+        ${cargaConfirmada(evento) ? `
+          <p class="mensaje">Cargado el ${escaparHtml(textoFechaHora(evento.cargaConfirmadaEn))}. Ya se descontó de la bodega.</p>
+          ${zonaDeshacer(evento)}` : ''}
+      </section>
+      ${cargaConfirmada(evento) ? vistaCargaConfirmada(evento) : vistaChecklist()}
+    </div>`;
 }
 
 function vistaCargaConfirmada(evento) {
-  const lineas = Object.entries(evento.stockInicial ?? {});
   return `
-    <section class="tarjeta inv-confirmada">
-      <h2>✓ Carga confirmada</h2>
-      <p class="texto-suave">El ${escaparHtml(textoFechaHora(evento.cargaConfirmadaEn))}. Esto es el stock inicial
-        del evento y ya se descontó de la bodega.</p>
-      <ul class="inv-lista-simple">
-        ${lineas.map(([insumoId, cantidad]) => `
-          <li class="${cantidad === 0 ? 'texto-suave' : ''}"><span>${escaparHtml(nombreDe(insumoId))}</span>
-            <strong>${cantidadConUnidad(cantidad, insumoId)}</strong></li>`).join('')}
-      </ul>
-    </section>
     <section class="tarjeta">
-      ${zonaDeshacer(evento)}
+      <h2>Lo que subió al camión</h2>
+      <ul class="lista">${Object.entries(evento.stockInicial ?? {}).map(([insumoId, cantidad]) => `
+        <li class="fila ${cantidad === 0 ? 'texto-suave' : ''}"><span class="fila-texto">${escaparHtml(nombreDe(insumoId))}</span>
+          <span class="fila-monto">${cantidadConUnidad(cantidad, insumoId)}</span></li>`).join('')}</ul>
     </section>`;
 }
 
@@ -501,30 +504,23 @@ function motivoNoDeshacer(evento) {
 }
 
 function zonaDeshacer(evento) {
-  if (!sePuedeDeshacer(evento)) {
-    return `<p class="texto-suave">${motivoNoDeshacer(evento)}</p>`;
-  }
+  if (!sePuedeDeshacer(evento)) return `<p class="texto-suave">${motivoNoDeshacer(evento)}</p>`;
   if (confirmar === 'deshacer') {
-    return cajaConfirmar('¿Deshacer la carga? Todo lo cargado vuelve a la bodega y se borra el stock inicial del evento.',
-      'confirmar-deshacer', 'Sí, deshacer');
+    return cajaConfirmar('¿Deshacer la carga? Todo vuelve a la bodega y puedes confirmar de nuevo.', 'confirmar-deshacer', 'Sí, deshacer');
   }
-  return `
-    <p class="texto-suave">¿Te equivocaste? Deshacer devuelve lo cargado a la bodega y te deja confirmar de nuevo.</p>
-    <button type="button" class="boton inv-boton-borrar" data-accion="pedir-deshacer">Deshacer carga</button>`;
+  return `<button type="button" class="boton-texto mal" data-accion="pedir-deshacer">${icono('deshacer')}Deshacer la carga</button>`;
 }
 
 function vistaChecklist() {
-  const subidos = checklist.filter((item) => item.subido && item.cantidad > 0).length;
   return `
-    <section class="tarjeta">
-      <div class="cabecera"><h2>Lo que sube al camión</h2>
-        <button type="button" class="boton-texto" data-accion="marcar-todo">${textoMarcarTodo()}</button></div>
-      <p class="texto-suave">Parte de lo elegido en el Calendario. Marca cada insumo al subirlo y corrige
-        la cantidad si llevas otra. Si no llevas algo, déjalo en 0.</p>
-      <ul class="inv-checklist">${checklist.map(filaChecklist).join('')}</ul>
-      <p class="texto-suave inv-cuenta-subidos" data-subidos>${subidos} de ${checklist.length} marcados</p>
-    </section>
-    <div class="inv-acciones" data-revision>${zonaConfirmar()}</div>`;
+    <div>
+      <section class="tarjeta">
+        <div class="cabecera"><h2>Marca lo que sube</h2>
+          <button type="button" class="boton-texto" data-accion="marcar-todo">${textoMarcarTodo()}</button></div>
+        <ul class="lista inv-checklist">${checklist.map(filaChecklist).join('')}</ul>
+      </section>
+      <div class="acciones-fijas inv-guardar" data-revision>${zonaConfirmar()}</div>
+    </div>`;
 }
 
 const todoSubido = () => checklist.every((item) => item.subido);
@@ -544,7 +540,7 @@ function filaChecklist(item, indice) {
           aria-label="Cantidad que sube de ${escaparHtml(nombre)}">
         <span class="texto-suave">${escaparHtml(unidadDe(item.insumoId))}</span>
       </label>
-      <span class="inv-detalle inv-fila-aviso" data-aviso-fila="${indice}">${avisoDeFila(item, indice)}</span>
+      <span class="inv-fila-aviso" data-aviso-fila="${indice}">${avisoDeFila(item, indice)}</span>
     </li>`;
 }
 
@@ -552,28 +548,27 @@ function filaChecklist(item, indice) {
 function avisoDeFila(item, indice) {
   const enBodega = bodega[item.insumoId] ?? 0;
   if (!Number.isFinite(item.cantidad) || item.cantidad < 0) {
-    return '<span class="inv-rojo">Escribe un número, 0 o más.</span>';
+    return '<span class="mal">Escribe un número, 0 o más.</span>';
   }
   if (item.cantidad > enBodega) {
     return `
-      <span class="inv-rojo">No alcanza: hay ${cantidadConUnidad(enBodega, item.insumoId)} en bodega.</span>
-      <button type="button" class="inv-mini" data-accion="usar-bodega" data-indice="${indice}">Dejar en ${numeroATexto(enBodega)}</button>`;
+      <span class="mal">Hay solo ${cantidadConUnidad(enBodega, item.insumoId)}</span>
+      <button type="button" class="boton-texto" data-accion="usar-bodega" data-indice="${indice}">Llevar ${formatoNumero(enBodega)}</button>`;
   }
-  return `En bodega: ${cantidadConUnidad(enBodega, item.insumoId)}`;
+  return `Hay ${cantidadConUnidad(enBodega, item.insumoId)}`;
 }
 
+// Mientras falta algo, el botón dice qué. Lo que no alcanza se puede arreglar de una vez.
 function zonaConfirmar() {
-  const { problemas } = revisarChecklist(checklist, bodega, nombreDe);
+  const { problemas, faltantes } = revisarChecklist(checklist, bodega, nombreDe);
+  const sinMarcar = checklist.filter((item) => item.cantidad > 0 && !item.subido).length;
+  let texto = 'Confirmar carga';
+  if (problemas.length > 0) texto = 'Revisa las cantidades';
+  if (faltantes.length > 0) texto = faltantes.length === 1 ? 'No alcanza 1 insumo' : `No alcanzan ${faltantes.length} insumos`;
+  else if (sinMarcar > 0) texto = sinMarcar === 1 ? 'Falta marcar 1' : `Falta marcar ${sinMarcar}`;
   return `
-    ${problemas.length > 0 ? `
-      <div class="inv-pendientes">
-        <p><strong>Antes de confirmar:</strong></p>
-        <ul class="inv-errores">${problemas.map((p) => `<li>${escaparHtml(p)}</li>`).join('')}</ul>
-        ${problemas.some((p) => p.startsWith('No alcanza'))
-          ? '<p class="texto-suave">Baja la cantidad o corrige la bodega (si contaste más) en la parte "Bodega".</p>' : ''}
-      </div>` : ''}
-    <button type="button" class="boton inv-ancho" data-accion="confirmar-carga" ${problemas.length > 0 ? 'disabled' : ''}>
-      Confirmar carga</button>`;
+    <button type="button" class="boton" data-accion="confirmar-carga" ${problemas.length > 0 ? 'disabled' : ''}>${texto}</button>
+    ${faltantes.length > 0 ? '<button type="button" class="boton boton-secundario" data-accion="usar-bodega-todo">Llevar lo que hay</button>' : ''}`;
 }
 
 // Actualiza avisos y el botón sin volver a dibujar las filas (así no se pierde el cursor).
@@ -584,9 +579,19 @@ function actualizarRevision() {
     raiz.querySelector(`[data-subido="${indice}"]`).checked = item.subido;
   });
   raiz.querySelector('[data-accion="marcar-todo"]').textContent = textoMarcarTodo();
-  const subidos = checklist.filter((item) => item.subido && item.cantidad > 0).length;
-  raiz.querySelector('[data-subidos]').textContent = `${subidos} de ${checklist.length} marcados`;
   raiz.querySelector('[data-revision]').innerHTML = zonaConfirmar();
+}
+
+// Baja la cantidad a lo que hay en bodega en las filas donde no alcanza.
+function llevarLoQueHay(indices) {
+  for (const indice of indices) {
+    const item = checklist[indice];
+    const enBodega = bodega[item.insumoId] ?? 0;
+    if (!(item.cantidad > enBodega)) continue;
+    item.cantidad = enBodega;
+    raiz.querySelector(`[data-cargar="${indice}"]`).value = numeroATexto(enBodega);
+  }
+  actualizarRevision();
 }
 
 async function confirmarCarga() {
@@ -604,7 +609,7 @@ async function confirmarCarga() {
   // Primero se marca el evento como cargado (así no se puede confirmar dos veces) y después se descuenta.
   await guardarEvento(conCargaConfirmada(evento, stockInicial));
   bodega = await agregarVarios(movimientosAlConfirmar(stockInicial));
-  mensaje = '✓ Carga confirmada. Se descontó de la bodega.';
+  mensaje = 'Carga confirmada. Se descontó de la bodega.';
   await recargarEventos();
 }
 
@@ -617,7 +622,7 @@ async function deshacerCarga() {
   }
   await guardarEvento(sinCargaConfirmada(evento));
   bodega = await agregarVarios(movimientosAlDeshacer(evento.stockInicial));
-  mensaje = '✓ Carga deshecha. Lo cargado volvió a la bodega.';
+  mensaje = 'Carga deshecha. Lo cargado volvió a la bodega.';
   await recargarEventos();
 }
 
@@ -641,7 +646,7 @@ async function alHacerClic(evento) {
     busqueda = '';
     const destino = boton.dataset.vista;
     if (destino === 'carga') await abrirCarga();
-    else if (destino === 'bodega') abrirBodega();
+    else if (destino === 'bodega') await abrirBodega();
     else irA('insumos');
   }
   else if (accion === 'nuevo') abrirEditor(null);
@@ -651,17 +656,13 @@ async function alHacerClic(evento) {
   else if (accion === 'pedir-eliminar' || accion === 'pedir-deshacer') {
     confirmar = accion === 'pedir-eliminar' ? 'eliminar' : 'deshacer';
     dibujar();
-    raiz.querySelector('.inv-confirmar button')?.focus();
+    raiz.querySelector('.confirmar button')?.focus();
   }
   else if (accion === 'cancelar-confirmacion') { confirmar = null; dibujar(); }
   else if (accion === 'confirmar-eliminar') await eliminarInsumo();
   else if (accion === 'guardar-bodega') await guardarBodega();
-  else if (accion === 'usar-bodega') {
-    const indice = Number(boton.dataset.indice);
-    checklist[indice].cantidad = bodega[checklist[indice].insumoId] ?? 0;
-    raiz.querySelector(`[data-cargar="${indice}"]`).value = numeroATexto(checklist[indice].cantidad);
-    actualizarRevision();
-  }
+  else if (accion === 'usar-bodega') llevarLoQueHay([Number(boton.dataset.indice)]);
+  else if (accion === 'usar-bodega-todo') llevarLoQueHay([...checklist.keys()]);
   else if (accion === 'marcar-todo') {
     const marcar = !todoSubido();
     for (const item of checklist) item.subido = marcar;
@@ -681,7 +682,7 @@ function alEscribir(evento) {
   }
   if (campo.dataset.bodega !== undefined) {
     conteoBodega[campo.dataset.bodega] = campo.value;
-    raiz.querySelector('[data-resumen-bodega]').innerHTML = textoResumenBodega();
+    raiz.querySelector('[data-resumen-bodega]').innerHTML = guardarOResumen();
     return;
   }
   if (campo.dataset.cargar !== undefined) {
@@ -729,113 +730,41 @@ function alCambiar(evento) {
   }
 }
 
-// ---------- Estilos (solo de Inventario, para no tocar css/estilos.css, que es compartido) ----------
-// Se usa minmax(0, 1fr) y min-width: 0 para que nada se salga en celulares de 320 px.
-
+// Estilos solo de Inventario. Lo que se repite en otros apartados está en css/estilos.css.
 const ESTILOS = `
-  .inv {
-    --inv-rojo: #b42318;
-    --inv-rojo-fondo: #fff5f5;
-    --inv-rojo-borde: #f1aeb5;
-    --inv-verde: #1e5631;
-    --inv-verde-fondo: #e6f4ea;
-  }
-  .inv-mensaje, .inv-aviso {
-    margin: 0 0 var(--espacio); padding: 10px 14px; border-radius: var(--radio); font-weight: 600;
-  }
-  .inv-mensaje { background: var(--inv-verde-fondo); color: var(--inv-verde); }
-  .inv-aviso { background: var(--inv-rojo-fondo); color: var(--inv-rojo); }
-  .inv-botones { display: flex; flex-wrap: wrap; gap: 8px; }
-  .inv-botones .boton { flex: 1 1 140px; min-width: 0; }
-  .inv-acciones { margin-bottom: var(--espacio); }
-  .boton.inv-ancho { display: block; width: 100%; text-align: center; text-decoration: none; }
-  .boton:disabled { opacity: 0.5; cursor: not-allowed; }
-  .inv-rojo { color: var(--inv-rojo); font-weight: 600; }
-
-  /* Botones para elegir la parte de Inventario */
-  .inv-vistas {
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-bottom: var(--espacio);
-    padding: 4px; border-radius: var(--radio); background: var(--color-principal-suave);
-  }
-  .inv-vistas button {
-    min-height: 44px; padding: 4px; border: none; border-radius: 8px; background: none;
-    font: inherit; font-size: 0.9rem; font-weight: 600; color: inherit; cursor: pointer; overflow-wrap: anywhere;
-  }
-  .inv-vistas .inv-vista-activa { background: #fff; color: var(--color-principal-oscuro); box-shadow: 0 1px 3px rgb(0 0 0 / 15%); }
-
-  /* Listas */
-  .tarjeta .inv-lista, .tarjeta .inv-checklist { list-style: none; margin: 0; padding: 0; }
-  .inv-lista > li + li { border-top: 1px solid var(--color-borde); }
-  .inv-vacio { padding: 10px 2px; }
-  .inv-fila-boton {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px;
-    width: 100%; padding: 10px 2px; border: none; background: none;
-    font: inherit; color: inherit; text-align: left; cursor: pointer;
-  }
-  .inv-fila-boton:active { background: var(--color-principal-suave); }
-  .inv-fila-boton:focus-visible { outline: 3px solid var(--color-principal-oscuro); outline-offset: 2px; }
-  .inv-nombre { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
-  .inv-costo { font-weight: 700; white-space: nowrap; }
-  .inv-detalle { display: block; grid-column: 1 / -1; font-size: 0.85rem; font-weight: 400; color: var(--color-texto-suave); }
-  .inv-etiqueta {
-    display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 0.75rem; font-weight: 700;
-    background: var(--color-principal-suave); color: var(--color-principal-oscuro); vertical-align: middle;
-  }
-
-  /* Formulario */
-  .inv-campo { display: block; margin-bottom: 12px; font-size: 0.9rem; font-weight: 600; }
-  .inv-campo input, .inv-campo select, .inv-cantidad input {
-    display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 4px; padding: 8px 10px;
-    border: 1px solid var(--color-borde); border-radius: 8px; background: #fff;
-    font: inherit; font-weight: 400; color: inherit;
-  }
-  .inv-dos-campos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-  .inv-dos-campos .inv-campo { display: flex; flex-direction: column; justify-content: flex-end; }
-  .tarjeta .inv-ayuda { margin: -4px 0 0; font-size: 0.85rem; }
-  .inv-check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; cursor: pointer; }
+  .inv .boton:disabled { cursor: not-allowed; }
+  .inv-vacio { padding: 12px 0; }
+  .campo > small { font-weight: 400; }
+  .fila-texto .etiqueta { display: inline-block; padding: 0 8px; }
+  .fila-texto small.mal { color: var(--color-mal); font-weight: 600; }
+  .inv-errores ul { margin: 4px 0 0; padding-left: 1.25rem; font-weight: 500; }
+  .inv-guardar p { margin: 12px 0 0; font-weight: 600; }
+  .inv-guardar:empty { display: none; }
+  .inv-carga .mensaje { margin: 0 0 8px; }
+  .inv-check { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   .inv-check input, .inv-check-marca input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--color-principal); }
 
-  /* Fila con cantidad (bodega y checklist): nombre | cantidad */
-  .inv-fila-cantidad, .inv-check-fila {
-    display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 4px 8px; align-items: center; padding: 8px 0;
+  .inv-cantidad { flex: none; display: flex; align-items: center; gap: 6px; }
+  .inv-cantidad input {
+    width: 84px; min-height: 44px; padding: 0 10px; border: 1px solid var(--color-borde); border-radius: 10px;
+    background: var(--color-tarjeta); color: inherit; font: inherit; font-size: 1rem; font-weight: 600; text-align: right;
   }
-  .inv-check-fila { border-bottom: 1px solid var(--color-borde); }
-  .inv-cantidad { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .inv-cantidad input { margin: 0; text-align: right; }
-  .inv-cantidad span { flex: none; width: 38px; font-size: 0.8rem; overflow-wrap: anywhere; }
+  .inv-cantidad span { width: 46px; font-size: 0.85rem; overflow-wrap: anywhere; }
+
+  /* Lo que sube al camión: casilla, nombre y cantidad; abajo, lo que hay */
+  .inv-check-fila { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: center; padding: 8px 0; }
   .inv-check-marca { display: flex; gap: 10px; align-items: center; min-width: 0; min-height: 44px; cursor: pointer; }
-  .inv-subido .inv-nombre { color: var(--inv-verde); }
-  .inv-fila-aviso { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
-  .inv-mini {
-    min-height: 32px; padding: 2px 10px; border: 1px solid var(--inv-rojo-borde); border-radius: 8px;
-    background: #fff; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--inv-rojo); cursor: pointer;
-  }
-  .tarjeta .inv-cuenta-subidos { margin: 10px 0 0; }
-  .inv-resumen { margin: 0 0 8px; }
-  .inv-pendientes {
-    margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--inv-rojo-borde); border-radius: var(--radio);
-    background: var(--inv-rojo-fondo); overflow-wrap: anywhere;
-  }
-  .inv-pendientes p { margin: 0 0 4px; }
+  .inv-nombre { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .inv-fila-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; grid-column: 1 / -1; padding-left: 34px; color: var(--color-texto-suave); font-size: 0.85rem; }
+  .inv-fila-aviso .mal { color: var(--color-mal); font-weight: 600; }
 
-  /* Carga confirmada */
-  .inv-confirmada { border-color: var(--inv-verde); background: var(--inv-verde-fondo); }
-  .inv-confirmada h2 { color: var(--inv-verde); }
-  .tarjeta .inv-lista-simple { list-style: none; margin: 0; padding: 0; }
-  .inv-lista-simple li {
-    display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid rgb(0 0 0 / 8%);
+  /* Computador: las listas en dos columnas, y los formularios lado a lado */
+  @media (min-width: 1000px) {
+    .inv-partes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--espacio); align-items: start; }
+    .inv-carga { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); }
+    .tarjeta .inv-lista { columns: 2; column-gap: 40px; }
+    .inv-lista > li { break-inside: avoid; }
+    .inv-guardar { justify-content: flex-end; }
+    .inv-guardar .boton { flex: none; min-width: 240px; }
   }
-  .inv-lista-simple span { min-width: 0; overflow-wrap: anywhere; }
-  .inv-lista-simple strong { white-space: nowrap; }
-
-  /* Errores y confirmaciones */
-  .inv-con-errores { border-color: var(--inv-rojo-borde); background: var(--inv-rojo-fondo); }
-  .inv-con-errores h2 { color: var(--inv-rojo); }
-  .tarjeta .inv-errores, .inv-errores { margin: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
-  .inv-confirmar {
-    padding: 12px; border: 2px solid var(--inv-rojo-borde); border-radius: var(--radio); background: var(--inv-rojo-fondo);
-  }
-  .inv-confirmar p { font-weight: 600; overflow-wrap: anywhere; }
-  .boton.inv-peligro { background: var(--inv-rojo); }
-  .boton.inv-boton-borrar { width: 100%; background: var(--inv-rojo-fondo); color: var(--inv-rojo); }
 `;

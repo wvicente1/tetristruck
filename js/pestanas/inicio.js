@@ -15,6 +15,7 @@ import { porQueRevisarCarga } from '../logica/reservas.js';
 import { historialParaAprender } from '../logica/historial.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { abrirEnCalendario } from './calendario.js';
+import { dibujarBarras } from './grafico.js';
 import { crearAvisoEventos } from './aviso-eventos.js';
 import { dibujarMes, nombreDelMes, conMayuscula } from './mes.js';
 import { icono, CAMION } from '../iconos.js';
@@ -59,12 +60,12 @@ function dibujarSinCerrar(eventos) {
 // El botón del paso que toca ahora.
 function botonDelPaso(actual, evento) {
   const boton = (texto, vista) => `<button class="boton ini-boton toca-todo" ${abre(vista, evento)}>${texto}</button>`;
-  const enlace = (texto, ruta) => `<a class="boton ini-boton toca-todo" href="#${ruta}">${texto}</a>`;
+  const enlace = (texto, ruta, datos = '') => `<a class="boton ini-boton toca-todo" href="#${ruta}" ${datos}>${texto}</a>`;
   switch (actual) {
     case 'carga': return boton('Elegir cuánto llevar', 'carga');
     case 'revisar': return boton('Revisar la carga', 'carga');
     case 'compras': return boton(evento.compras?.some((c) => c.comprado) ? 'Seguir con las compras' : 'Ir a las compras', 'compras');
-    case 'camion': return enlace('Cargar el camión', 'inventario');
+    case 'camion': return enlace('Cargar el camión', 'inventario', `data-inventario="carga" data-id="${escaparHtml(evento.id)}"`);
     case 'en-curso': return enlace('Seguir en Caja', 'caja');
     default: return enlace('Ir a Caja', 'caja');
   }
@@ -172,28 +173,18 @@ function dibujarCompras(evento) {
 
 // ---------- Últimos eventos y lo que más deja ----------
 
-// 542200 → "542 mil", 1087200 → "1,1 M"
-function montoCorto(monto) {
-  if (monto < 1000000) return `${Math.round(monto / 1000)} mil`;
-  return `${(monto / 1000000).toLocaleString('es-CL', { maximumFractionDigits: 1 })} M`;
-}
-
 // Cada barra es lo vendido; la parte oscura, lo ganado.
 function dibujarGrafico(historial) {
   const ultimos = historial.slice(0, EVENTOS_EN_GRAFICO).reverse();
   if (ultimos.length === 0) return '';
-  const tope = Math.max(...ultimos.map(({ cierre }) => cierre.totalVendido), 1);
   const barras = ultimos.map(({ evento, cierre: { totalVendido, ganancia } }) => {
     const { dia, mes } = partesDeFecha(evento.fecha);
-    const ganado = totalVendido > 0 ? Math.max(0, ganancia / totalVendido) * 100 : 0;
     const detalle = `${evento.tipo}, ${dia} ${mes}: vendiste ${formatoPesos(totalVendido)} y ${ganancia < 0 ? 'perdiste' : 'ganaste'} ${formatoPesos(Math.abs(ganancia))}`;
-    return `<li title="${escaparHtml(detalle)}"><b>${montoCorto(totalVendido)}</b>
-      <i style="--alto: ${Math.max(0.02, totalVendido / tope)}; --ganado: ${ganado}%"></i><span>${dia} ${mes}</span></li>`;
+    return { nombre: `${dia} ${mes}`, detalle, vendido: totalVendido, ganado: ganancia };
   });
   return `
     <section class="tarjeta se-toca ini-ultimos">${cabecera('Tus últimos eventos', 'reportes', 'Reportes')}
-      <p class="ini-leyenda"><span>Vendido</span><span>Ganado</span></p>
-      <ol class="ini-grafico">${barras.join('')}</ol>
+      ${dibujarBarras(['Vendido', 'Ganado'], barras)}
     </section>`;
 }
 
@@ -319,17 +310,6 @@ const ESTILOS = `
   .ini-comprado i { background: var(--color-bien); box-shadow: none; }
   .ini-comprado span { color: var(--color-texto-suave); text-decoration: line-through; }
 
-  /* Últimos eventos */
-  .ini-leyenda { display: flex; gap: 14px; color: var(--color-texto-suave); font-size: 0.8rem; }
-  .ini-leyenda span::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; background: var(--color-principal-claro); }
-  .ini-leyenda span + span::before { background: var(--color-principal); }
-  .inicio .ini-grafico { display: flex; gap: 6px; height: 180px; }
-  .ini-grafico li { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
-  .ini-grafico b { font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
-  .ini-grafico i { flex: none; display: flex; align-items: end; width: 100%; height: calc((100% - 46px) * var(--alto)); max-width: 52px; border-radius: 7px; overflow: hidden; background: var(--color-principal-claro); }
-  .ini-grafico i::after { content: ''; width: 100%; height: var(--ganado); background: var(--color-principal); }
-  .ini-grafico span { color: var(--color-texto-suave); font-size: 0.75rem; white-space: nowrap; }
-
   /* Lo que más te deja */
   .inicio .ini-deja ol { display: grid; gap: 12px; }
   .ini-deja li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; font-weight: 550; }
@@ -337,7 +317,7 @@ const ESTILOS = `
   .ini-deja b, .ini-compras b { font-weight: 650; font-variant-numeric: tabular-nums; }
 
   @media (max-width: 379px) { .ini-cifra > span:first-child { padding-right: 36px; font-size: 0.8rem; } }
-  @media (max-width: 639px) { .ini-grafico li:nth-last-child(n + 6) { display: none; } }
+  @media (max-width: 639px) { .ini-ultimos .grafico li:nth-last-child(n + 6) { display: none; } }
   /* Tablet: el calendario y las compras quedan lado a lado */
   @media (min-width: 640px) {
     .inicio { gap: 14px; }
@@ -361,12 +341,9 @@ const ESTILOS = `
     .ini-proximo h2 { font-size: 1.6rem; }
     .ini-proximo .ini-pasos { order: 2; margin-top: 0; }
     .ini-proximo .boton { order: 3; }
-    .inicio .ini-grafico { height: 220px; }
   }
-  /* Monitor grande: el gráfico y el camión crecen con la pantalla */
+  /* Monitor grande: el camión crece con la pantalla */
   @media (min-width: 1600px) {
-    .ini-grafico i { max-width: 84px; }
-    .inicio .ini-grafico { height: 250px; }
     .ini-proximo .dibujo-camion { width: min(280px, 62%); }
   }
 `;

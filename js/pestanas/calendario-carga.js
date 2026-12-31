@@ -304,7 +304,7 @@ function dibujarPie() {
     return `
       <p class="texto-suave">Para cambiarla, deshazla en Inventario → Cargar camión.</p>
       <div class="carga-botones"><button type="button" class="boton boton-secundario" data-carga="subio">Ver lo que subió</button>
-        <a class="boton boton-secundario" href="#inventario">Ir a Inventario</a></div>`;
+        <a class="boton boton-secundario" href="#inventario" data-inventario="carga" data-id="${escaparHtml(evento.id)}">Ir a Inventario</a></div>`;
   }
   const compra = listaElegida().reduce((suma, fila) => suma + fila.comprar * buscar(insumos, fila.insumoId).costo, 0);
   const cambiado = sugerencia.productos.some(({ productoId, unidades }) => elegidos[productoId] !== String(unidades));

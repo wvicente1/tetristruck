@@ -104,6 +104,7 @@ const cierre = {
   vuelveABodega: [{ insumoId: INSUMO, cantidad: 1 }], noAtendidos: [], agotamientos: {}, incidentes,
 };
 const PROXIMO = evento('proximo', { fecha: dia(2) });
+const CERRADO = veneno('cerrado');
 
 guardado.set('tetristruck-menu', JSON.stringify(menu));
 guardado.set('tetristruck-bodega-prueba', JSON.stringify({ [INSUMO]: 3 }));
@@ -165,7 +166,8 @@ test('Inicio, Menú, Inventario, Reportes, Contabilidad y Ajustes no ejecutan c�
   revisar(await abrir('inicio'), 'lugar&quot;', 'en-curso&quot;', 'insumo-nombre&quot;', 'producto-borrado&quot;');
   revisar(await abrir('menu'), 'producto-nombre&quot;', 'producto-id&quot;');
   revisar(await abrir('inventario'), 'insumo-nombre&quot;', 'unidad&quot;');
-  revisar(await abrir('reportes'), 'merma-unidad&quot;', 'producto-borrado&quot;');
+  revisar(await abrir('reportes'), 'producto-borrado&quot;', 'lugar&quot;');
+  revisar(await tocar({ accion: 'abrir', id: CERRADO }), 'merma-unidad&quot;', 'merma-nombre&quot;', 'asistencia&quot;');
   revisar(await abrir('contabilidad'), 'descripcion&quot;');
   revisar(await abrir('ajustes'), 'negocio&quot;');
 });
@@ -183,15 +185,27 @@ test('Calendario, sugerencia de carga y compras no ejecutan código guardado', a
 
 test('los formularios no ejecutan código guardado', async () => {
   await abrir('inventario');
+  revisar(await tocar({ accion: 'ir-a', vista: 'bodega' }), 'insumo-nombre&quot;', 'unidad&quot;');
+  revisar(await tocar({ accion: 'ir-a', vista: 'carga' }), 'insumo-nombre&quot;', 'lugar&quot;');
   revisar(await tocar({ accion: 'editar', id: INSUMO }), 'insumo-nombre&quot;', 'duraDias&quot;');
   await abrir('menu');
   revisar(await tocar({ accion: 'editar', id: PRODUCTO }), 'producto-nombre&quot;', 'categoria&quot;');
   await abrir('ajustes');
   revisar(await tocar({ accion: 'editar-tipo', indice: '0' }), 'tipo&quot;', 'producto-id&quot;');
   await abrir('contabilidad');
+  revisar(await tocar({ accion: 'ver-evento', id: CERRADO }), 'lugar&quot;');
+  revisar(await tocar({ accion: 'nueva-compra' }), 'insumo-nombre&quot;', 'unidad&quot;');
   revisar(await tocar({ accion: 'editar-gasto', id: veneno('gasto') }), 'descripcion&quot;', 'pagadoPor&quot;');
   await abrir('calendario');
   revisar(await tocar({ accion: 'editar', id: PROXIMO.id }), 'lugar&quot;', 'producto-id&quot;');
+});
+
+test('un enlace a Inventario abre directo la carga de ese evento', async () => {
+  const { pedirVista } = await import('./pestanas/inventario.js');
+  pedirVista('carga', PROXIMO.id);
+  revisar(await abrir('inventario'), 'Marca lo que sube', 'proximo&quot;');
+  const otraVez = await abrir('inventario');   // el pedido se atiende una sola vez
+  assert.ok(!otraVez.includes('Marca lo que sube'));
 });
 
 test('Caja, Cocina y Cierre no ejecutan código guardado', async () => {
