@@ -100,7 +100,7 @@ const cierre = {
   totalVendido: 2000, costoVendido: 100, costoMermas: 50, ganancia: 1850, efectivoEsperado: 0, efectivoContado: 0, diferencia: 0,
   sencilloInicial: 0, transferenciasPendientes: 0, totales: { efectivo: 2000, tarjeta: 0, transferencia: 0 },
   mermas: [{ insumoId: INSUMO, nombre: veneno('merma-nombre'), unidad: veneno('merma-unidad'), operacional: 1, botado: 1, costoMerma: 50, vendido: 5 }],
-  porProducto: [{ productoId: 'borrado', nombre: veneno('producto-borrado'), unidades: 1, vendido: 1, costo: 2, ganancia: -1 }],
+  porProducto: [{ productoId: 'borrado', nombre: veneno('producto-borrado'), unidades: 1, vendido: 9000000, costo: 2, ganancia: 8999998 }],
   vuelveABodega: [{ insumoId: INSUMO, cantidad: 1 }], noAtendidos: [], agotamientos: {}, incidentes,
 };
 const PROXIMO = evento('proximo', { fecha: dia(2) });
@@ -154,7 +154,7 @@ function revisar(html, ...debeMostrar) {
 }
 
 test('Inicio, Menú, Inventario, Reportes, Contabilidad y Ajustes no ejecutan código guardado', async () => {
-  revisar(await abrir('inicio'), 'lugar&quot;', 'en-curso&quot;');
+  revisar(await abrir('inicio'), 'lugar&quot;', 'en-curso&quot;', 'insumo-nombre&quot;', 'producto-borrado&quot;');
   revisar(await abrir('menu'), 'producto-nombre&quot;', 'producto-id&quot;');
   revisar(await abrir('inventario'), 'insumo-nombre&quot;', 'unidad&quot;');
   revisar(await abrir('reportes'), 'merma-unidad&quot;', 'producto-borrado&quot;');

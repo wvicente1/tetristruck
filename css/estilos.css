@@ -1,29 +1,65 @@
 /* Estilos comunes de TetrisTruck.
    Pensado primero para celular.
-   Distribución: encabezado arriba, contenido al medio y barra de pestañas abajo. */
+   - Celular y tablet: encabezado arriba, contenido al medio y barra de grupos abajo.
+   - Computador (1000 px o más): menú al costado y el contenido en varias columnas. */
+
+/* Letra Inter, guardada en la app para que funcione sin internet (licencia en fuentes/LICENCIA-inter.txt) */
+@font-face {
+  font-family: Inter;
+  src: url(../fuentes/inter.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
 
 /* ---------- Colores y medidas (cambiar aquí cambia toda la app) ---------- */
 :root {
-  /* Naranjo: color principal para botones, pestaña activa y destacados */
+  /* Naranjo: color principal para botones, apartado activo y destacados */
   --color-principal: #cc4a0a;        /* contraste suficiente con texto blanco (4,6:1) */
   --color-principal-oscuro: #a8380a;  /* para texto naranjo sobre blanco y botón apretado */
-  --color-principal-suave: #ffedd5;   /* fondos suaves */
-  --color-texto: #1f2328;
-  --color-texto-suave: #5b6169;
-  --color-fondo: #f6f4f1;
+  --color-principal-suave: #fdeee2;   /* fondos suaves */
+  --color-principal-claro: #f8d8c1;   /* parte clara de los gráficos */
+  --color-texto: #1d2127;
+  --color-texto-suave: #5d646e;
+  --color-fondo: #f6f6f7;
   --color-tarjeta: #ffffff;
-  --color-borde: #e3ded8;
+  --color-borde: #e7e8eb;
+  --color-gris: #eff0f2;              /* fondos de botones y etiquetas neutras */
 
-  --tamano-icono: 26px;
-  --alto-barra-pestanas: 64px;
-  --ancho-maximo: 640px;              /* ancho máximo del contenido en pantallas grandes */
+  /* Verde = bien, rojo = mal, amarillo = ojo. No usarlos de adorno. */
+  --color-bien: #15803d;
+  --color-bien-suave: #e6f4ea;
+  --color-mal: #c62828;
+  --color-mal-suave: #fdecec;
+  --color-ojo: #8a5a00;
+  --color-ojo-suave: #fff4d6;
+
+  /* Fondo de los cuadritos con ícono */
+  --color-carbon: #2a2f37;
+  --color-azul: #2f5fb3;
+  --color-cafe: #8a5a00;
+
+  --sombra: 0 1px 2px rgb(20 24 31 / 0.05), 0 1px 6px rgb(20 24 31 / 0.04);
+  --sombra-alta: 0 10px 24px rgb(20 24 31 / 0.12);
+
+  --tamano-icono: 23px;
+  --alto-barra-pestanas: 66px;
+  --ancho-menu-lado: 232px;
+  --ancho-maximo: 640px;              /* ancho máximo de los apartados de una columna */
   --radio: 12px;
+  --radio-tarjeta: 14px;
   --espacio: 16px;
 
   /* Zonas que tapa el notch o la barra de gestos del celular */
   --margen-seguro-arriba: env(safe-area-inset-top, 0px);
   --margen-seguro-abajo: env(safe-area-inset-bottom, 0px);
   --margen-seguro-izquierda: env(safe-area-inset-left, 0px);
+}
+
+/* Celulares (480 px o menos): un poco menos de margen para dejar más espacio al contenido */
+@media (max-width: 480px) {
+  :root {
+    --espacio: 12px;
+  }
 }
 
 /* ---------- Base ---------- */
@@ -39,72 +75,124 @@ html {
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 16px;
   line-height: 1.5;
   color: var(--color-texto);
   background: var(--color-fondo);
+  -webkit-tap-highlight-color: transparent;
 
-  /* Grilla de la página: 3 filas (encabezado | contenido | barra de pestañas) */
+  /* Grilla de la página: encabezado | cambio de apartado | contenido | barra de abajo */
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template: "arriba" auto "cambio" auto "contenido" minmax(0, 1fr) "barra" auto / minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;                     /* alto real visible en celulares */
   overflow: hidden;
+  overscroll-behavior: none;          /* sin el rebote del iPhone al llegar al borde */
 }
 
 h1, h2, h3 {
   line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 a {
   color: var(--color-principal-oscuro);
 }
 
-/* ---------- Encabezado (arriba, a todo el ancho) ---------- */
-.barra-superior {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 53px;
-  padding: calc(6px + var(--margen-seguro-arriba)) var(--espacio) 6px
-           calc(var(--espacio) + var(--margen-seguro-izquierda));
-  background: var(--color-principal);
-  color: #fff;
+/* "hidden" siempre esconde, aunque la clase tenga su propio display */
+[hidden] {
+  display: none !important;
 }
 
-/* Si no caben en una línea (celular angosto), la marca queda arriba y el nombre de la pantalla abajo */
-.barra-superior .titulo {
+.icono {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dibujo-camion {
+  display: block;
+  height: auto;
+}
+
+/* ---------- Encabezado ---------- */
+.barra-superior {
+  grid-area: arriba;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 12px;
+  align-items: center;
+  gap: 6px;
+  padding: calc(12px + var(--margen-seguro-arriba)) var(--espacio) 10px
+           calc(var(--espacio) + var(--margen-seguro-izquierda));
+}
+
+.barra-superior h1 {
   min-width: 0;
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+}
+
+/* Botones de solo ícono: ayuda, ajustes y cerrar */
+.boton-redondo {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-texto-suave);
+  cursor: pointer;
 }
 
 /* Botón "Atender" / "Dueño" */
 .boton-modo {
   flex: none;
-  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  margin-left: auto;
   padding: 0 14px;
-  border: 1px solid rgb(255 255 255 / 0.7);
-  border-radius: 20px;
-  background: rgb(0 0 0 / 0.15);
-  color: #fff;
+  border: 1px solid var(--color-borde);
+  border-radius: 21px;
+  background: var(--color-tarjeta);
+  color: var(--color-texto);
   font: inherit;
   font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
 }
 
-.boton-modo:active {
-  background: rgb(0 0 0 / 0.3);
+.boton-modo .icono {
+  width: 17px;
+  height: 17px;
 }
 
-.boton-modo:focus-visible {
-  outline: 3px solid #fff;
-  outline-offset: 2px;
+/* Celular angosto: el botón queda solo con su ícono, y el título se achica si es largo */
+@media (max-width: 379px) {
+  .boton-modo {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .boton-modo span {
+    display: none;
+  }
+
+  .barra-superior h1 {
+    font-size: 1.4rem;
+  }
 }
 
 /* Cuadro para volver a modo dueño */
@@ -143,7 +231,7 @@ a {
 .modo-problema {
   min-height: 1.5em;
   margin: 8px 0;
-  color: #b71c1c;
+  color: var(--color-mal);
   font-weight: 600;
 }
 
@@ -153,55 +241,99 @@ a {
   gap: 8px;
 }
 
-.barra-superior .marca {
-  font-size: 0.8rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  opacity: 0.9;
+/* Ayuda: en celular sale desde abajo; en pantallas grandes, al centro */
+.dialogo-ayuda {
+  width: 100%;
+  max-width: 100%;
+  max-height: 86dvh;
+  margin: auto 0 0;
+  padding: 16px 20px calc(24px + var(--margen-seguro-abajo));
+  border: none;
+  border-radius: 22px 22px 0 0;
+  color: var(--color-texto);
 }
 
-.barra-superior h1 {
+.dialogo-ayuda::backdrop {
+  background: rgb(20 24 31 / 0.45);
+}
+
+.dialogo-ayuda h2 {
   margin: 0;
   font-size: 1.25rem;
 }
 
-/* ---------- Barra de pestañas (abajo) ---------- */
-/* Modo dueño: 4 pestañas + botón "Más". Modo operación: solo Caja y Cocina. */
-.barra-pestanas {
-  position: relative;
-  z-index: 22;                        /* queda sobre el fondo oscuro del panel "Más" */
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 6px calc(4px + var(--margen-seguro-abajo));
-  background: var(--color-tarjeta);
-  border-top: 1px solid var(--color-borde);
+.dialogo-ayuda dl {
+  margin: 0;
 }
 
-/* Cada botón de la barra (enlaces de pestaña y el botón "Más") */
-.barra-pestanas a,
-.barra-pestanas button {
+.dialogo-ayuda dt {
+  margin-top: 14px;
+  font-weight: 600;
+}
+
+.dialogo-ayuda dd {
+  margin: 2px 0 0;
+  color: var(--color-texto-suave);
+}
+
+/* ---------- Cambio entre los apartados de un grupo (celular y tablet) ---------- */
+.cambio-grupo {
+  grid-area: cambio;
+  display: flex;
+  gap: 4px;
+  max-width: 420px;
+  margin: 0 var(--espacio) 10px;
+  padding: 4px;
+  border-radius: var(--radio);
+  background: #e9eaed;
+}
+
+.cambio-grupo a {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  border-radius: 9px;
+  color: var(--color-texto-suave);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.cambio-grupo [aria-current="page"] {
+  background: var(--color-tarjeta);
+  color: var(--color-texto);
+  box-shadow: var(--sombra);
+}
+
+/* ---------- Barra de abajo (celular y tablet) ---------- */
+.barra-pestanas {
+  grid-area: barra;
+  position: relative;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  min-height: var(--alto-barra-pestanas);
+  padding: 5px 6px calc(5px + var(--margen-seguro-abajo));
+  border-radius: 20px 20px 0 0;
+  background: var(--color-tarjeta);
+  box-shadow: 0 -2px 16px rgb(20 24 31 / 0.08);
+}
+
+.barra-pestanas a {
   flex: 1 1 0;
-  max-width: 120px;                   /* en el computador no se estiran de más */
+  max-width: 130px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 3px;
-  min-width: 0;
-  min-height: calc(var(--alto-barra-pestanas) - 8px);   /* área cómoda para el dedo */
-  padding: 6px 2px;
-  border: none;
+  padding-bottom: 5px;
   border-radius: var(--radio);
-  background: none;
   color: var(--color-texto-suave);
-  font: inherit;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   text-decoration: none;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
 }
 
 .barra-pestanas .icono {
@@ -209,134 +341,69 @@ a {
   height: var(--tamano-icono);
 }
 
-/* Pestaña en la que está el usuario: fondo naranjo, ícono y texto blancos.
-   Si la pestaña está dentro de "Más", se destaca el botón "Más". */
 .barra-pestanas [aria-current="page"] {
+  color: var(--color-principal-oscuro);
+}
+
+/* Vender: el botón redondo del medio */
+.barra-pestanas .destacado .icono {
+  box-sizing: content-box;
+  padding: 15px;
+  border-radius: 50%;
   background: var(--color-principal);
   color: #fff;
+  box-shadow: 0 6px 14px rgb(204 74 10 / 0.35);
+  transition: transform 0.12s;
 }
 
-.barra-pestanas a:active,
-.barra-pestanas button:active {
-  background: var(--color-principal-suave);
-}
-
-.barra-pestanas [aria-current="page"]:active {
-  background: var(--color-principal-oscuro);
-}
-
-.barra-pestanas a:focus-visible,
-.barra-pestanas button:focus-visible {
-  outline: 3px solid var(--color-principal-oscuro);
-  outline-offset: 2px;
+.barra-pestanas .destacado:active .icono {
+  transform: scale(0.94);
 }
 
 /* Modo operación: solo Caja y Cocina, en dos botones grandes */
+.modo-operacion {
+  --tamano-icono: 28px;
+}
+
 .modo-operacion .barra-pestanas a {
   max-width: 240px;
   font-size: 0.9rem;
 }
 
-.modo-operacion {
-  --tamano-icono: 30px;
-}
-
-/* ---------- Panel "Más" ---------- */
-.fondo-mas {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  background: rgb(0 0 0 / 0.35);
-}
-
-.panel-mas {
-  position: fixed;
-  left: 8px;
-  right: 8px;
-  bottom: calc(var(--alto-barra-pestanas) + var(--margen-seguro-abajo) + 8px);
-  z-index: 21;
-  max-width: 480px;
-  margin: 0 auto;
-  padding: 14px;
-  background: var(--color-tarjeta);
-  border-radius: 16px;
-  box-shadow: 0 8px 30px rgb(0 0 0 / 0.25);
-}
-
-/* "hidden" tiene que ganarle al display de arriba */
-.fondo-mas[hidden],
-.panel-mas[hidden] {
-  display: none;
-}
-
-.panel-mas h2 {
-  margin: 0 0 10px;
-  font-size: 1rem;
-}
-
-.lista-mas {
-  display: grid;
-  /* dos columnas si caben nombres largos ("Contabilidad"); en un celular angosto, una sola */
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 8px;
-}
-
-.lista-mas a {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 56px;
-  padding: 10px 12px;
-  border: 1px solid var(--color-borde);
-  border-radius: var(--radio);
-  color: var(--color-texto);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.lista-mas .icono {
-  flex: none;
-  width: var(--tamano-icono);
-  height: var(--tamano-icono);
-  color: var(--color-principal);
-}
-
-.lista-mas a[aria-current="page"] {
-  border-color: var(--color-principal);
+.modo-operacion .barra-pestanas [aria-current="page"] {
   background: var(--color-principal-suave);
 }
 
-.lista-mas a:focus-visible {
-  outline: 3px solid var(--color-principal-oscuro);
-  outline-offset: 2px;
+.menu-lado {
+  display: none;                      /* solo en computador, más abajo */
 }
 
-/* Celulares (480 px o menos): un poco menos de margen para dejar más espacio al contenido */
-@media (max-width: 480px) {
-  :root {
-    --espacio: 12px;
-  }
-}
-
-/* ---------- Contenido de cada pestaña ---------- */
+/* ---------- Contenido de cada apartado ---------- */
 #contenido {
+  grid-area: contenido;
   overflow-y: auto;                   /* solo el contenido se desliza; encabezado y barra quedan fijos */
+  overscroll-behavior: contain;
   /* en pantallas grandes el contenido queda centrado con un ancho máximo */
-  padding: var(--espacio) max(var(--espacio), (100% - var(--ancho-maximo)) / 2);
+  padding: 4px max(var(--espacio), (100% - var(--ancho-maximo)) / 2) 36px;
   outline: none;
+}
+
+#contenido.ancho {
+  padding-inline: var(--espacio);
 }
 
 .tarjeta {
   margin-bottom: var(--espacio);
   padding: var(--espacio);
+  border: 1px solid transparent;
+  border-radius: var(--radio-tarjeta);
   background: var(--color-tarjeta);
-  border: 1px solid var(--color-borde);
-  border-radius: var(--radio);
+  box-shadow: var(--sombra);
 }
 
 .tarjeta h2 {
   margin: 0 0 8px;
-  font-size: 1.125rem;
+  font-size: 1.05rem;
 }
 
 .tarjeta p {
@@ -353,11 +420,66 @@ a {
   color: var(--color-texto-suave);
 }
 
+/* ---------- Piezas que se repiten ---------- */
+/* Título a la izquierda y un enlace, botón o dato a la derecha */
+.cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+
+.tarjeta .cabecera h2 {
+  margin: 0;
+}
+
+/* Cuadrito de color con un ícono blanco. El color se elige con style="--fondo: var(--color-azul)" */
+.cuadro {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--fondo, var(--color-carbon));
+  color: #fff;
+}
+
+/* Etiqueta corta, ej.: "En 3 días" */
+.etiqueta {
+  padding: 3px 10px;
+  border-radius: 20px;
+  background: var(--color-gris);
+  color: var(--color-texto-suave);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bien { color: var(--color-bien); }
+.mal { color: var(--color-mal); }
+
+/* Tarjeta que se puede tocar entera: su enlace o botón con la clase "toca-todo" la cubre */
+.se-toca {
+  position: relative;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.toca-todo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radio-tarjeta);
+}
+
 /* ---------- Botones (naranjo como color principal) ---------- */
 .boton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   min-height: 48px;
   padding: 0 20px;
   border: none;
@@ -365,9 +487,10 @@ a {
   background: var(--color-principal);
   color: #fff;
   font: inherit;
-  font-weight: 700;
+  font-weight: 650;
   text-decoration: none;
   cursor: pointer;
+  transition: background 0.16s;
 }
 
 .boton:active {
@@ -377,6 +500,33 @@ a {
 .boton-secundario {
   background: var(--color-principal-suave);
   color: var(--color-principal-oscuro);
+}
+
+.boton-secundario:active {
+  background: var(--color-principal-claro);
+}
+
+:is(a, button):focus-visible {
+  outline: 3px solid var(--color-principal-oscuro);
+  outline-offset: 2px;
+}
+
+/* Al pasar el mouse por encima (en pantallas táctiles no se activa) */
+@media (hover: hover) {
+  .se-toca:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--sombra-alta);
+  }
+
+  .boton-redondo:hover {
+    background: #e9eaed;
+    color: var(--color-texto);
+  }
+
+  .boton-modo:hover {
+    border-color: var(--color-principal);
+    color: var(--color-principal-oscuro);
+  }
 }
 
 /* Etiqueta para marcar pantallas que aún no están hechas */
@@ -394,7 +544,7 @@ a {
 /* Mensaje cuando una pestaña falla, para que el resto siga funcionando */
 .error-pantalla {
   border-color: #f1aeb5;
-  background: #fff5f5;
+  background: var(--color-mal-suave);
 }
 
 .cargando {
@@ -406,4 +556,139 @@ a {
 .aviso-sin-js {
   padding: var(--espacio);
   text-align: center;
+}
+
+/* ---------- Tablet (640 px o más) ---------- */
+@media (min-width: 640px) {
+  :root {
+    --espacio: 16px;
+  }
+
+  .barra-superior,
+  .cambio-grupo,
+  #contenido.ancho {
+    margin-inline: 8px;
+  }
+
+  .dialogo-ayuda {
+    max-width: 480px;
+    margin: auto;
+    border-radius: 20px;
+  }
+}
+
+/* ---------- Computador (1000 px o más): menú al costado ---------- */
+@media (min-width: 1000px) {
+  :root {
+    --alto-barra-pestanas: 0px;       /* no hay barra abajo */
+    --ancho-maximo: 760px;
+    /* Margen a los lados: el contenido usa toda la pantalla. Solo en monitores gigantes queda al centro */
+    --margen-lado: max(28px, (100% - 2000px) / 2);
+  }
+
+  body {
+    grid-template: "lado arriba" auto "lado contenido" minmax(0, 1fr) / var(--ancho-menu-lado) minmax(0, 1fr);
+  }
+
+  .barra-pestanas,
+  .cambio-grupo,
+  #enlace-ajustes {
+    display: none;
+  }
+
+  .menu-lado {
+    grid-area: lado;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 18px 14px;
+    overflow-y: auto;
+    border-right: 1px solid var(--color-borde);
+    background: var(--color-tarjeta);
+  }
+
+  .menu-lado .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 8px 14px;
+    font-size: 1.05rem;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+  }
+
+  .menu-lado .dibujo-camion {
+    width: 46px;
+  }
+
+  .menu-lado p {
+    margin: 0;
+    padding: 12px 12px 4px;
+    color: var(--color-texto-suave);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .menu-lado a {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 42px;
+    padding: 0 12px;
+    border-radius: 10px;
+    color: var(--color-texto);
+    font-size: 0.95rem;
+    font-weight: 550;
+    text-decoration: none;
+    transition: background 0.16s;
+  }
+
+  .menu-lado a .icono {
+    color: var(--color-texto-suave);
+  }
+
+  .menu-lado a:hover {
+    background: var(--color-principal-suave);
+  }
+
+  .menu-lado a[aria-current="page"],
+  .menu-lado a[aria-current="page"] .icono {
+    background: var(--color-principal);
+    color: #fff;
+  }
+
+  .menu-lado .al-final {
+    margin-top: auto;
+    padding-top: 12px;
+  }
+
+  .barra-superior {
+    margin: 0;
+    padding: 18px var(--margen-lado) 12px;
+  }
+
+  .barra-superior h1 {
+    font-size: 1.75rem;
+  }
+
+  /* Una columna a la izquierda, o todo el ancho */
+  #contenido {
+    padding: 4px max(28px, 100% - var(--ancho-maximo) - 28px) 28px 28px;
+  }
+
+  #contenido.ancho {
+    margin: 0;
+    padding-inline: var(--margen-lado);
+  }
+}
+
+/* Quien pidió menos movimiento en su celular o computador no ve animaciones */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
