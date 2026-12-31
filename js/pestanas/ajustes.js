@@ -1,8 +1,14 @@
-// Pestaña Ajustes: negocio, tipos de evento, contraseña del modo dueño y cambio de modo.
+// Apartado Ajustes: negocio, tipos de evento, cuenta, contraseña del dueño y preguntas frecuentes.
 // Responsable: Persona 1 (Simon).
 //
+// Es una lista corta de opciones (listaDeAjustes); cada una abre su vista. En celular se ve la lista o la
+// vista; en computador, la lista a la izquierda y la vista a la derecha.
+//
 // Vistas:
-// - resumen:    tarjetas con todo lo configurado.
+// - resumen:    la lista. En computador, al lado se ve la cuenta.
+// - miCuenta:   con qué cuenta se entró, y cerrar sesión.
+// - tipos:      los tipos de evento.
+// - preguntas:  todas las explicaciones de js/ayuda.js.
 // - negocio:    formulario con nombre, comuna y horario habitual.
 // - tipo:       formulario de un tipo de evento (nuevo o existente).
 // - contrasena: crear o cambiar la contraseña.
@@ -30,6 +36,8 @@ import { leerEventos } from '../datos.js';
 import { leerEventos as leerEventosDeLaCuenta, eventosYaSubidos, borrarEventosDelNavegador } from '../eventos-datos.js';
 import { eventosPasados } from '../../datos-simulados/eventos-pasados.js';
 import { formatoPesos, escaparHtml, limpiarEntero } from './calendario-ayudantes.js';
+import { AYUDA, NOMBRES } from '../ayuda.js';
+import { icono } from '../iconos.js';
 
 // ¿datos.js ya entrega los eventos desde la cuenta? Mientras no, no se promete ni se ofrece subirlos.
 const eventosEnCuenta = () => leerEventos === leerEventosDeLaCuenta;
@@ -49,7 +57,7 @@ let vista = 'resumen';
 let campos = null;          // lo escrito en el formulario del negocio
 let borrador = null;        // tipo de evento que se está editando
 let errores = [];
-let confirmar = null;       // 'renombrar', 'eliminar' u 'operacion' mientras se pide confirmación
+let confirmar = null;       // 'renombrar', 'eliminar' o 'salir' mientras se pide confirmación
 let mensaje = '';
 let ocupado = false;        // evita guardar dos veces mientras se calcula la contraseña
 
@@ -115,7 +123,10 @@ function irA(nuevaVista) {
 }
 
 const VISTAS = {
-  resumen: vistaResumen,
+  resumen: tarjetaCuenta,
+  miCuenta: tarjetaCuenta,
+  tipos: vistaTipos,
+  preguntas: vistaPreguntas,
   negocio: vistaNegocio,
   tipo: vistaTipo,
   contrasena: vistaContrasena,
@@ -127,7 +138,7 @@ const VISTAS = {
 // Vuelve a dibujar la vista, dejando abiertas las secciones que ya lo estaban.
 function dibujar() {
   const abiertas = [...raiz.querySelectorAll('details[data-seccion][open]')].map((d) => d.dataset.seccion);
-  raiz.innerHTML = VISTAS[vista]();
+  raiz.innerHTML = conLista() ? conListaAlLado(VISTAS[vista]()) : VISTAS[vista]();
   for (const seccion of raiz.querySelectorAll('details[data-seccion]')) {
     if (abiertas.includes(seccion.dataset.seccion)) seccion.open = true;
   }
@@ -140,9 +151,10 @@ function negocioActual() {
   return asistente ? asistente.negocio : negocio;
 }
 
-// Después de guardar o cancelar un formulario: al asistente si está abierto, o al resumen.
+// Después de guardar o cancelar: al asistente si está abierto; desde un tipo, a los tipos; si no, a la lista.
 function volver() {
-  irA(asistente ? 'asistente' : 'resumen');
+  if (asistente) irA('asistente');
+  else irA(vista === 'tipo' ? 'tipos' : 'resumen');
 }
 
 function buscarProducto(id) {
@@ -166,7 +178,7 @@ function plural(cantidad, singular, enPlural) {
 }
 
 function cajaMensaje() {
-  return mensaje ? `<p class="aju-mensaje" role="status">${escaparHtml(mensaje)}</p>` : '';
+  return mensaje ? `<p class="mensaje" role="status">${escaparHtml(mensaje)}</p>` : '';
 }
 
 function cajaErrores(lista = errores) {
@@ -207,80 +219,93 @@ function pedirConfirmacion(cual) {
 
 function botonesFormulario(accionGuardar) {
   return `
-    <div class="aju-botones aju-acciones">
+    <div class="acciones-fijas">
       <button type="button" class="boton" data-accion="${accionGuardar}">${asistente ? 'Listo' : 'Guardar'}</button>
       <button type="button" class="boton boton-secundario" data-accion="volver">Cancelar</button>
     </div>`;
 }
 
-// ---------- Vista: resumen ----------
+// ---------- La lista de opciones ----------
 
-function vistaResumen() {
+// El asistente y el error al leer los datos usan toda la pantalla.
+const conLista = () => !asistente && vista !== 'sinDatos';
+
+function conListaAlLado(cuerpo) {
+  const enLista = vista === 'resumen';
   return `
     ${cajaMensaje()}
-    ${tarjetaCuenta()}
-    ${tarjetaNegocio()}
-    <section class="tarjeta">
-      <h2>Tipos de evento</h2>
-      <p class="texto-suave">Cuánto vendes en total en un evento de cada tipo. Sirve para sugerir la carga
-        cuando todavía hay pocos eventos parecidos.</p>
-      ${listaTipos()}
-    </section>
-    ${tarjetaContrasena()}
-    ${tarjetaModo()}
-    <section class="tarjeta">
-      <h2>Asistente de configuración</h2>
-      <p class="texto-suave">Repasa paso a paso tu negocio, los tipos de evento y la contraseña.
-        No borra el menú, la bodega, los eventos ni la contabilidad.</p>
-      <button type="button" class="boton boton-secundario aju-ancho" data-accion="abrir-asistente">Volver a hacer el asistente</button>
-    </section>`;
+    ${enLista && usuarioActual() && hayQueOfrecerSubida() ? cajaSubida() : ''}
+    <div class="aju-partes ${enLista ? 'aju-en-lista' : ''}">
+      <div class="aju-opciones">${listaDeAjustes()}</div>
+      <div class="aju-vista">
+        ${enLista ? '' : `<button type="button" class="boton-texto aju-solo-chico" data-accion="volver">${icono('vuelve')}${vista === 'tipo' ? 'Tipos de evento' : 'Ajustes'}</button>`}
+        ${cuerpo}
+      </div>
+    </div>`;
 }
 
-function tarjetaNegocio() {
-  const { nombre, comuna, horario } = negocio;
+function opcion({ accion, dibujo, color, nombre, detalle, vistas = [] }) {
   return `
-    <section class="tarjeta">
-      <h2>Negocio</h2>
-      <p class="aju-texto"><strong>${escaparHtml(nombre)}</strong><br>${escaparHtml(comuna)}
-        ${horario ? `<br>Horario habitual: ${escaparHtml(horario.inicio)} a ${escaparHtml(horario.fin)}` : ''}</p>
-      <button type="button" class="boton boton-secundario aju-ancho" data-accion="editar-negocio">Cambiar datos</button>
-    </section>`;
+    <li><button type="button" class="fila" data-accion="${accion}" ${vistas.includes(vista) ? 'aria-current="true"' : ''}>
+      <span class="cuadro" style="--fondo: var(--color-${color})">${icono(dibujo)}</span>
+      <span class="fila-texto"><strong>${nombre}</strong><small>${detalle}</small></span>${icono('sigue')}</button></li>`;
+}
+
+function listaDeAjustes() {
+  const tipos = negocio.tiposEvento.map((tipo) => tipo.nombre).join(', ');
+  return `
+    <section class="tarjeta"><h2>Tu negocio</h2><ul class="lista">
+      ${opcion({ accion: 'editar-negocio', dibujo: 'negocio', color: 'principal', nombre: 'Negocio', vistas: ['negocio'],
+        detalle: escaparHtml([negocio.nombre, negocio.comuna].filter(Boolean).join(' · ')) })}
+      ${opcion({ accion: 'ver-tipos', dibujo: 'calendario', color: 'azul', nombre: 'Tipos de evento', vistas: ['tipos', 'tipo'],
+        detalle: escaparHtml(tipos) || 'Todavía no hay' })}
+    </ul></section>
+    <section class="tarjeta"><h2>Tu cuenta</h2><ul class="lista">
+      ${opcion({ accion: 'ver-cuenta', dibujo: 'persona', color: 'carbon', nombre: 'Cuenta', vistas: ['resumen', 'miCuenta', 'cuenta'],
+        detalle: `<span data-zona-estado>${estadoDeLaCuenta()}</span>` })}
+      ${opcion({ accion: 'abrir-contrasena', dibujo: 'candado', color: 'cafe', nombre: 'Contraseña del dueño', vistas: ['contrasena'],
+        detalle: contrasena ? 'Creada' : 'Todavía no la creas' })}
+    </ul></section>
+    <section class="tarjeta"><h2>Ayuda</h2><ul class="lista">
+      ${opcion({ accion: 'ver-preguntas', dibujo: 'ayuda', color: 'principal', nombre: 'Preguntas frecuentes', vistas: ['preguntas'], detalle: 'Todo explicado en un lugar' })}
+      ${opcion({ accion: 'abrir-asistente', dibujo: 'varita', color: 'azul', nombre: 'Asistente', detalle: 'Configura tu negocio paso a paso' })}
+    </ul></section>`;
+}
+
+function estadoDeLaCuenta() {
+  if (firebase === 'sin-configurar') return 'Solo en este navegador';
+  if (firebase === 'conectando') return 'Conectando…';
+  if (firebase !== 'listo') return '<span class="mal">Sin conexión</span>';
+  const usuario = usuarioActual();
+  if (!usuario) return 'Entrar o crear cuenta';
+  return `${escaparHtml(usuario.correo ?? 'Sesión iniciada')}${usuario.verificado === false ? ' · falta confirmar tu correo' : ''}`;
+}
+
+// ---------- Vista: preguntas frecuentes ----------
+
+function vistaPreguntas() {
+  return Object.entries(AYUDA).map(([pantalla, preguntas]) => `
+    <section class="tarjeta"><h2>${NOMBRES[pantalla]}</h2>
+      ${preguntas.map(({ pregunta, respuesta }) => `<details class="aju-pregunta"><summary>${pregunta}</summary><p>${respuesta}</p></details>`).join('')}
+    </section>`).join('');
+}
+
+// ---------- Vista: tipos de evento ----------
+
+function vistaTipos() {
+  return `<section class="tarjeta"><h2>Tipos de evento</h2>${listaTipos()}</section>`;
 }
 
 function listaTipos() {
   return `
-    <ul class="aju-lista">
+    <ul class="lista">
       ${negocioActual().tiposEvento.map((tipo, indice) => `
-        <li>
-          <button type="button" class="aju-fila" data-accion="editar-tipo" data-indice="${indice}">
-            <span class="aju-nombre">${escaparHtml(tipo.nombre)}</span>
-            <span class="aju-detalle">${formatoPesos(tipo.ventasMin)} a ${formatoPesos(tipo.ventasMax)}
-              · ${plural(tipo.productos?.length ?? 0, 'producto', 'productos')}</span>
-          </button>
-        </li>`).join('')}
+        <li><button type="button" class="fila" data-accion="editar-tipo" data-indice="${indice}">
+          <span class="fila-texto"><strong>${escaparHtml(tipo.nombre)}</strong>
+            <small>Vendes ${formatoPesos(tipo.ventasMin)} a ${formatoPesos(tipo.ventasMax)} · ${plural(tipo.productos?.length ?? 0, 'producto', 'productos')}</small></span>
+          ${icono('sigue')}</button></li>`).join('')}
     </ul>
-    <button type="button" class="boton boton-secundario aju-ancho" data-accion="nuevo-tipo">+ Agregar tipo de evento</button>`;
-}
-
-function tarjetaContrasena() {
-  return `
-    <section class="tarjeta">
-      <h2>Contraseña del modo dueño</h2>
-      <p>${contrasena ? '✓ Ya tienes una contraseña creada.' : 'Todavía no has creado una contraseña.'}</p>
-      ${avisoHonesto()}
-      ${sePuedeUsarContrasena()
-        ? `<button type="button" class="boton boton-secundario aju-ancho" data-accion="abrir-contrasena">
-            ${contrasena ? 'Cambiar contraseña' : 'Crear contraseña'}</button>`
-        : avisoSinCifrado()}
-      ${ayudaOlvido()}
-    </section>`;
-}
-
-function avisoHonesto() {
-  return `
-    <p class="texto-suave">Evita que un trabajador entre al modo dueño por accidente o por curiosidad en este
-      celular. <strong>No es seguridad de verdad:</strong> quien sepa abrir las herramientas del navegador puede ver
-      los datos o borrar la contraseña, aunque hayas entrado con tu cuenta.</p>`;
+    <button type="button" class="boton boton-secundario ancho aju-agregar" data-accion="nuevo-tipo">${icono('mas')}Agregar tipo de evento</button>`;
 }
 
 function avisoSinCifrado() {
@@ -304,28 +329,6 @@ function ayudaOlvido() {
     </details>`;
 }
 
-function tarjetaModo() {
-  return `
-    <section class="tarjeta">
-      <h2>Modo operación</h2>
-      <p class="texto-suave">Deja a la vista solo Caja y Cocina, para atender.</p>
-      <p class="texto-suave">Para volver, toca <strong>🔒 Dueño</strong> arriba a la derecha.
-        ${contrasena ? 'Te pedirá la contraseña.' : 'Como todavía no hay contraseña, cualquiera puede volver: créala antes de atender.'}</p>
-      <p class="aju-aviso"><strong>Anota tu contraseña</strong> en un lugar seguro antes de cambiar de modo. Los pasos para
-        recuperarla están aquí, en Ajustes, y no se ven desde el modo operación.</p>
-      ${confirmar === 'operacion'
-        ? cajaConfirmar(`La página se va a recargar. Si ya iniciaste un evento en Caja, sus ventas quedan guardadas.
-            ${contrasena ? '' : 'Ojo: todavía no has creado tu contraseña.'} ¿Pasar a modo operación?`,
-          'confirmar-operacion', 'Sí, atender')
-        : '<button type="button" class="boton aju-ancho" data-accion="pedir-operacion">Pasar a modo operación (Atender)</button>'}
-    </section>`;
-}
-
-function pasarAOperacion() {
-  guardarModo('operacion');
-  location.href = '?modo=operacion#caja';
-}
-
 // ---------- Cuenta del dueño (Firebase) ----------
 
 async function revisarConexion(miRaiz) {
@@ -337,7 +340,7 @@ async function revisarConexion(miRaiz) {
   }
   if (raiz !== miRaiz || conCuenta === null) return;   // todavía no se dibuja, o ya se cambió de pestaña
   // Resultó que la sesión no era la que se creía: los datos que se ven son de otro lado.
-  if (vista === 'resumen' && usandoCuenta() !== conCuenta) mostrar(contenedor);
+  if (['resumen', 'miCuenta'].includes(vista) && usandoCuenta() !== conCuenta) mostrar(contenedor);
   else actualizarCuenta();
 }
 
@@ -345,6 +348,8 @@ async function revisarConexion(miRaiz) {
 function actualizarCuenta() {
   const tarjeta = raiz.querySelector('[data-zona-cuenta]');
   if (tarjeta) tarjeta.innerHTML = cuerpoCuenta();
+  const estado = raiz.querySelector('[data-zona-estado]');
+  if (estado) estado.innerHTML = estadoDeLaCuenta();
   const entrada = raiz.querySelector('[data-zona-entrar]');
   if (entrada) entrada.innerHTML = botonYaTengoCuenta();
 }
@@ -369,19 +374,17 @@ function hayQueOfrecerSubida() {
 function tarjetaCuenta() {
   return `
     <section class="tarjeta">
-      <h2>Cuenta del dueño</h2>
+      <h2>Cuenta</h2>
       <div data-zona-cuenta>${cuerpoCuenta()}</div>
     </section>`;
 }
 
 function cuerpoCuenta() {
   if (firebase === 'sin-configurar') {
-    return `<p class="texto-suave">En este computador no está la configuración de Firebase. Los datos se guardan solo
-      en este navegador.</p>`;
+    return '<p class="texto-suave">Falta la configuración de Firebase: los datos se guardan solo en este navegador.</p>';
   }
   if (firebase === 'conectando') {
-    return `<p class="texto-suave">Conectando con tu cuenta… Con mala señal puede demorar.
-      ${usandoCuenta() ? 'Mientras tanto ves la copia que quedó en este dispositivo.' : ''}</p>`;
+    return `<p class="texto-suave">Conectando con tu cuenta…${usandoCuenta() ? ' Mientras tanto ves la copia de este dispositivo.' : ''}</p>`;
   }
   if (firebase !== 'listo') {
     return `<p class="aju-aviso">${escaparHtml(firebase)}</p>
@@ -389,17 +392,14 @@ function cuerpoCuenta() {
   }
   const usuario = usuarioActual();
   if (!usuario) {
-    return `<p class="texto-suave">Todavía no has entrado: los datos se guardan solo en este navegador. Con tu cuenta
-      quedan en internet y los ves en todos tus dispositivos.</p>
+    return `<p class="texto-suave">Tus datos están solo en este navegador. Con una cuenta los ves en todos tus dispositivos.</p>
       <button type="button" class="boton aju-ancho" data-accion="abrir-cuenta">Entrar o crear cuenta</button>`;
   }
   return `
     <p class="aju-texto">Entraste como <strong>${escaparHtml(usuario.correo ?? 'dueño')}</strong></p>
     ${usuario.verificado === false ? avisoSinVerificar() : ''}
-    <p class="texto-suave">${eventosEnCuenta() ? 'Tus datos se guardan en tu cuenta.'
-      : 'Los eventos y las ventas todavía quedan solo en este dispositivo.'}</p>
-    ${hayQueOfrecerSubida() ? cajaSubida() : ''}
-    ${detallesCuenta()}
+    ${eventosEnCuenta() ? '' : '<p class="texto-suave">Los eventos y las ventas todavía quedan solo en este dispositivo.</p>'}
+    ${vista !== 'resumen' && hayQueOfrecerSubida() ? cajaSubida() : ''}
     ${confirmar === 'salir'
       ? cajaConfirmar(textoSalir(), 'confirmar-salir', 'Sí, cerrar sesión')
       : '<button type="button" class="boton boton-secundario aju-ancho" data-accion="pedir-salir">Cerrar sesión</button>'}`;
@@ -409,8 +409,8 @@ function cuerpoCuenta() {
 // se podría recuperar la contraseña.
 function avisoSinVerificar() {
   return `
-    <p class="texto-suave">✉️ Falta confirmar tu correo.
-      <button type="button" class="aju-saltar" data-accion="enviar-verificacion">Enviarme el enlace</button></p>`;
+    <p class="aju-sin-verificar">Falta confirmar tu correo.
+      <button type="button" class="boton-texto" data-accion="enviar-verificacion">Enviarme el enlace</button></p>`;
 }
 
 async function pedirVerificacion() {
@@ -429,7 +429,7 @@ function cajaSubida() {
     <div class="aju-subida">
       ${yaEstan.length > 0
         ? `<p><strong>Tu cuenta ya tiene:</strong> ${yaEstan.join(', ')}. Eso no se toca.</p>
-          <p>En este navegador hay datos que a tu cuenta le faltan. ¿Los subo?</p>`
+          <p>En este navegador hay datos que le faltan. ¿Los subo?</p>`
         : '<p><strong>Tu cuenta está vacía</strong> y en este navegador hay datos:</p>'}
       <ul>${porSubir.map(({ nombre, detalle }) => `<li><strong>${nombre}:</strong> ${escaparHtml(detalle)}</li>`).join('')}</ul>
       <p class="texto-suave">Súbelos solo si son de este negocio. La copia de este navegador no se borra.</p>
@@ -439,21 +439,6 @@ function cajaSubida() {
         <button type="button" class="boton boton-secundario" data-accion="no-subir">Ahora no</button>
       </div>
     </div>`;
-}
-
-function detallesCuenta() {
-  return `
-    <details class="aju-detalles" data-seccion="cuenta">
-      <summary>Lo que conviene saber</summary>
-      <ul>
-        <li><strong>Trabajadores:</strong> quien use este dispositivo usa tu sesión. El modo operación solo esconde
-          pantallas: no impide de verdad ver la contabilidad.</li>
-        <li><strong>Dos dispositivos a la vez:</strong> lo que guardas en uno no borra lo que anotas en el otro. Si cambian
-          el mismo dato, queda lo último que se sube.</li>
-        <li><strong>Sin internet:</strong> los cambios quedan en este dispositivo y se suben cuando vuelve la señal y la app
-          está abierta. Hasta entonces no se ven en los otros.</li>
-      </ul>
-    </details>`;
 }
 
 let idsYaSubidos = [];   // eventos de este navegador que también están en la cuenta
@@ -509,15 +494,15 @@ function vistaCuenta() {
       <label class="aju-campo">Contraseña de la cuenta
         <input type="password" data-cuenta="contrasena" autocomplete="current-password" maxlength="100">
       </label>
-      <button type="button" class="aju-saltar" data-accion="olvide-cuenta">Olvidé la contraseña de la cuenta</button>
-      <p class="texto-suave">No es la misma que la contraseña del modo dueño. Para crear una cuenta, usa al menos ${MINIMO_CLAVE_CUENTA} caracteres.</p>
+      <button type="button" class="boton-texto" data-accion="olvide-cuenta">Olvidé mi contraseña</button>
+      <p class="texto-suave">Para crear una cuenta, usa al menos ${MINIMO_CLAVE_CUENTA} caracteres.</p>
       <div data-errores-cuenta aria-live="polite"></div>
       <div class="aju-botones">
         <button type="button" class="boton" data-accion="entrar-correo">Entrar</button>
         <button type="button" class="boton boton-secundario" data-accion="crear-cuenta">Crear cuenta</button>
       </div>
     </section>
-    <button type="button" class="boton boton-secundario aju-ancho" data-accion="volver">Cancelar</button>`;
+    ${asistente ? '<button type="button" class="boton boton-secundario ancho" data-accion="volver">Cancelar</button>' : ''}`;
 }
 
 // Hace algo con la cuenta y muestra cómo va: puede demorar hasta 20 segundos con mala señal.
@@ -547,7 +532,7 @@ async function entrar(iniciar) {
   const zona = raiz.querySelector('[data-errores-cuenta]');
   if (!await conCuentaOcupada(iniciar) || !miRaiz.isConnected) return;   // pudo irse a otra pestaña
   // Si tocó "Cancelar" y ya está llenando otro formulario, no se lo borra.
-  if (zona.isConnected || vista === 'resumen') await reabrir();
+  if (zona.isConnected || ['resumen', 'miCuenta'].includes(vista)) await reabrir();
 }
 
 // Para las acciones que pueden demorar: no se espera aquí, así "Cancelar" sigue funcionando.
@@ -620,7 +605,7 @@ function llenarCampos({ nombre, comuna, horario }) {
 function vistaNegocio() {
   return `
     <section class="tarjeta">
-      <h2>Datos del negocio</h2>
+      <h2>Negocio</h2>
       ${camposNegocio()}
     </section>
     ${cajaErrores()}
@@ -702,16 +687,15 @@ function vistaTipo() {
           placeholder="Ej.: Matrimonio">
       </label>
       <div data-aviso-nombre>${avisoNombre()}</div>
-      <p class="aju-subtitulo">¿Cuánto vendes en total en UN evento de este tipo?</p>
+      <p class="aju-subtitulo">¿Cuánto vendes en un evento de este tipo?</p>
       <div class="aju-dos-campos">
-        ${campoVentas('ventasMin', 'En uno flojo ($)')}
-        ${campoVentas('ventasMax', 'En uno muy bueno ($)')}
+        ${campoVentas('ventasMin', 'En uno flojo')}
+        ${campoVentas('ventasMax', 'En uno muy bueno')}
       </div>
     </section>
 
     <section class="tarjeta">
-      <h2>Productos habituales <span class="texto-suave aju-cuenta" data-cuenta>${textoCuenta()}</span></h2>
-      <p class="texto-suave">Vienen marcados al crear un evento de este tipo.</p>
+      <div class="cabecera"><h2>Productos habituales</h2><span class="etiqueta" data-cuantos>${textoCuenta()}</span></div>
       ${b.borrados > 0 ? `<p class="aju-aviso">${plural(b.borrados, 'producto ya no está', 'productos ya no están')}
         en el Menú: al guardar se quita${b.borrados === 1 ? '' : 'n'} de esta lista.</p>` : ''}
       ${agruparPorCategoria(menu.productos).map(grupoProductos).join('')}
@@ -719,9 +703,7 @@ function vistaTipo() {
 
     <section class="tarjeta">
       <details class="aju-detalles aju-avanzado" data-seccion="rangos">
-        <summary>Avanzado: rango por producto</summary>
-        <p class="texto-suave">Opcional. Si sabes cuántas unidades vendes de un producto en un evento, escríbelo.
-          Si no, la app reparte el total según cuánto se vende cada uno.</p>
+        <summary>Cuántas unidades de cada uno (opcional)</summary>
         <div data-rangos>${filasRangos()}</div>
       </details>
     </section>
@@ -730,8 +712,7 @@ function vistaTipo() {
     ${confirmar === 'renombrar'
       ? `<section class="tarjeta">${cajaConfirmar(`${textoRenombrar()} ¿Cambiar el nombre igual?`,
         'confirmar-renombrar', 'Sí, cambiar nombre')}</section>`
-      : botonesFormulario('guardar-tipo')}
-    ${b.indice === null || confirmar === 'renombrar' ? '' : `<section class="tarjeta">${zonaEliminar()}</section>`}`;
+      : `${b.indice === null ? '' : zonaEliminar()}${botonesFormulario('guardar-tipo')}`}`;
 }
 
 function campoVentas(campo, etiqueta) {
@@ -843,10 +824,12 @@ async function eliminarTipo() {
 function vistaContrasena() {
   return `
     <section class="tarjeta">
-      <h2>${contrasena ? 'Cambiar contraseña' : 'Crear contraseña'}</h2>
-      ${camposContrasena()}
+      <h2>${contrasena ? 'Cambiar la contraseña del dueño' : 'Crear la contraseña del dueño'}</h2>
+      ${sePuedeUsarContrasena() ? camposContrasena() : avisoSinCifrado()}
+      <p class="texto-suave">La pide el botón Dueño para salir de Caja y Cocina. Anótala en un lugar seguro.</p>
+      ${ayudaOlvido()}
     </section>
-    <div class="aju-botones aju-acciones">
+    <div class="aju-botones aju-acciones" ${sePuedeUsarContrasena() ? '' : 'hidden'}>
       <button type="button" class="boton" data-accion="guardar-contrasena">Guardar</button>
       <button type="button" class="boton boton-secundario" data-accion="volver">Cancelar</button>
     </div>`;
@@ -920,28 +903,26 @@ function vistaAsistente() {
       <button type="button" class="boton" data-accion="${ultimo ? 'terminar' : 'paso-siguiente'}">${ultimo ? 'Terminar' : 'Siguiente'}</button>
     </div>
     <button type="button" class="aju-saltar" data-accion="saltar">Saltar el asistente</button>
-    <p class="texto-suave aju-nota">Al saltar se guarda lo que ya aceptaste. Lo escrito a medias en este paso no se guarda.
-      Todo se puede cambiar después en Ajustes.</p>
+    <p class="texto-suave aju-nota">Todo se puede cambiar después en Ajustes.</p>
     ${usandoCuenta() ? tarjetaCuenta() : ''}`;
 }
 
 function pasoNegocio() {
   return `
     <div data-zona-entrar>${botonYaTengoCuenta()}</div>
-    <p class="texto-suave">Partimos con lo que ya hay en la app. Cámbialo por lo tuyo.</p>
     ${camposNegocio()}`;
 }
 
 function pasoTipos() {
   return `
-    <p class="texto-suave">¿En qué eventos vendes? Toca uno para cambiar cuánto vendes y qué productos llevas.</p>
+    <p class="texto-suave">¿En qué eventos vendes? Toca uno para cambiarlo.</p>
     ${listaTipos()}`;
 }
 
 function pasoMenu() {
   return `
     <p>Tu menú tiene <strong>${plural(menu.productos.length, 'producto', 'productos')}</strong>.</p>
-    <p class="texto-suave">Las recetas y los precios se cambian en Menú. Cuando vuelvas a Ajustes, sigues en este paso.</p>
+    <p class="texto-suave">Cuando vuelvas a Ajustes, sigues en este paso.</p>
     <a class="boton boton-secundario aju-ancho aju-enlace" href="#menu">Ir al Menú</a>`;
 }
 
@@ -949,17 +930,15 @@ function pasoBodega() {
   const conStock = menu.insumos.filter((insumo) => bodega[insumo.id] > 0).length;
   return `
     <p>Hay stock anotado de <strong>${conStock} de ${plural(menu.insumos.length, 'insumo', 'insumos')}</strong>.</p>
-    <p class="texto-suave">Es opcional. Lo que tienes guardado se anota en Inventario. Cuando vuelvas a Ajustes,
-      sigues en este paso.</p>
+    <p class="texto-suave">Es opcional. Cuando vuelvas a Ajustes, sigues en este paso.</p>
     <a class="boton boton-secundario aju-ancho aju-enlace" href="#inventario">Ir a Inventario</a>`;
 }
 
 function pasoContrasena() {
-  if (!sePuedeUsarContrasena()) return avisoHonesto() + avisoSinCifrado();
+  if (!sePuedeUsarContrasena()) return avisoSinCifrado();
   return `
-    <p>${contrasena ? 'Ya tienes una contraseña. Para dejarla igual, no escribas nada.'
-      : 'Crea la contraseña del modo dueño. Si prefieres hacerlo después, deja los campos en blanco.'}</p>
-    ${avisoHonesto()}
+    <p>${contrasena ? 'Ya tienes una. Para dejarla igual, no escribas nada.'
+      : 'Para volver al modo dueño desde Caja y Cocina. Si prefieres hacerlo después, déjala en blanco.'}</p>
     ${camposContrasena()}
     ${ayudaOlvido()}`;
 }
@@ -1002,6 +981,9 @@ async function cerrarAsistente(texto) {
 // ---------- Eventos de la pantalla ----------
 
 const ACCIONES = {
+  'ver-cuenta': () => { mensaje = ''; irA(firebase === 'listo' && !usuarioActual() ? 'cuenta' : 'miCuenta'); },
+  'ver-tipos': () => { mensaje = ''; irA('tipos'); },
+  'ver-preguntas': () => { mensaje = ''; irA('preguntas'); },
   'abrir-cuenta': () => { mensaje = ''; irA('cuenta'); },
   'entrar-google': porDetras(() => entrar(iniciarSesionConGoogle)),
   'entrar-correo': porDetras(() => entrarConCorreo(iniciarSesionConCorreo)),
@@ -1024,8 +1006,6 @@ const ACCIONES = {
   'cancelar-confirmacion': () => { confirmar = null; dibujar(); },
   'abrir-contrasena': () => { mensaje = ''; irA('contrasena'); },
   'guardar-contrasena': guardarNuevaContrasena,
-  'pedir-operacion': () => { mensaje = ''; pedirConfirmacion('operacion'); },
-  'confirmar-operacion': pasarAOperacion,
   'abrir-asistente': abrirAsistente,
   'paso-atras': () => cambiarPaso(-1),
   'paso-siguiente': pasoSiguiente,
@@ -1078,7 +1058,7 @@ function alCambiar(evento) {
   if (!producto) return;
   if (evento.target.checked) borrador.productos.push(producto);
   else borrador.productos = borrador.productos.filter((id) => id !== producto);
-  raiz.querySelector('[data-cuenta]').textContent = textoCuenta();
+  raiz.querySelector('[data-cuantos]').textContent = textoCuenta();
   raiz.querySelector('[data-rangos]').innerHTML = filasRangos();
 }
 
@@ -1087,95 +1067,91 @@ function alCambiar(evento) {
 
 const ESTILOS = `
   .aju {
-    --aju-rojo: #b42318;
-    --aju-rojo-fondo: #fff5f5;
+    --aju-rojo: var(--color-mal);
+    --aju-rojo-fondo: var(--color-mal-suave);
     --aju-rojo-borde: #f1aeb5;
-    --aju-verde: #1e5631;
-    --aju-verde-fondo: #e6f4ea;
     overflow-wrap: anywhere;
   }
-  .aju-mensaje {
-    margin: 0 0 var(--espacio); padding: 10px 14px; border-radius: var(--radio);
-    background: var(--aju-verde-fondo); color: var(--aju-verde); font-weight: 600;
-  }
+  /* Celular: la lista o la vista. Computador: lado a lado */
+  .aju-en-lista .aju-vista, .aju-partes:not(.aju-en-lista) .aju-opciones { display: none; }
   .aju .aju-aviso {
-    margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--aju-rojo-borde); border-radius: 8px;
+    margin: 0 0 12px; padding: 10px 12px; border-radius: 10px;
     background: var(--aju-rojo-fondo); color: var(--aju-rojo); font-size: 0.9rem;
   }
   .aju-botones { display: flex; flex-wrap: wrap; gap: 8px; }
   .aju-botones .boton { flex: 1 1 120px; min-width: 0; }
   .aju-acciones { margin-bottom: var(--espacio); }
   .boton.aju-ancho { width: 100%; padding: 8px 12px; text-align: center; }
-  .aju-cuenta { font-size: 0.85rem; font-weight: 400; }
+  .aju-agregar { margin-top: 10px; }
   .aju code { font-size: 0.9em; }
-  .aju-separador { text-align: center; }
   .aju .aju-ya-tengo { margin-bottom: 12px; }
-  .aju .aju-separador { margin: 10px 0; }
+  .aju .aju-separador { margin: 10px 0; text-align: center; }
+  .aju-sin-verificar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
   .aju-subida {
-    margin-bottom: 12px; padding: 12px; border: 2px solid var(--color-principal); border-radius: var(--radio);
-    background: var(--color-principal-suave);
+    margin-bottom: var(--espacio); padding: 14px; border-radius: var(--radio-tarjeta); background: var(--color-principal-suave);
   }
-  .aju-subida ul { margin-bottom: 8px; }
+  .aju-subida p { margin: 0 0 8px; }
+  .aju-subida ul { margin: 0 0 8px; padding-left: 1.2rem; }
   .aju-subida .boton-secundario { background: #fff; }
   .aju-subida .boton { padding: 8px 12px; }
-  .boton:disabled { opacity: 0.6; }
-
-  /* Lista de tipos de evento */
-  .tarjeta .aju-lista { list-style: none; margin: 0 0 12px; padding: 0; }
-  .aju-lista li + li { border-top: 1px solid var(--color-borde); }
-  .aju-fila {
-    display: block; width: 100%; min-height: 48px; padding: 10px 2px; border: none; background: none;
-    font: inherit; color: inherit; text-align: left; cursor: pointer;
-  }
-  .aju-fila:active { background: var(--color-principal-suave); }
-  .aju-fila:focus-visible { outline: 3px solid var(--color-principal-oscuro); outline-offset: 2px; }
-  .aju-nombre { font-weight: 600; min-width: 0; }
-  .aju-detalle { display: block; font-size: 0.85rem; color: var(--color-texto-suave); }
 
   /* Formularios */
   .aju-campo { display: block; margin-bottom: 12px; font-size: 0.9rem; font-weight: 600; }
   .aju-campo input, .aju-rango input {
-    display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 4px; padding: 8px 10px;
-    border: 1px solid var(--color-borde); border-radius: 8px; background: #fff;
+    display: block; width: 100%; min-width: 0; min-height: 46px; margin-top: 5px; padding: 8px 12px;
+    border: 1px solid var(--color-borde); border-radius: 10px; background: #fff;
     font: inherit; font-size: 1rem; font-weight: 400; color: inherit;
   }
+  :is(.aju-campo, .aju-rango) input:focus-visible { outline: 2px solid var(--color-principal); outline-offset: 1px; }
   .aju-dos-campos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }
   .tarjeta .aju-subtitulo { margin: 4px 0 8px; font-weight: 600; }
   .aju-pesos { display: block; margin-top: 2px; font-size: 0.85rem; font-weight: 400; color: var(--color-texto-suave); }
   .aju-grupo { min-width: 0; margin: 0 0 8px; padding: 0; border: none; }
-  .aju-grupo legend { padding: 6px 0 2px; font-weight: 700; color: var(--color-principal-oscuro); }
+  .aju-grupo legend { padding: 6px 0 2px; font-size: 0.85rem; font-weight: 600; color: var(--color-texto-suave); }
   .aju-check { display: flex; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; }
-  .aju-check input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--color-principal); }
+  .aju-check input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--color-principal); }
   .aju-check span { min-width: 0; }
+  .aju-nombre { min-width: 0; font-weight: 600; }
   .aju-rango {
-    display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px; gap: 6px; align-items: center;
+    display: grid; grid-template-columns: minmax(0, 1fr) 68px 68px; gap: 6px; align-items: center;
     padding: 6px 0; border-top: 1px solid var(--color-borde); font-size: 0.95rem;
   }
   .aju-rango input { margin: 0; text-align: right; }
 
-  /* Secciones que se abren */
+  /* Lo que se abre al tocarlo */
   .aju-detalles { margin-top: 8px; }
-  .aju-detalles summary { padding: 10px 0; font-weight: 600; color: var(--color-principal-oscuro); cursor: pointer; }
   .aju-avanzado { margin: 0; }
+  :is(.aju-detalles, .aju-pregunta) summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
+  .aju-detalles summary { color: var(--color-principal-oscuro); }
+  .aju-pregunta + .aju-pregunta { border-top: 1px solid var(--color-borde); }
+  .tarjeta .aju-pregunta p { margin: 0 0 12px; color: var(--color-texto-suave); }
 
   /* Asistente */
   .aju-progreso { margin: 0 0 4px; font-weight: 600; }
   .aju-barra { display: block; width: 100%; height: 8px; margin-bottom: var(--espacio); accent-color: var(--color-principal); }
   .aju-saltar {
     display: block; width: 100%; min-height: 44px; border: none; background: none;
-    font: inherit; font-weight: 600; color: var(--color-principal-oscuro); text-decoration: underline; cursor: pointer;
+    font: inherit; font-weight: 600; color: var(--color-principal-oscuro); cursor: pointer;
   }
   .aju-nota { margin: 0; font-size: 0.85rem; text-align: center; }
 
   /* Errores y confirmaciones */
   .aju-con-errores { border-color: var(--aju-rojo-borde); background: var(--aju-rojo-fondo); }
   .aju-con-errores h2 { color: var(--aju-rojo); }
-  .aju-confirmar {
-    padding: 12px; border: 2px solid var(--aju-rojo-borde); border-radius: var(--radio); background: var(--aju-rojo-fondo);
-  }
-  .aju-confirmar p { font-weight: 600; }
+  .aju-confirmar { padding: 14px; border-radius: var(--radio); background: var(--aju-rojo-fondo); }
+  .aju-confirmar p { margin: 0 0 10px; font-weight: 600; }
+  .aju-confirmar .boton-secundario { background: #fff; }
   .aju-borrar-copia { display: flex; gap: 10px; align-items: center; min-height: 44px; margin-top: 8px; font-weight: 400; }
   .aju-borrar-copia input { flex: none; width: 22px; height: 22px; accent-color: var(--aju-rojo); }
   .boton.aju-peligro { background: var(--aju-rojo); }
   .boton.aju-boton-borrar { width: 100%; background: var(--aju-rojo-fondo); color: var(--aju-rojo); }
+
+  @media (min-width: 1000px) {
+    .aju-partes { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--espacio); align-items: start; }
+    .aju-en-lista .aju-vista, .aju-partes:not(.aju-en-lista) .aju-opciones { display: block; }
+    .aju-solo-chico { display: none; }
+    .aju-opciones .fila[aria-current] strong { color: var(--color-principal-oscuro); }
+    .aju .tarjeta { padding: 18px 20px; }
+    .aju > :is(.tarjeta, .aju-botones, .aju-barra) { max-width: 760px; }
+  }
 `;

@@ -96,7 +96,7 @@ test('sin internet con la marca "no existe": se ve lo mismo que con internet', a
 test('Ajustes muestra la tarjeta de la cuenta aunque fallen los datos', async () => {
   const pantalla = await abrirAjustes();
   assert.match(pantalla, /Sin internet y sin copia en este celular/);
-  assert.match(pantalla, /Cuenta del dueño/);
+  assert.match(pantalla, /<h2>Cuenta<\/h2>/);
 });
 
 test('Ajustes sin internet: con todo leído abre el asistente con la tarjeta; si falta saber algo, no', async () => {
@@ -104,12 +104,12 @@ test('Ajustes sin internet: con todo leído abre el asistente con la tarjeta; si
   copiar('eventos', { rutas: [] });                              // la cuenta no tiene eventos
   const sinSaber = await abrirAjustes();                        // no se sabe si hay contabilidad en la cuenta
   assert.doesNotMatch(sinSaber, /Paso 1 de 5/);
-  assert.match(sinSaber, /Cuenta del dueño/);
+  assert.match(sinSaber, /<h2>Cuenta<\/h2>/);
   marcar('contabilidad');
   guardado.delete('tetristruck-menu');                          // nada que ofrecer subir
   const asistente = await abrirAjustes();
   assert.match(asistente, /Paso 1 de 5/);
-  assert.match(asistente, /Cuenta del dueño/);
+  assert.match(asistente, /<h2>Cuenta<\/h2>/);
 });
 
 test('la copia es de cada cuenta: no se usa la de otra', async () => {
